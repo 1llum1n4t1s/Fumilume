@@ -22,6 +22,7 @@ Fumilume を変更するエージェント向けのリポジトリ固有規約�
 - 画面・設定・サービス・起動・ログ・コマンド入口・設定画面を変更する前に [implementation-rules.md](docs/agents/implementation-rules.md) を読む。
 - タブ・ファイルを開く経路・検索・サイドパネル・アウトライン・マクロ・ドロップを変更する前に [workspace-rules.md](docs/agents/workspace-rules.md) を読む。
 - 保存形式・構文ハイライト・PDF・Markdown/CSV プレビュー・フォントを変更する前に [document-formats.md](docs/agents/document-formats.md) を読む。
+- PDF の文書内リンク（抽出・クリック移動）を変更する前に [pdf-links.md](docs/agents/pdf-links.md) を読む。
 - 検証の範囲を決める前（UI、R2、macOS、NuGet lockfile、Native AOT の変更時）に [validation-commands.md](docs/agents/validation-commands.md) を読む。
 - GitHub Actions、Dependabot、NuGet キャッシュ、自動マージを変更する前に [ci-workflows.md](docs/agents/ci-workflows.md) を読む。
 - リリース、署名、R2 配布、再実行・復旧を扱う前に [release-process.md](docs/agents/release-process.md) を読む。通常の公開は `$vava` に従い、軽量タグ `v<版>` の push で CI が配信する。
