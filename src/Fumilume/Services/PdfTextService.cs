@@ -1,6 +1,8 @@
 using Avalonia;
 using Fumilume.Models;
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Actions;
+using UglyToad.PdfPig.Annotations;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Tokens;
 
@@ -46,14 +48,17 @@ public sealed class PdfTextService : IDisposable
             _document ??= PdfDocument.Open(_filePath);
             cancellationToken.ThrowIfCancellationRequested();
             ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(pageIndex, _document.NumberOfPages);
-            if (!CanCopyText(_document))
-            {
-                throw new UnauthorizedAccessException("このPDFではテキストのコピーが許可されていません。");
-            }
-
+            var denied = !CanCopyText(_document);
             var page = _document.GetPage(pageIndex + 1);
             cancellationToken.ThrowIfCancellationRequested();
-            return Extract(page, cancellationToken);
+            var size = new Size(page.Width, page.Height);
+            var characters = denied ? [] : ExtractCharacters(page, size, cancellationToken);
+            return new PdfTextPage(size, characters)
+            {
+                Links = ExtractLinks(page, size, _document.NumberOfPages, cancellationToken),
+                IsCopyDenied = denied,
+                Frame = CreateFrame(page),
+            };
         }
         finally
         {
@@ -88,9 +93,59 @@ public sealed class PdfTextService : IDisposable
             && (permissions.Int & 16) != 0;
     }
 
-    private static PdfTextPage Extract(Page page, CancellationToken cancellationToken)
+    private static PdfDestinationFrame? CreateFrame(Page page)
     {
-        var size = new Size(page.Width, page.Height);
+        var box = page.CropBox.Bounds;
+        return double.IsFinite(box.Left + box.Bottom + box.Width + box.Height)
+            ? new PdfDestinationFrame(box.Left, box.Bottom, box.Width, box.Height, page.Rotation.Value)
+            : null;
+    }
+
+    private static IReadOnlyList<PdfLink> ExtractLinks(Page page, Size size, int pageCount, CancellationToken cancellationToken)
+    {
+        var links = new List<PdfLink>();
+        var visible = new Rect(size);
+        try
+        {
+            // GetAnnotationsは遅延列挙で、/Rect欠落などは列挙の途中で例外になる。
+            foreach (var annotation in page.GetAnnotations())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (annotation.Type != AnnotationType.Link
+                    || (annotation.Flags & (AnnotationFlags.Hidden | AnnotationFlags.NoView)) != 0
+                    || annotation.Action is not GoToAction { Destination: { } destination }
+                    || destination.PageNumber < 1 || destination.PageNumber > pageCount)
+                {
+                    continue;
+                }
+
+                // 注釈の矩形もCropBoxの移動とRotate適用済み。文字と同じくY軸だけを反転する。
+                var box = annotation.Rectangle;
+                var left = Math.Min(Math.Min(box.BottomLeft.X, box.BottomRight.X), Math.Min(box.TopLeft.X, box.TopRight.X));
+                var right = Math.Max(Math.Max(box.BottomLeft.X, box.BottomRight.X), Math.Max(box.TopLeft.X, box.TopRight.X));
+                var top = page.Height - Math.Max(Math.Max(box.BottomLeft.Y, box.BottomRight.Y), Math.Max(box.TopLeft.Y, box.TopRight.Y));
+                var bottom = page.Height - Math.Min(Math.Min(box.BottomLeft.Y, box.BottomRight.Y), Math.Min(box.TopLeft.Y, box.TopRight.Y));
+                var bounds = new Rect(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top)).Intersect(visible);
+                if (bounds.Width <= 0 || bounds.Height <= 0
+                    || !double.IsFinite(bounds.X + bounds.Y + bounds.Width + bounds.Height))
+                {
+                    continue;
+                }
+
+                var targetTop = destination.Coordinates.Top is { } value && double.IsFinite(value) ? value : (double?)null;
+                links.Add(new PdfLink(bounds, destination.PageNumber - 1, targetTop));
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLogger.For<PdfTextService>().Warn($"PDFのリンク抽出を途中で打ち切りました（ページ {page.Number}）: {ex.Message}");
+        }
+
+        return links;
+    }
+
+    private static IReadOnlyList<PdfTextCharacter> ExtractCharacters(Page page, Size size, CancellationToken cancellationToken)
+    {
         var visible = new Rect(size);
         var lines = new List<TextLine>();
         foreach (var letter in page.Letters)
@@ -186,7 +241,7 @@ public sealed class PdfTextService : IDisposable
             }
         }
 
-        return new PdfTextPage(size, characters.ToArray());
+        return characters.ToArray();
     }
 
     private static double Dot(Vector first, Vector second) => first.X * second.X + first.Y * second.Y;

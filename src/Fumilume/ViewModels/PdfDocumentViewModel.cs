@@ -36,9 +36,11 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
 
     private const int MaximumTextPages = 32;
     private const double Epsilon = 0.000000001;
+    private const string TextCopyDeniedMessage = "このPDFではテキストのコピーが許可されていません。";
 
     private readonly IPdfRenderer _renderer;
-    private readonly PdfTextService? _textService;
+    private readonly Func<int, CancellationToken, Task<PdfTextPage>>? _readText;
+    private readonly IDisposable? _textOwner;
     private readonly Size[] _pageSizes;
     private readonly double _widestPage;
     private readonly double _tallestPage;
@@ -56,6 +58,7 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
     private Task? _textWorker;
     private int _generation;
     private int _requestId;
+    private int _followId;
     private bool _disposed;
     private bool _textDenied;
     private string? _textDeniedMessage;
@@ -78,11 +81,22 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         IPdfRenderer renderer,
         Func<WorkspaceTabViewModel, Task> closeAsync,
         PdfTextService? textService = null)
+        : this(filePath, renderer, closeAsync, textService is null ? null : textService.ReadPageAsync, textService)
+    {
+    }
+
+    private PdfDocumentViewModel(
+        string filePath,
+        IPdfRenderer renderer,
+        Func<WorkspaceTabViewModel, Task> closeAsync,
+        Func<int, CancellationToken, Task<PdfTextPage>>? readText,
+        IDisposable? textOwner)
         : base(closeAsync)
     {
         FilePath = Path.GetFullPath(filePath);
         _renderer = renderer;
-        _textService = textService;
+        _readText = readText;
+        _textOwner = textOwner;
         _pageSizes = new Size[renderer.PageCount];
         for (var index = 0; index < _pageSizes.Length; index++)
         {
@@ -95,6 +109,14 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         _contentWidth = _layout.ContentWidth;
         _contentHeight = _layout.ContentHeight;
     }
+
+    /// <summary>文字情報の読み取りを差し替えて作る（テスト用）。</summary>
+    internal static PdfDocumentViewModel CreateWithTextReader(
+        string filePath,
+        IPdfRenderer renderer,
+        Func<WorkspaceTabViewModel, Task> closeAsync,
+        Func<int, CancellationToken, Task<PdfTextPage>> readText)
+        => new(filePath, renderer, closeAsync, readText, null);
 
     public static async Task<PdfDocumentViewModel> OpenAsync(
         string filePath,
@@ -337,16 +359,73 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
     }
 
     /// <summary>指定ページの先頭へスクロールする。範囲外は端のページへ丸める。</summary>
-    internal Task NavigateAsync(int page)
+    internal Task NavigateAsync(int page, double fraction = 0)
+    {
+        // 別の移動が始まったら、読み取り待ちの古いリンク移動を捨てる。
+        _followId++;
+        return NavigateCoreAsync(page, fraction);
+    }
+
+    private Task NavigateCoreAsync(int page, double fraction)
     {
         if (_disposed) return Task.CompletedTask;
         var target = Math.Clamp(page, 1, Math.Max(PageCount, 1));
         _pinnedPage = target - 1;
         _pinnedOffsetY = null;
-        SetPosition(_offsetX, _layout.OffsetToPageTop(target - 1, _viewportHeight));
+        SetPosition(_offsetX, _layout.OffsetToPagePosition(target - 1, fraction, _viewportHeight));
         CurrentPage = target;
         AfterPositionChanged();
         return WhenIdleAsync();
+    }
+
+    /// <summary>
+    /// 文書内リンクの移動先へスクロールする。移動先ページの Frame が分かり top を換算できればその位置へ、
+    /// それ以外・読み取り失敗はページ先頭へ移る。例外は投げない。連続して呼ばれたときは最後のものだけ適用する。
+    /// </summary>
+    internal async Task FollowLinkAsync(PdfLink link)
+    {
+        if (_disposed) return;
+        var id = ++_followId;
+        try
+        {
+            var target = Math.Clamp(link.TargetPageIndex, 0, Math.Max(PageCount - 1, 0));
+            var fraction = 0.0;
+            if (link.TargetTop is { } top)
+            {
+                var frame = await GetDestinationFrameAsync(target);
+                if (_disposed || id != _followId) return;
+                if (frame?.FractionForTop(top) is { } value) fraction = value;
+            }
+
+            if (_disposed || id != _followId) return;
+            await NavigateCoreAsync(target + 1, fraction);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.For<PdfDocumentViewModel>().Error($"PDF のリンク先へ移動できませんでした: {FilePath}", ex);
+        }
+    }
+
+    private async Task<PdfDestinationFrame?> GetDestinationFrameAsync(int pageIndex)
+    {
+        if (_textCache.TryGetValue(pageIndex, out var cached)) return cached.Frame;
+        if (_readText is null) return null;
+        try
+        {
+            var page = await _readText(pageIndex, _lifetime.Token);
+            if (_disposed) return null;
+            if (!_textCache.ContainsKey(pageIndex)) StoreText(pageIndex, page);
+            return page.Frame;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed) AppLogger.For<PdfDocumentViewModel>().Error($"PDF のリンク先ページを読み込めませんでした: {FilePath} ({pageIndex + 1})", ex);
+            return null;
+        }
     }
 
     /// <summary>
@@ -439,6 +518,8 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
     {
         if (_disposed || ScrollRequest is not null || !HasViewport) return;
         if (Math.Abs(_offsetX - offsetX) < 0.01 && Math.Abs(_offsetY - offsetY) < 0.01 && _scrollPlaced) return;
+        // 要求の適用中は上で除外済みなので、ここへ来る位置の変化は利用者のスクロール。読み取り待ちのリンク移動を捨てる。
+        _followId++;
         _offsetX = offsetX;
         _offsetY = offsetY;
         _scrollPlaced = true;
@@ -782,7 +863,7 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
 
     private void EnsureTextWorker()
     {
-        if (_disposed || _textService is null || _textDenied) return;
+        if (_disposed || _readText is null) return;
         if (_textWorker is { IsCompleted: false }) return;
         if (NextPageToRead() < 0)
         {
@@ -818,20 +899,12 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
                 UpdateTextStatus();
                 try
                 {
-                    var page = await _textService!.ReadPageAsync(index, token);
+                    var page = await _readText!(index, token);
                     if (token.IsCancellationRequested || _disposed) return;
                     StoreText(index, page);
                 }
                 catch (OperationCanceledException)
                 {
-                    return;
-                }
-                catch (UnauthorizedAccessException ex)
-                {
-                    // コピー禁止は文書全体の設定なので、1 回だけ伝えて以後は読まない。
-                    if (token.IsCancellationRequested || _disposed) return;
-                    _textDenied = true;
-                    _textDeniedMessage = ex.Message;
                     return;
                 }
                 catch (Exception ex)
@@ -850,6 +923,13 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
 
     private void StoreText(int index, PdfTextPage page)
     {
+        if (page.IsCopyDenied)
+        {
+            // コピー禁止は文書全体の設定。文字は空のまま、リンクのために読み取りは続ける。
+            _textDenied = true;
+            _textDeniedMessage = TextCopyDeniedMessage;
+        }
+
         _textCache[index] = page;
         _textUsage.Remove(index);
         _textUsage.Add(index);
@@ -876,7 +956,7 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
 
     private void UpdateTextStatus()
     {
-        if (_textService is null)
+        if (_readText is null)
         {
             TextSelectionStatus = null;
             return;
@@ -949,7 +1029,7 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         ClearSelection();
         _generationCancellation.Dispose();
         _lifetime.Dispose();
-        _textService?.Dispose();
+        _textOwner?.Dispose();
         _renderer.Dispose();
     }
 }

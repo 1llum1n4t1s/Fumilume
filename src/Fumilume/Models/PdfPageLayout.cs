@@ -139,6 +139,18 @@ public sealed class PdfPageLayout
         return Math.Clamp(_tops[index] - PageGap, 0, MaxOffsetY(viewportHeight));
     }
 
+    /// <summary>
+    /// ページ内の位置（上端 0・下端 1）を表示領域の上端へ出すスクロール量。0 以下はページ先頭と同じ。
+    /// </summary>
+    public double OffsetToPagePosition(int index, double fraction, double viewportHeight)
+    {
+        if (PageCount == 0) return 0;
+        if (!(fraction > 0)) return OffsetToPageTop(index, viewportHeight);
+        index = Math.Clamp(index, 0, PageCount - 1);
+        fraction = Math.Min(fraction, 1);
+        return Math.Clamp(_tops[index] + fraction * _heights[index] - PageGap, 0, MaxOffsetY(viewportHeight));
+    }
+
     private int LastIndexWithTopAtOrBefore(double y)
     {
         int low = 0, high = PageCount - 1, found = -1;

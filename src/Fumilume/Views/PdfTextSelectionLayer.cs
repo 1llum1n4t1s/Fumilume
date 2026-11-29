@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Fumilume.Models;
 using Fumilume.ViewModels;
 
 namespace Fumilume.Views;
@@ -19,11 +20,16 @@ public sealed class PdfTextSelectionLayer : Control
     private PdfPageViewModel? _page;
     private IPointer? _capturedPointer;
     private int _anchor = -1;
+    private PdfLink? _pressedLink;
+    private Point _pressPoint;
+    private const double LinkClickTolerance = 4;
+    private readonly Cursor IbeamCursor = new(StandardCursorType.Ibeam);
+    private readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
     public PdfTextSelectionLayer()
     {
         Focusable = true;
-        Cursor = new Cursor(StandardCursorType.Ibeam);
+        Cursor = IbeamCursor;
         _copyItem = new MenuItem { Name = "PdfCopyMenuItem", Header = "コピー" };
         _selectAllItem = new MenuItem { Name = "PdfSelectAllMenuItem", Header = "ページ内の文字をすべて選択" };
         _copyItem.Click += (_, _) => _page?.Owner.CopyCommand?.Execute(null);
@@ -53,6 +59,7 @@ public sealed class PdfTextSelectionLayer : Control
         if (change.Property != PageProperty) return;
         Unsubscribe();
         ReleasePointer();
+        Cursor = IbeamCursor;
         _page = Page;
         if (VisualRoot is not null) Subscribe();
         InvalidateVisual();
@@ -92,8 +99,11 @@ public sealed class PdfTextSelectionLayer : Control
     {
         // 捕捉を手放すのは、このページの文字情報が差し替わったときだけ。
         // 隣のページの描画や画像の更新で、ドラッグを途切れさせない。
-        if (args.PropertyName == nameof(PdfPageViewModel.TextPage)) ReleasePointer();
-        if (args.PropertyName is nameof(PdfPageViewModel.TextPage)) InvalidateVisual();
+        if (args.PropertyName != nameof(PdfPageViewModel.TextPage)) return;
+        ReleasePointer();
+        // リンクの位置が変わりうるので、次のポインター移動まで古いカーソルを残さない。
+        Cursor = IbeamCursor;
+        InvalidateVisual();
     }
 
     private void OnDocumentPropertyChanged(object? sender, PropertyChangedEventArgs args)
@@ -147,6 +157,24 @@ public sealed class PdfTextSelectionLayer : Control
         return closest;
     }
 
+    /// <summary>表示位置にあるリンクを返す。重なったときは後ろのものを優先する。</summary>
+    private PdfLink? HitLink(Point displayPoint)
+    {
+        if (_page?.TextPage is not { Links.Count: > 0 } page
+            || page.Size.Width <= 0 || page.Size.Height <= 0 || Bounds.Width <= 0 || Bounds.Height <= 0) return null;
+        var point = new Point(displayPoint.X * page.Size.Width / Bounds.Width,
+            displayPoint.Y * page.Size.Height / Bounds.Height);
+        for (var index = page.Links.Count - 1; index >= 0; index--)
+            if (page.Links[index].Bounds.Contains(point)) return page.Links[index];
+        return null;
+    }
+
+    private void UpdateHoverCursor(Point displayPoint)
+    {
+        var cursor = HitLink(displayPoint) is null ? IbeamCursor : HandCursor;
+        if (!ReferenceEquals(Cursor, cursor)) Cursor = cursor;
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
@@ -154,9 +182,19 @@ public sealed class PdfTextSelectionLayer : Control
         var document = page.Owner;
         Focus();
         document.LastPressedPageIndex = page.Index;
-        _anchor = HitCharacter(e.GetPosition(this), nearest: false);
+        _pressPoint = e.GetPosition(this);
+        _pressedLink = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? null : HitLink(_pressPoint);
+        _anchor = HitCharacter(_pressPoint, nearest: false);
         if (_anchor < 0)
         {
+            if (_pressedLink is not null)
+            {
+                // 文字のない位置のリンク。離したときにたどれるよう捕捉する（選択の解除は離したときに行う）。
+                _capturedPointer = e.Pointer;
+                e.Pointer.Capture(this);
+                e.Handled = true;
+                return;
+            }
             // 文字以外をクリックしたら、どのページの選択も解除する。
             document.ClearSelection();
             return;
@@ -165,6 +203,8 @@ public sealed class PdfTextSelectionLayer : Control
             && document.SelectionPageIndex == page.Index)
             _anchor = document.SelectionStart;
         document.SelectText(page.Index, _anchor, HitCharacter(e.GetPosition(this), nearest: true));
+        // リンク上から始めた文字ドラッグ中は、手のカーソルを残さない。
+        Cursor = IbeamCursor;
         _capturedPointer = e.Pointer;
         e.Pointer.Capture(this);
         e.Handled = true;
@@ -173,6 +213,7 @@ public sealed class PdfTextSelectionLayer : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        if (e.Pointer.Captured != this) UpdateHoverCursor(e.GetPosition(this));
         if (_anchor < 0 || e.Pointer.Captured != this || _page is not { } page) return;
         var index = HitCharacter(e.GetPosition(this), nearest: true);
         if (index >= 0) page.Owner.SelectText(page.Index, _anchor, index);
@@ -183,9 +224,24 @@ public sealed class PdfTextSelectionLayer : Control
     {
         base.OnPointerReleased(e);
         if (e.InitialPressMouseButton != MouseButton.Left || _capturedPointer != e.Pointer) return;
-        var index = HitCharacter(e.GetPosition(this), nearest: true);
+        var position = e.GetPosition(this);
+        var link = _pressedLink;
+        if (link is not null && _page is { } owner && new Vector(position.X - _pressPoint.X, position.Y - _pressPoint.Y).Length < LinkClickTolerance
+            && ReferenceEquals(HitLink(position), link))
+        {
+            owner.Owner.ClearSelection();
+            ReleasePointer();
+            UpdateHoverCursor(position);
+            e.Handled = true;
+            _ = owner.Owner.FollowLinkAsync(link);
+            return;
+        }
+        var index = HitCharacter(position, nearest: true);
         if (_anchor >= 0 && index >= 0 && _page is { } page) page.Owner.SelectText(page.Index, _anchor, index);
+        // 文字のないリンク部分で押して動かして離したときも、文字以外の位置で押したときと同じく選択を解除する。
+        else if (_pressedLink is not null && _anchor < 0) _page?.Owner.ClearSelection();
         ReleasePointer();
+        UpdateHoverCursor(position);
         e.Handled = true;
     }
 
@@ -194,6 +250,7 @@ public sealed class PdfTextSelectionLayer : Control
         base.OnPointerCaptureLost(e);
         _capturedPointer = null;
         _anchor = -1;
+        _pressedLink = null;
     }
 
     private void ReleasePointer()
@@ -201,6 +258,7 @@ public sealed class PdfTextSelectionLayer : Control
         var pointer = _capturedPointer;
         _capturedPointer = null;
         _anchor = -1;
+        _pressedLink = null;
         pointer?.Capture(null);
     }
 
