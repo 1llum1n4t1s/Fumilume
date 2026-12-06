@@ -96,7 +96,7 @@ public sealed partial class SidePanelViewModel : ObservableObject
         ? "文書のタブを選ぶと見出しが出ます"
         : OutlineService.IsSupported(document.FilePath)
             ? "見出しが見つかりません"
-            : "この形式のアウトラインには対応していません";
+            : "この形式の\nアウトラインには\n対応していません"; // 文節で折り返す
 
     public string BookmarkEmptyMessage => _document is not null
         ? "Ctrl+F2 で今の行に印を付けます"

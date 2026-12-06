@@ -163,6 +163,7 @@ public sealed partial class MainWindow
     /// <summary>‹ › は、横にずらせる向きだけ押せる（端では無効）。</summary>
     private void UpdateTabScrollButtons()
     {
+        UpdateTabEdgeCut();
         if (TabScrollViewer() is not { } viewer)
         {
             return;
@@ -180,11 +181,40 @@ public sealed partial class MainWindow
         }
     }
 
+    internal const string EdgeCutClass = "edgecut";
+
+    /// <summary>
+    /// 表示範囲の左右端で一部しか見えていないタブへ <c>edgecut</c> を付ける。
+    /// 切れたタブの「×」だけが残ると持ち主のない × に見えて誤って押すため、スタイルがその × を隠す。
+    /// </summary>
+    private void UpdateTabEdgeCut()
+    {
+        if (this.FindControl<ListBox>("TabList") is not { } tabList
+            || TabScrollViewer() is not { Content: Visual content } viewer)
+        {
+            return;
+        }
+
+        for (var index = 0; index < tabList.ItemCount; index++)
+        {
+            if (tabList.ContainerFromIndex(index) is not Control container
+                || container.TranslatePoint(new Point(0, 0), content) is not { } origin)
+            {
+                continue;
+            }
+
+            var cut = origin.X < viewer.Offset.X - 0.5
+                || origin.X + container.Bounds.Width > viewer.Offset.X + viewer.Viewport.Width + 0.5;
+            SetClass(container, EdgeCutClass, cut);
+        }
+    }
+
     private void TabList_ContainerPrepared(object? sender, ContainerPreparedEventArgs e)
     {
         if (e.Container is ListBoxItem item && sender is ListBox tabList)
         {
             ApplyTabClasses(tabList, item, e.Index);
+            Dispatcher.UIThread.Post(UpdateTabEdgeCut, DispatcherPriority.Background);
         }
     }
 

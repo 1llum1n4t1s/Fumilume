@@ -79,6 +79,12 @@
     <Style Selector="ListBox.workspacetabs ListBoxItem:pointerover /template/ Border#PART_Separator">
         <Setter Property="IsVisible" Value="False" />
     </Style>
+    <!-- 表示範囲の端で一部しか見えないタブの「×」は隠す（MainWindow.TabStrip.cs が edgecut を付ける）。
+         持ち主のない × に見えて誤って押すのを防ぐ。 -->
+    <Style Selector="ListBox.workspacetabs ListBoxItem.edgecut Button.tabclose">
+        <Setter Property="Opacity" Value="0" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
     <!-- ホバー・押下は非選択だけ。選択タブは形そのものが目印なので面を足さない。 -->
     <Style Selector="ListBox.workspacetabs ListBoxItem:pointerover:not(:selected) /template/ Border#PART_Hover">
         <Setter Property="Opacity" Value="1" />
@@ -126,6 +132,13 @@
         <Setter Property="Opacity" Value="1" />
     </Style>
     <Style Selector="Button.tabaction:pointerover">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <!-- 押下とキーボードフォーカスも面で示す（テンプレートが既定のフォーカス表示を持たないため）。 -->
+    <Style Selector="Button.tabaction:pressed /template/ Border#PART_Hover, Button.tabaction:focus-visible /template/ Border#PART_Hover">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Button.tabaction:pressed, Button.tabaction:focus-visible">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
     <Style Selector="Button.tabaction:disabled">
@@ -212,8 +225,14 @@
         <Setter Property="HorizontalContentAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
-    <Style Selector="Button.tabclose:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Button.tabclose:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.tabclose:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource TabCloseHoverBg}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <!-- 押下は hover より一段濃い面（pointerover と同時に立つので、後ろに書いて勝たせる）。 -->
+    <Style Selector="Button.tabclose:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource TabClosePressedBg}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
 
     <!-- コマンドバーのボタン。アイコンのみ・アイコン＋文言のどちらでも高さが揃うようにする。 -->

@@ -21,6 +21,12 @@ public abstract partial class WorkspaceTabViewModel : ObservableObject
     /// <summary>タブ一覧に出す表示名。</summary>
     public abstract string TabTitle { get; }
 
+    /// <summary>タブ一覧に出す題名（未保存の印を含まない）。印は <see cref="IsUnsaved"/> を別の要素で出す。</summary>
+    public virtual string TabLabel => TabTitle;
+
+    /// <summary>未保存の変更があるか。長い題名が省略されても印が切れないよう、題名とは別に出す。</summary>
+    public virtual bool IsUnsaved => false;
+
     /// <summary>タブ一覧のアイコン（同梱 Fluent System Icons のグリフ）。</summary>
     public abstract string TabGlyph { get; }
 

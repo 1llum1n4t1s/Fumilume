@@ -134,7 +134,7 @@ public sealed class SidePanelTests
         viewModel.SidePanel.SelectSidePanelCommand.Execute(SidePanelKind.Outline);
 
         // 無題の文書は拡張子が無いので解析できない。
-        Assert.Equal("この形式のアウトラインには対応していません", viewModel.SidePanel.OutlineEmptyMessage);
+        Assert.Equal("この形式の\nアウトラインには\n対応していません", viewModel.SidePanel.OutlineEmptyMessage);
 
         LoadMarkdown(viewModel, "見出しの無い本文\n");
         Assert.Equal("見出しが見つかりません", viewModel.SidePanel.OutlineEmptyMessage);

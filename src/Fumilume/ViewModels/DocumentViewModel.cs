@@ -39,6 +39,10 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
 
     public override string TabTitle => DisplayTitle;
 
+    public override string TabLabel => DisplayName;
+
+    public override bool IsUnsaved => IsModified;
+
     public override string TabTooltip => PathDisplay;
 
     public override bool IsDocumentTab => true;
@@ -50,6 +54,7 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
     [NotifyPropertyChangedFor(nameof(DisplayTitle))]
     [NotifyPropertyChangedFor(nameof(PathDisplay))]
     [NotifyPropertyChangedFor(nameof(TabTitle))]
+    [NotifyPropertyChangedFor(nameof(TabLabel))]
     [NotifyPropertyChangedFor(nameof(TabTooltip))]
     [NotifyPropertyChangedFor(nameof(IsMarkdown))]
     [NotifyPropertyChangedFor(nameof(IsCsv))]
@@ -60,6 +65,7 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayTitle))]
     [NotifyPropertyChangedFor(nameof(TabTitle))]
+    [NotifyPropertyChangedFor(nameof(IsUnsaved))]
     private bool _isModified;
 
     [ObservableProperty]

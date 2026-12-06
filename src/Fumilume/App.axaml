@@ -15,10 +15,11 @@
                     <!-- 固定タブの目印。アクセント色ではなく、テーマ内の明暗差で示す。 -->
                     <SolidColorBrush x:Key="TabPinnedBar" Color="#5F6368" />
                     <!-- 閉じるボタンのホバー面。ホバー中の行（TabHoverBg）に埋もれない一段濃い色。 -->
-                    <SolidColorBrush x:Key="TabCloseHoverBg" Color="#D0D3D9" />
+                    <SolidColorBrush x:Key="TabCloseHoverBg" Color="#C4C8CF" />
+                    <SolidColorBrush x:Key="TabClosePressedBg" Color="#B0B5BD" />
                     <!-- 左パネル切り替えボタンの「今の面」を示す塗り。横タブ（TabShape）の選択色とは用途が違うので
                          専用トークンにしてある（共用すると、タブの配色を変えるたびにこちらが崩れる）。 -->
-                    <SolidColorBrush x:Key="PanelSwitchActiveBg" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="PanelSwitchActiveBg" Color="#C4C7CC" />
                     <SolidColorBrush x:Key="ContentBg" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="EditorBg" Color="#FBFBFC" />
                     <!-- 白背景でも本文との差が分かり、WCAG AA の 4.5:1 を超えるリンク色。 -->
@@ -58,6 +59,7 @@
                     <SolidColorBrush x:Key="TabSeparator" Color="#5F6368" />
                     <SolidColorBrush x:Key="TabPinnedBar" Color="#BDC1C6" />
                     <SolidColorBrush x:Key="TabCloseHoverBg" Color="#3C4043" />
+                    <SolidColorBrush x:Key="TabClosePressedBg" Color="#52565B" />
                     <SolidColorBrush x:Key="PanelSwitchActiveBg" Color="#56595D" />
                     <SolidColorBrush x:Key="ContentBg" Color="#2B2C2F" />
                     <SolidColorBrush x:Key="EditorBg" Color="#242528" />

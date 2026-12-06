@@ -150,7 +150,7 @@
                     </ListBox.ItemsPanel>
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:WorkspaceTabViewModel">
-                            <!-- 列はアイコン 30・題名・末尾 Auto。高さは設定「タブの厚み」（TabItemHeight）、
+                            <!-- 列はアイコン 30・題名（右端に未保存の印）・末尾 Auto。高さは設定「タブの厚み」（TabItemHeight）、
                                  幅は TabItemWidth に追従させる。
                                  ピン留めの操作入口は常時表示のボタンではなく、タブの右クリックメニュー。
                                  固定タブは末尾が閉じるボタンではなくピンの目印になるため、閉じる手段は
@@ -159,11 +159,19 @@
                                   ColumnDefinitions="30,*,Auto" Background="Transparent">
                                 <TextBlock Grid.Column="0" Classes="icon" Text="{Binding TabGlyph}"
                                            HorizontalAlignment="Center" />
-                                <TextBlock Grid.Column="1" Text="{Binding TabTitle}" FontSize="12.5"
-                                           Margin="0,0,6,0"
-                                           FontStyle="{Binding PreviewFontStyle}"
-                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                           ToolTip.Tip="{Binding TabTooltip}" />
+                                <!-- 未保存の印は題名と別の要素（右寄せ）に置く。長い題名が省略されても印が切れない。 -->
+                                <DockPanel Grid.Column="1" Margin="0,0,6,0" LastChildFill="True">
+                                    <TextBlock DockPanel.Dock="Right" Text="●" FontSize="10" Margin="4,0,0,0"
+                                               Foreground="{DynamicResource TextPrimary}"
+                                               VerticalAlignment="Center"
+                                               IsVisible="{Binding IsUnsaved}"
+                                               AutomationProperties.Name="未保存"
+                                               ToolTip.Tip="未保存" />
+                                    <TextBlock Text="{Binding TabLabel}" FontSize="12.5"
+                                               FontStyle="{Binding PreviewFontStyle}"
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding TabTooltip}" />
+                                </DockPanel>
                                 <!-- 固定中の目印。輪郭だけのアイコンフォントでは小さいと読み取りにくいので、
                                      塗りつぶしのベクターパスを斜め（-35 度）に傾けて、閉じるボタンの位置へ出す。 -->
                                 <Path Grid.Column="2" Classes="pinmark" Width="14" Height="14"
@@ -200,7 +208,7 @@
             </Grid>
 
             <!-- ===== 左サイドのパネル =====
-                 アウトライン・ブックマークを同じ場所で切り替える。1 枚に 1 つの
+                 アウトライン・ブックマーク・エクスプローラーを同じ場所で切り替える。1 枚に 1 つの
                  用途しか持たせないので、機能が増えても幅と優先度が崩れない。
                  フォルダ横断検索の結果だけは 1 行 1 一致で横幅が要るため、ここではなく
                  中央のタブに出す（最小幅では場所と本文が同時に読めない）。 -->
@@ -274,65 +282,79 @@
                         </Panel>
 
                         <!-- エクスプローラー。左ペインを 1 面だけで使うので、上下に分割せず全高を占める。 -->
-                <Grid x:Name="FolderExplorerRoot" RowDefinitions="Auto,*,Auto"
-                      IsVisible="{Binding SidePanel.IsExplorerPanel}">
-                    <Grid ColumnDefinitions="*,Auto" Margin="8,2,6,6">
-                        <TextBlock Text="エクスプローラー" FontSize="12" FontWeight="SemiBold"
-                                   VerticalAlignment="Center" Margin="0,0,6,0"
-                                   TextTrimming="CharacterEllipsis" ToolTip.Tip="エクスプローラー"
-                                   Foreground="{DynamicResource TextSecondary}" />
-                        <Button Grid.Column="1" Classes="command" Content="…" Width="28" Height="28" Padding="0"
-                                AutomationProperties.Name="フォルダ操作" ToolTip.Tip="フォルダ操作">
-                            <Button.Flyout>
-                                <MenuFlyout>
-                                    <MenuItem Header="フォルダを開く" Command="{Binding OpenFolderCommand}" />
-                                    <MenuItem Header="更新" Command="{Binding RefreshFolderCommand}" />
-                                    <MenuItem Header="すべて折りたたむ" Command="{Binding CollapseFoldersCommand}" />
-                                    <MenuItem Header="現在のファイルを表示" Command="{Binding RevealFileInFolderCommand}" />
-                                    <Separator />
-                                    <MenuItem Header="フォルダを閉じる" Command="{Binding CloseFolderCommand}" />
-                                </MenuFlyout>
-                            </Button.Flyout>
-                        </Button>
-                    </Grid>
-                    <StackPanel Grid.Row="1" IsVisible="{Binding !HasFolder}" Margin="14,12" Spacing="12">
-                        <TextBlock Text="フォルダが開かれていません" TextWrapping="Wrap" FontSize="12"
-                                   Foreground="{DynamicResource TextSecondary}" />
-                        <Button x:Name="OpenFolderButton" Content="フォルダを開く"
-                                Command="{Binding OpenFolderCommand}" HorizontalAlignment="Stretch"
-                                AutomationProperties.Name="フォルダを開く" />
-                    </StackPanel>
-                    <TreeView x:Name="FolderTree" Grid.Row="1" ItemsSource="{Binding FolderRoots}"
-                              IsVisible="{Binding HasFolder}"
-                              SelectedItem="{Binding SelectedFolderNode}" Focusable="True"
-                              ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                              ScrollViewer.AllowAutoHide="False"
-                              AutomationProperties.Name="フォルダツリー">
-                        <TreeView.Styles>
-                            <Style Selector="TreeViewItem" x:DataType="vm:FolderTreeNode">
-                                <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
-                                            <Setter Property="MinHeight" Value="24" />
-                            </Style>
-                        </TreeView.Styles>
-                        <TreeView.ItemTemplate>
-                            <TreeDataTemplate x:DataType="vm:FolderTreeNode" ItemsSource="{Binding Children}">
-                                <StackPanel>
+                        <Grid x:Name="FolderExplorerRoot" RowDefinitions="Auto,*,Auto"
+                              IsVisible="{Binding SidePanel.IsExplorerPanel}">
+                            <Grid ColumnDefinitions="*,Auto" Margin="8,2,6,6">
+                                <TextBlock Text="エクスプローラー" FontSize="12" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" Margin="0,0,6,0"
+                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="エクスプローラー"
+                                           Foreground="{DynamicResource TextSecondary}" />
+                                <Button Grid.Column="1" Classes="command" Content="…" Width="28" Height="28" Padding="0"
+                                        AutomationProperties.Name="フォルダ操作" ToolTip.Tip="フォルダ操作">
+                                    <Button.Flyout>
+                                        <MenuFlyout>
+                                            <MenuItem Header="フォルダを開く" Command="{Binding OpenFolderCommand}" />
+                                            <MenuItem Header="更新" Command="{Binding RefreshFolderCommand}" />
+                                            <MenuItem Header="すべて折りたたむ" Command="{Binding CollapseFoldersCommand}" />
+                                            <MenuItem Header="現在のファイルを表示" Command="{Binding RevealFileInFolderCommand}" />
+                                            <Separator />
+                                            <MenuItem Header="フォルダを閉じる" Command="{Binding CloseFolderCommand}" />
+                                        </MenuFlyout>
+                                    </Button.Flyout>
+                                </Button>
+                            </Grid>
+                            <StackPanel Grid.Row="1" IsVisible="{Binding !HasFolder}" Margin="14,12" Spacing="12">
+                                <TextBlock Text="フォルダが開かれていません" TextWrapping="Wrap" FontSize="12"
+                                           Foreground="{DynamicResource TextSecondary}" />
+                                <Button x:Name="OpenFolderButton" Content="フォルダを開く"
+                                        Command="{Binding OpenFolderCommand}" HorizontalAlignment="Stretch"
+                                        AutomationProperties.Name="フォルダを開く" />
+                            </StackPanel>
+                            <TreeView x:Name="FolderTree" Grid.Row="1" ItemsSource="{Binding FolderRoots}"
+                                      IsVisible="{Binding HasFolder}"
+                                      SelectedItem="{Binding SelectedFolderNode}" Focusable="True"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                      ScrollViewer.AllowAutoHide="False"
+                                      AutomationProperties.Name="エクスプローラーのツリー">
+                                <TreeView.Styles>
+                                    <Style Selector="TreeViewItem" x:DataType="vm:FolderTreeNode">
+                                        <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                                        <Setter Property="MinHeight" Value="24" />
+                                    </Style>
+                                    <!-- 選択行は一覧の左右端へ張り付かせず、他の面と同じ角丸の面にする。 -->
+                                    <Style Selector="TreeViewItem /template/ Border#PART_LayoutRoot">
+                                        <Setter Property="Margin" Value="6,1" />
+                                        <Setter Property="CornerRadius" Value="6" />
+                                    </Style>
+                                    <Style Selector="TreeViewItem:selected /template/ Border#PART_LayoutRoot, TreeViewItem:selected:pointerover /template/ Border#PART_LayoutRoot, TreeViewItem:selected:focus /template/ Border#PART_LayoutRoot, TreeViewItem:selected:focus:pointerover /template/ Border#PART_LayoutRoot">
+                                        <Setter Property="Background" Value="{DynamicResource SettingsNavSelected}" />
+                                    </Style>
+                                    <Style Selector="TreeViewItem /template/ ContentPresenter#PART_HeaderPresenter TextBlock.icon">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+                                    </Style>
+                                    <Style Selector="TreeViewItem:selected /template/ ContentPresenter#PART_HeaderPresenter TextBlock.icon">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+                                    </Style>
+                                </TreeView.Styles>
+                                <TreeView.ItemTemplate>
+                                    <TreeDataTemplate x:DataType="vm:FolderTreeNode" ItemsSource="{Binding Children}">
+                                        <StackPanel>
                                             <Grid ColumnDefinitions="22,*" Background="Transparent" MinHeight="22"
-                                          PointerPressed="FolderNode_PointerPressed" ToolTip.Tip="{Binding Tooltip}">
-                                        <TextBlock Classes="icon" Text="{Binding Glyph}" Foreground="{DynamicResource TextSecondary}" />
-                                        <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12.5"
-                                                   VerticalAlignment="Center" Foreground="{DynamicResource TextPrimary}" />
-                                    </Grid>
-                                    <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding HasError}"
-                                               FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" />
-                                </StackPanel>
-                            </TreeDataTemplate>
-                        </TreeView.ItemTemplate>
-                    </TreeView>
-                    <TextBlock Grid.Row="2" Text="{Binding FolderPath}" FontSize="10.5" Margin="8,4"
-                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FolderPath}"
-                               Foreground="{DynamicResource TextSecondary}" />
-                </Grid>
+                                                  PointerPressed="FolderNode_PointerPressed" ToolTip.Tip="{Binding Tooltip}">
+                                                <TextBlock Classes="icon" Text="{Binding Glyph}" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12.5"
+                                                           VerticalAlignment="Center" Foreground="{DynamicResource TextPrimary}" />
+                                            </Grid>
+                                            <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding HasError}"
+                                                       FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" />
+                                        </StackPanel>
+                                    </TreeDataTemplate>
+                                </TreeView.ItemTemplate>
+                            </TreeView>
+                            <TextBlock Grid.Row="2" Text="{Binding FolderPath}" FontSize="10.5" Margin="8,4"
+                                       TextWrapping="Wrap" ToolTip.Tip="{Binding FolderPath}"
+                                       Foreground="{DynamicResource TextSecondary}" />
+                        </Grid>
                     </Panel>
                 </Grid>
             </Grid>
