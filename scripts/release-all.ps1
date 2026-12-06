@@ -47,8 +47,14 @@ if (-not $run) {
 if ($run.status -ne 'completed') {
     & gh run watch $run.id --repo $repository --compact --exit-status
     if ($LASTEXITCODE -ne 0) { throw "Mac CIが成功しませんでした: $($run.html_url)" }
-    $run = (& gh api "repos/$repository/actions/runs/$($run.id)" | ConvertFrom-Json)
-    if ($LASTEXITCODE -ne 0) { throw 'Mac CIの取得失敗。' }
+    # watch の完了直後は REST の応答に完了状態がまだ反映されていないことがあるため、反映されるまで最大約 1 分待つ。
+    for ($attempt = 1; $attempt -le 12; $attempt++) {
+        $run = (& gh api "repos/$repository/actions/runs/$($run.id)" | ConvertFrom-Json)
+        if ($LASTEXITCODE -ne 0) { throw 'Mac CIの取得失敗。' }
+        if ($run.status -eq 'completed' -and $run.conclusion) { break }
+        Write-Host "Mac CIの完了状態の反映待ち ($attempt/12): status=$($run.status)"
+        Start-Sleep -Seconds 5
+    }
 }
 if ($run.conclusion -ne 'success' -or $run.head_sha -ne $head) { throw "Mac署名・公証・E2E検証が未完了: $($run.html_url)" }
 $attemptId = [Guid]::NewGuid().ToString('N')
