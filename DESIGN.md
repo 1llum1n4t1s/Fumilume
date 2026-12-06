@@ -38,4 +38,4 @@ Velopack更新、署名付きNative AOT、R2配布、配布物検証、通常の
 
 ## 製品ページの配信先
 
-HTMLは `../vps-web/lp/fumilume/`、公開は `fumilume.kagayoi.com` です。詳細は [product-page-hosting.md](docs/design/product-page-hosting.md) と [AGENTS.md](AGENTS.md#製品ページの配信先) を参照してください。
+HTMLは `../vps-web/lp/fumilume/`、公開は `fumilume.kagayoi.com` です。詳細は [product-page-hosting.md](docs/design/product-page-hosting.md) を参照してください。
