@@ -357,7 +357,8 @@ public sealed class AppOptionsViewModel : ObservableObject
 
     /// <summary>前回開いていた左パネル。設定タブには出さず、操作した結果だけを覚える。</summary>
     public SidePanelKind SidePanel
-        => Enum.TryParse<SidePanelKind>(_settings.SidePanel, out var kind) && Enum.IsDefined(kind)
+        => Enum.TryParse<SidePanelKind>(_settings.SidePanel, out var kind)
+            && Enum.GetNames<SidePanelKind>().Contains(_settings.SidePanel)
             ? kind
             : SidePanelKind.Outline;
 

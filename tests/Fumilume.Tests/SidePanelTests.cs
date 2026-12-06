@@ -36,6 +36,27 @@ public sealed class SidePanelTests
     }
 
     [Fact]
+    public void TheExplorerIsRememberedAndTheToggleReturnsToThePreviousPanel()
+    {
+        using var storage = new TemporaryStorage();
+        var settings = new AppSettings();
+        var viewModel = CreateViewModel(settings);
+        viewModel.SidePanel.SelectSidePanelCommand.Execute(SidePanelKind.Bookmarks);
+
+        viewModel.ToggleFolderTreeCommand.Execute(null);
+
+        Assert.True(viewModel.IsFolderTreeVisible);
+        Assert.Equal(nameof(SidePanelKind.Explorer), settings.SidePanel);
+        Assert.Equal(SidePanelKind.Explorer, CreateViewModel(settings).SidePanel.Kind);
+        Assert.False(viewModel.SidePanel.IsBookmarksPanel);
+
+        viewModel.ToggleFolderTreeCommand.Execute(null);
+
+        Assert.False(viewModel.IsFolderTreeVisible);
+        Assert.Equal(SidePanelKind.Bookmarks, viewModel.SidePanel.Kind);
+    }
+
+    [Fact]
     public void AnUnreadableStoredPanelFallsBackToTheOutline()
     {
         var viewModel = CreateViewModel(new AppSettings { SidePanel = "存在しない面" });

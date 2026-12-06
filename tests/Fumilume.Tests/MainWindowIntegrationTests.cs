@@ -1639,10 +1639,10 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
             .OfType<Button>()
             .Where(button => button.Classes.Contains("panelswitch"))
             .ToList();
-        // 縦のタブ面は撤去した（横タブへ移行）ので、切り替えはアウトラインとブックマークの 2 つ。
+        // 縦のタブ面は撤去した（横タブへ移行）ので、切り替えはアウトライン・ブックマーク・エクスプローラーの 3 つ。
         // 既定の面はアウトライン。
-        Assert.Equal(2, switches.Count);
-        Assert.Equal([true, false], switches.Select(button => button.Classes.Contains("active")));
+        Assert.Equal(3, switches.Count);
+        Assert.Equal([true, false, false], switches.Select(button => button.Classes.Contains("active")));
 
         var outline = scope.Window.FindControl<ListBox>("OutlineList");
         var bookmarks = scope.Window.FindControl<ListBox>("BookmarkList");
@@ -1657,14 +1657,22 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
         Assert.Equal(SidePanelKind.Bookmarks, scope.ViewModel.SidePanel.Kind);
         Assert.False(outline.IsEffectivelyVisible);
         Assert.True(bookmarks.IsEffectivelyVisible);
-        Assert.Equal([false, true], switches.Select(button => button.Classes.Contains("active")));
+        Assert.Equal([false, true, false], switches.Select(button => button.Classes.Contains("active")));
 
         switches[0].Command?.Execute(switches[0].CommandParameter);
         Dispatcher.UIThread.RunJobs();
 
         Assert.Equal(SidePanelKind.Outline, scope.ViewModel.SidePanel.Kind);
         Assert.True(outline.IsEffectivelyVisible);
-        Assert.Equal([true, false], switches.Select(button => button.Classes.Contains("active")));
+        Assert.Equal([true, false, false], switches.Select(button => button.Classes.Contains("active")));
+
+        switches[2].Command?.Execute(switches[2].CommandParameter);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(SidePanelKind.Explorer, scope.ViewModel.SidePanel.Kind);
+        Assert.False(outline.IsEffectivelyVisible);
+        Assert.False(bookmarks.IsEffectivelyVisible);
+        Assert.Equal([false, false, true], switches.Select(button => button.Classes.Contains("active")));
     });
 
     /// <summary>

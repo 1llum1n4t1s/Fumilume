@@ -18,7 +18,7 @@ namespace Fumilume.Tests;
 public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
 {
     [Fact]
-    public void StartupWithoutFolderShowsExplorerAndOpenFolderEntry() => fixture.Run(() =>
+    public void ExplorerButtonShowsOpenFolderEntryAndOtherPanelsHideWhileItIsSelected() => fixture.Run(() =>
     {
         using var storage = new TemporaryStorage();
         Assert.True(SessionStateService.Save(new SessionState { FolderTreeVisible = false }));
@@ -26,6 +26,20 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         scope.Window.Width = 720;
         scope.Window.UpdateLayout();
         var panel = scope.Window.FindControl<Grid>("FolderExplorerRoot")!;
+        var outline = scope.Window.FindControl<ListBox>("OutlineList")!;
+        var bookmarks = scope.Window.FindControl<ListBox>("BookmarkList")!;
+        Assert.False(panel.IsEffectivelyVisible);
+        Assert.True(outline.IsEffectivelyVisible);
+        var explorerButton = scope.Window.GetVisualDescendants().OfType<Button>()
+            .Single(button => button.Classes.Contains("panelswitch")
+                && Equals(button.CommandParameter, SidePanelKind.Explorer));
+        explorerButton.Command!.Execute(explorerButton.CommandParameter);
+        Dispatcher.UIThread.RunJobs();
+        scope.Window.UpdateLayout();
+        Assert.True(scope.ViewModel.IsFolderTreeVisible);
+        Assert.Contains("active", explorerButton.Classes);
+        Assert.False(outline.IsEffectivelyVisible);
+        Assert.False(bookmarks.IsEffectivelyVisible);
         Assert.True(panel.IsEffectivelyVisible);
         Assert.True(panel.Bounds.Width >= 140);
         var open = scope.Window.FindControl<Button>("OpenFolderButton")!;
@@ -39,6 +53,7 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         scope.Window.KeyPress(Key.B, RawInputModifiers.Control, default, null);
         Dispatcher.UIThread.RunJobs();
         Assert.False(panel.IsEffectivelyVisible);
+        Assert.True(outline.IsEffectivelyVisible);
         scope.Window.KeyPress(Key.B, RawInputModifiers.Control, default, null);
         Dispatcher.UIThread.RunJobs();
         Assert.True(open.IsEffectivelyVisible);
@@ -225,8 +240,6 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         Assert.Equal(tabsPanel.Bounds.Width, folderPanel.Bounds.Width, precision: 1);
         Assert.Equal(tabsPanel.TranslatePoint(default, scope.Window)!.Value.X,
             folderPanel.TranslatePoint(default, scope.Window)!.Value.X, precision: 1);
-        Assert.True(tabsPanel.TranslatePoint(new Point(0, tabsPanel.Bounds.Height), scope.Window)!.Value.Y
-            <= folderPanel.TranslatePoint(default, scope.Window)!.Value.Y);
         Assert.True(tabsPanel.TranslatePoint(new Point(tabsPanel.Bounds.Width, 0), scope.Window)!.Value.X
             <= editor.TranslatePoint(default, scope.Window)!.Value.X);
         var label = tree.GetVisualDescendants().OfType<TextBlock>().Single(item => item.Text == "click.txt");
@@ -243,15 +256,13 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         Assert.Single(scope.ViewModel.Documents, item => item.FilePath == file);
     });
     [Fact]
-    public void SidebarPointerSplitResizeHideAndRestartPreserveLayout() => fixture.Run(() =>
+    public void SidePanelButtonsShowOneFaceAtFullHeightAndRestartKeepsTheChoice() => fixture.Run(() =>
     {
         using var storage = new TemporaryStorage();
         var folder = Directory.CreateDirectory(Path.Combine(storage.Path, "workspace")).FullName;
         var file = Path.Combine(folder, "sidebar.txt");
-        const string text = "上下分割の実ファイル\r\n本文は維持する";
+        const string text = "1面だけを全高で使う\r\n本文は維持する";
         File.WriteAllText(file, text);
-        var observations = new List<object>();
-        double splitRatio;
         double sharedWidth;
         using (var scope = new WindowScope())
         {
@@ -260,132 +271,103 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
             Complete(scope.ViewModel.OpenFolderPathAsync(folder));
             Complete(scope.ViewModel.OpenFolderFileAsync(file, true));
             scope.Window.UpdateLayout();
-            var sidebar = scope.Window.FindControl<Grid>("SidebarRoot")!;
-            var top = scope.Window.FindControl<Grid>("SidePanelRoot")!;
-            var bottom = scope.Window.FindControl<Grid>("FolderExplorerRoot")!;
-            var split = scope.Window.FindControl<GridSplitter>("FolderTreeSplitter")!;
-            Assert.Equal(GridResizeDirection.Rows, split.ResizeDirection);
+            var root = scope.Window.FindControl<Grid>("SidePanelRoot")!;
+            var explorer = scope.Window.FindControl<Grid>("FolderExplorerRoot")!;
+            var outline = scope.Window.FindControl<ListBox>("OutlineList")!;
+            var bookmarks = scope.Window.FindControl<ListBox>("BookmarkList")!;
+            Assert.Null(scope.Window.FindControl<GridSplitter>("FolderTreeSplitter"));
+            Assert.True(scope.ViewModel.IsFolderTreeVisible);
+            Assert.True(explorer.IsEffectivelyVisible);
+            Assert.False(outline.IsEffectivelyVisible);
+            Assert.False(bookmarks.IsEffectivelyVisible);
+            // ボタン行を除いた全高をエクスプローラーが使う。
+            Assert.True(explorer.Bounds.Height > root.Bounds.Height - 60);
             AssertLayout(scope.Window);
-            Observe(scope, "initial");
-
-            var initialHeight = top.Bounds.Height;
-            Drag(scope.Window, split, new Vector(0, 65));
-            Assert.True(top.Bounds.Height > initialHeight + 35, "上下分割線のドラッグで上パネルが広がりません。");
-            splitRatio = top.Bounds.Height / (top.Bounds.Height + bottom.Bounds.Height);
-            Assert.Equal(splitRatio, scope.ViewModel.SidebarSplitRatio, precision: 2);
-            AssertLayout(scope.Window);
-            Observe(scope, "vertical-drag");
 
             var workspace = scope.Window.FindControl<Grid>("WorkspaceGrid")!;
             var widthSplitter = Assert.Single(workspace.Children.OfType<GridSplitter>(),
                 item => item.ResizeDirection == GridResizeDirection.Columns);
-            var initialWidth = top.Bounds.Width;
+            var initialWidth = root.Bounds.Width;
             Drag(scope.Window, widthSplitter, new Vector(-40, 0));
-            sharedWidth = top.Bounds.Width;
+            sharedWidth = root.Bounds.Width;
             Assert.True(sharedWidth < initialWidth - 20, "横幅の分割線のドラッグが反映されません。");
             AssertLayout(scope.Window);
-            Assert.Equal(splitRatio, scope.ViewModel.SidebarSplitRatio, precision: 2);
-            Observe(scope, "width-drag");
 
             scope.Window.Width = 720;
             scope.Window.Height = 460;
             Dispatcher.UIThread.RunJobs();
             scope.Window.UpdateLayout();
             AssertLayout(scope.Window);
-            Assert.True(top.Bounds.Height >= 80);
-            Assert.True(bottom.Bounds.Height >= 80);
-            Assert.Equal(splitRatio, top.Bounds.Height / (top.Bounds.Height + bottom.Bounds.Height), precision: 2);
-            Observe(scope, "minimum-window");
+            Assert.True(explorer.Bounds.Height > root.Bounds.Height - 60);
 
             foreach (var kind in new[] { SidePanelKind.Outline, SidePanelKind.Bookmarks })
             {
                 scope.ViewModel.SidePanel.Kind = kind;
+                scope.Window.UpdateLayout();
+                Assert.False(explorer.IsEffectivelyVisible);
+                Assert.Equal(kind is SidePanelKind.Outline, outline.IsEffectivelyVisible);
+                Assert.Equal(kind is SidePanelKind.Bookmarks, bookmarks.IsEffectivelyVisible);
+                // Ctrl+B は直前の面との往復。
                 scope.Window.KeyPress(Key.B, RawInputModifiers.Control, default, null);
                 Dispatcher.UIThread.RunJobs();
                 scope.Window.UpdateLayout();
-                Assert.False(bottom.IsEffectivelyVisible);
-                Assert.False(split.IsEffectivelyVisible);
-                Assert.Equal(sidebar.Bounds.Height, top.Bounds.Height, precision: 1);
-                Assert.Equal(splitRatio, scope.ViewModel.SidebarSplitRatio, precision: 2);
-                Observe(scope, $"hidden-{kind}");
-                scope.Window.KeyPress(Key.B, RawInputModifiers.Control, default, null);
-                Dispatcher.UIThread.RunJobs();
-                scope.Window.UpdateLayout();
-                Assert.True(bottom.IsEffectivelyVisible);
-                Assert.True(split.IsEffectivelyVisible);
+                Assert.Equal(SidePanelKind.Explorer, scope.ViewModel.SidePanel.Kind);
+                Assert.True(explorer.IsEffectivelyVisible);
+                Assert.False(outline.IsEffectivelyVisible);
+                Assert.False(bookmarks.IsEffectivelyVisible);
                 AssertLayout(scope.Window);
-                Assert.Equal(splitRatio, top.Bounds.Height / (top.Bounds.Height + bottom.Bounds.Height), precision: 2);
+                scope.Window.KeyPress(Key.B, RawInputModifiers.Control, default, null);
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(kind, scope.ViewModel.SidePanel.Kind);
+                Assert.False(explorer.IsEffectivelyVisible);
             }
-            scope.ViewModel.SidePanel.Kind = SidePanelKind.Outline;
+
+            scope.ViewModel.SidePanel.Kind = SidePanelKind.Bookmarks;
             Assert.Equal(text, scope.ViewModel.SelectedDocument!.Text);
             Complete(scope.ViewModel.PersistSessionStateAsync());
-            Assert.Equal(splitRatio, SessionStateService.Load().SidebarSplitRatio, precision: 2);
-            Observe(scope, "reshown");
         }
 
         Assert.Equal(sharedWidth, SettingsService.Load().SidePanelWidth, precision: 1);
+        Assert.Equal(nameof(SidePanelKind.Bookmarks), SettingsService.Load().SidePanel);
         using (var restored = new WindowScope(SettingsService.Load()))
         {
-            Until(() => restored.ViewModel.HasFolder && restored.ViewModel.SelectedDocument?.FilePath == file);
-            restored.Window.Width = 720;
-            restored.Window.Height = 460;
+            Until(() => restored.ViewModel.HasFolder && restored.ViewModel.SelectedDocument?.FilePath == file
+                && restored.ViewModel.SidePanel.Kind == SidePanelKind.Bookmarks);
             restored.Window.UpdateLayout();
-            var top = restored.Window.FindControl<Grid>("SidePanelRoot")!;
-            var bottom = restored.Window.FindControl<Grid>("FolderExplorerRoot")!;
-            AssertLayout(restored.Window);
-            Assert.Equal(sharedWidth, top.Bounds.Width, precision: 1);
-            Assert.Equal(splitRatio, restored.ViewModel.SidebarSplitRatio, precision: 2);
-            Assert.Equal(splitRatio, top.Bounds.Height / (top.Bounds.Height + bottom.Bounds.Height), precision: 2);
-            Assert.Equal(text, restored.ViewModel.SelectedDocument!.Text);
-            Assert.Equal(text, File.ReadAllText(file));
-            Observe(restored, "restored");
-        }
-        if (Environment.GetEnvironmentVariable("FUMILUME_E2E_ARTIFACTS") is { Length: > 0 } directory)
-        {
-            Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, "sidebar-split.json"),
-                JsonSerializer.Serialize(new { HeadlessAppFixture.UsesSkia, SavedRatio = splitRatio,
-                    SavedWidth = sharedWidth, Observations = observations }, new JsonSerializerOptions { WriteIndented = true }));
+            Assert.False(restored.ViewModel.IsFolderTreeVisible);
+            Assert.False(restored.Window.FindControl<Grid>("FolderExplorerRoot")!.IsEffectivelyVisible);
+            Assert.True(restored.Window.FindControl<ListBox>("BookmarkList")!.IsEffectivelyVisible);
+            Assert.Equal(sharedWidth, restored.Window.FindControl<Grid>("SidePanelRoot")!.Bounds.Width, precision: 1);
+            restored.ViewModel.SidePanel.Kind = SidePanelKind.Explorer;
+            Complete(restored.ViewModel.PersistSessionStateAsync());
         }
 
-        void Observe(WindowScope scope, string stage)
+        using (var explorerRestored = new WindowScope(SettingsService.Load()))
         {
-            scope.Window.UpdateLayout();
-            var top = scope.Window.FindControl<Grid>("SidePanelRoot")!;
-            var bottom = scope.Window.FindControl<Grid>("FolderExplorerRoot")!;
-            observations.Add(new { Stage = stage, WindowWidth = scope.Window.Bounds.Width,
-                WindowHeight = scope.Window.Bounds.Height, TopWidth = top.Bounds.Width, TopHeight = top.Bounds.Height,
-                BottomWidth = bottom.Bounds.Width, BottomHeight = bottom.Bounds.Height,
-                TreeVisible = bottom.IsEffectivelyVisible, Ratio = scope.ViewModel.SidebarSplitRatio });
-            if (!HeadlessAppFixture.UsesSkia || Environment.GetEnvironmentVariable("FUMILUME_E2E_ARTIFACTS") is not { Length: > 0 } directory) return;
-            Directory.CreateDirectory(directory);
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);
-            using var frame = scope.Window.CaptureRenderedFrame();
-            Assert.NotNull(frame);
-            frame.Save(Path.Combine(directory, $"sidebar-{stage}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            Until(() => explorerRestored.ViewModel.HasFolder && explorerRestored.ViewModel.SelectedDocument?.FilePath == file);
+            explorerRestored.Window.UpdateLayout();
+            Assert.Equal(SidePanelKind.Explorer, explorerRestored.ViewModel.SidePanel.Kind);
+            Assert.True(explorerRestored.Window.FindControl<Grid>("FolderExplorerRoot")!.IsEffectivelyVisible);
+            Assert.False(explorerRestored.Window.FindControl<ListBox>("BookmarkList")!.IsEffectivelyVisible);
+            Assert.Equal(text, File.ReadAllText(file));
         }
     });
 
     private static void AssertLayout(MainWindow window)
     {
         window.UpdateLayout();
-        var top = window.FindControl<Grid>("SidePanelRoot")!;
-        var bottom = window.FindControl<Grid>("FolderExplorerRoot")!;
+        var panel = window.FindControl<Grid>("SidePanelRoot")!;
         var content = window.FindControl<Border>("ContentIsland")!;
         var editor = window.FindControl<TextEditor>("Editor")!;
-        Assert.True(top.IsEffectivelyVisible);
-        Assert.True(bottom.IsEffectivelyVisible);
-        Assert.Equal(top.Bounds.Width, bottom.Bounds.Width, precision: 1);
-        Assert.Equal(top.TranslatePoint(default, window)!.Value.X, bottom.TranslatePoint(default, window)!.Value.X, precision: 1);
-        Assert.True(top.TranslatePoint(new Point(0, top.Bounds.Height), window)!.Value.Y
-            <= bottom.TranslatePoint(default, window)!.Value.Y);
-        Assert.True(top.TranslatePoint(new Point(top.Bounds.Width, 0), window)!.Value.X
+        Assert.True(panel.IsEffectivelyVisible);
+        Assert.True(panel.TranslatePoint(new Point(panel.Bounds.Width, 0), window)!.Value.X
             <= content.TranslatePoint(default, window)!.Value.X);
         Assert.True(content.TranslatePoint(new Point(content.Bounds.Width, content.Bounds.Height), window)!.Value.X <= window.Bounds.Width + 1);
         Assert.True(content.TranslatePoint(new Point(content.Bounds.Width, content.Bounds.Height), window)!.Value.Y <= window.Bounds.Height + 1);
         Assert.True(editor.Bounds.Width > 100);
         Assert.True(editor.Bounds.Height > 100);
     }
+
 
     private static void Drag(MainWindow window, GridSplitter splitter, Vector distance)
     {

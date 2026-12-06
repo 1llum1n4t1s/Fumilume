@@ -534,7 +534,6 @@ public sealed partial class MainWindow : Window
 
     private void SaveWindowBounds()
     {
-        CaptureSidebarSplitRatio();
         var settings = _options.Settings;
         settings.SidePanelWidth = Math.Clamp(
             _sidePanelColumn.ActualWidth,
@@ -587,11 +586,6 @@ public sealed partial class MainWindow : Window
         if (args.PropertyName == nameof(MainWindowViewModel.SettingsTab))
         {
             UpdateSettingsView();
-        }
-        if (args.PropertyName is nameof(MainWindowViewModel.IsFolderTreeVisible)
-            or nameof(MainWindowViewModel.SidebarSplitRatio))
-        {
-            ApplySidebarLayout();
         }
         if (args.PropertyName == nameof(MainWindowViewModel.IsCommandPaletteOpen))
         {

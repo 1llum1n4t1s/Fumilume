@@ -53,6 +53,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         SidePanel = new SidePanelViewModel(Options.SidePanel);
         SidePanel.KindChanged += Options.RememberSidePanel;
+        _folderTreeVisibleCache = SidePanel.IsExplorerPanel;
+        SidePanel.PropertyChanged += OnSidePanelPropertyChanged;
         SidePanel.StatusChanged += message => StatusMessage = message;
         NewDocument();
     }
@@ -146,8 +148,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ? Math.Clamp(session.SidebarSplitRatio, 0.1, 0.9) : 0.5;
         if (!string.IsNullOrWhiteSpace(session.FolderPath))
         {
+            // フォルダを開くとエクスプローラー面へ切り替わるので、前回の選択（設定の SidePanel）を覚えておく。
+            var savedKind = SidePanel.Kind;
             await OpenFolderPathCoreAsync(session.FolderPath);
-            IsFolderTreeVisible = session.FolderTreeVisible && HasFolder;
+            if (!(session.FolderTreeVisible && HasFolder))
+            {
+                SidePanel.Kind = savedKind is SidePanelKind.Explorer ? SidePanel.LastContentKind : savedKind;
+            }
         }
 
         var paths = startupArgs.Where(File.Exists).ToArray();

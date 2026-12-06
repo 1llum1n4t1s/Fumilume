@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -18,6 +19,7 @@ public sealed partial class MainWindowViewModel
     private Task? _folderRefreshTask;
     private bool _folderRefreshPending;
     private bool _folderRevealStale;
+    private bool _folderTreeVisibleCache;
 
     public ObservableCollection<FolderTreeNode> FolderRoots { get; } = [];
 
@@ -26,7 +28,21 @@ public sealed partial class MainWindowViewModel
     private string? _folderPath;
     public bool HasFolder => FolderPath is not null;
     [ObservableProperty] private FolderTreeNode? _selectedFolderNode;
-    [ObservableProperty] private bool _isFolderTreeVisible = true;
+    /// <summary>
+    /// エクスプローラー面を選んでいるか。左ペインは 1 面だけを出すので <see cref="SidePanel"/> の選択と同義。
+    /// false にすると直前の面（無ければアウトライン）へ戻す。
+    /// </summary>
+    public bool IsFolderTreeVisible
+    {
+        get => SidePanel.IsExplorerPanel;
+        set
+        {
+            if (value) SidePanel.Kind = SidePanelKind.Explorer;
+            else if (SidePanel.IsExplorerPanel) SidePanel.Kind = SidePanel.LastContentKind;
+        }
+    }
+
+    /// <summary>保存形式の互換のためだけに残す。左ペインは上下に分割しない。</summary>
     [ObservableProperty] private double _sidebarSplitRatio = 0.5;
 
     [RelayCommand]
@@ -227,6 +243,16 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void ToggleFolderTree() => IsFolderTreeVisible = !IsFolderTreeVisible;
 
+    private void OnSidePanelPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName != nameof(SidePanelViewModel.Kind)) return;
+        var visible = SidePanel.IsExplorerPanel;
+        if (visible == _folderTreeVisibleCache) return;
+        _folderTreeVisibleCache = visible;
+        OnPropertyChanged(nameof(IsFolderTreeVisible));
+        OnIsFolderTreeVisibleChanged(visible);
+    }
+
     public async Task OpenFolderNodeAsync(FolderTreeNode node, bool permanent)
     {
         if (node.IsPlaceholder) return;
@@ -251,7 +277,7 @@ public sealed partial class MainWindowViewModel
         if (IsFolderTreeVisible) _ = RevealSelectedFileAsync();
     }
 
-    partial void OnIsFolderTreeVisibleChanged(bool value)
+    private void OnIsFolderTreeVisibleChanged(bool value)
     {
         if (value && _folderRevealStale) _ = RevealSelectedFileAsync();
         else if (!value)

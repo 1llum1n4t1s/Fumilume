@@ -14,6 +14,9 @@ public enum SidePanelKind
 
     /// <summary>印を付けた行。</summary>
     Bookmarks,
+
+    /// <summary>フォルダのツリー。</summary>
+    Explorer,
 }
 
 /// <summary>ブックマーク一覧の 1 行。</summary>
@@ -37,7 +40,14 @@ public sealed partial class SidePanelViewModel : ObservableObject
 {
     private DocumentViewModel? _document;
 
-    public SidePanelViewModel(SidePanelKind initialKind) => _kind = initialKind;
+    public SidePanelViewModel(SidePanelKind initialKind)
+    {
+        _kind = initialKind;
+        LastContentKind = initialKind is SidePanelKind.Explorer ? SidePanelKind.Outline : initialKind;
+    }
+
+    /// <summary>エクスプローラー以外で最後に選んでいた面。エクスプローラーを閉じるときの戻り先。</summary>
+    internal SidePanelKind LastContentKind { get; private set; }
 
     internal event Action<SidePanelKind>? KindChanged;
 
@@ -54,11 +64,14 @@ public sealed partial class SidePanelViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsOutlinePanel))]
     [NotifyPropertyChangedFor(nameof(IsBookmarksPanel))]
+    [NotifyPropertyChangedFor(nameof(IsExplorerPanel))]
     private SidePanelKind _kind;
 
     public bool IsOutlinePanel => Kind is SidePanelKind.Outline;
 
     public bool IsBookmarksPanel => Kind is SidePanelKind.Bookmarks;
+
+    public bool IsExplorerPanel => Kind is SidePanelKind.Explorer;
 
     /// <summary>本文から拾った見出し。</summary>
     public ObservableCollection<OutlineItem> Outline { get; } = [];
@@ -111,6 +124,11 @@ public sealed partial class SidePanelViewModel : ObservableObject
 
     partial void OnKindChanged(SidePanelKind value)
     {
+        if (value is not SidePanelKind.Explorer)
+        {
+            LastContentKind = value;
+        }
+
         KindChanged?.Invoke(value);
         RefreshOutline();
         RefreshBookmarks();
