@@ -1,6 +1,6 @@
 # Fumilume
 
-Fumilume（フミルメ）は、複数の文書を Chrome のような横タブで行き来できる無料テキストエディタです。文字コードと改行コードを保ったまま編集できます。Windows と Apple Silicon Mac に対応しています。最新版は 1.0.37 です。
+Fumilume（フミルメ）は、複数の文書を Chrome のような横タブで行き来できる無料テキストエディタです。文字コードと改行コードを保ったまま編集できます。Windows と Apple Silicon Mac に対応しています。最新版は 1.0.38 です。
 
 [公式サイト](https://fumilume.kagayoi.com/) ・ [Windows x64 版](https://fumilume.kagayoi.com/Fumilume-win-Setup.exe) ・ [Windows ARM64 版](https://fumilume.kagayoi.com/Fumilume-win-arm64-Setup.exe) ・ [Apple Silicon Mac 版](https://fumilume.kagayoi.com/Fumilume-osx-arm64-Setup.pkg)
 
