@@ -118,7 +118,7 @@ public sealed partial class MainWindowViewModel
             Item("名前順に並べ替え", () => SortTabsByName(), CanSortTabs()),
             Item("パス順に並べ替え", () => SortTabsByPath(), CanSortTabs()),
             Item("並び順を反転", () => ReverseTabOrder(), CanSortTabs()),
-            Item("親フォルダをフォルダツリーで開く", () => OpenParentFolderAsync(tab), CanOpenParentFolder(tab)),
+            Item("親フォルダをエクスプローラーで開く", () => OpenParentFolderAsync(tab), CanOpenParentFolder(tab)),
             Item("タブ名をコピー", () => CopyTabNameAsync(tab)),
             Item("file URI としてコピー", () => CopyTabFileUriAsync(tab), CanCopyTabPathText(tab)),
             Item("Markdown リンクとしてコピー", () => CopyTabMarkdownLinkAsync(tab), CanCopyTabPathText(tab)),
