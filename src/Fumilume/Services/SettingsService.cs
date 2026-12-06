@@ -106,10 +106,10 @@ public sealed class AppSettings
     public bool GrepIncludeSubfolders { get; set; } = true;
 
     // ===== 左サイドのパネル =====
-    /// <summary>前回開いていた左パネル（SidePanelKind の名前。読めない値は「タブ一覧」へ倒す）。</summary>
-    public string SidePanel { get; set; } = "Tabs";
+    /// <summary>前回開いていた左パネル（SidePanelKind の名前。読めない値・旧版の「Tabs」はアウトラインへ倒す）。</summary>
+    public string SidePanel { get; set; } = "Outline";
 
-    /// <summary>左のタブ・アウトライン・ブックマーク領域の幅。</summary>
+    /// <summary>左パネル（検索・アウトライン等）の幅。</summary>
     public double SidePanelWidth { get; set; } = AppSettingsDefaults.SidePanelWidth;
 
     // ===== ファイル（sakura の共通設定『ファイル』『バックアップ』相当） =====
@@ -144,7 +144,7 @@ public sealed class AppSettings
 
     public bool UseAcrylic { get; set; } = true;
 
-    /// <summary>左のタブ一覧の 1 行の厚み（px）。</summary>
+    /// <summary>横タブ列の高さ（px）。</summary>
     public double TabHeight { get; set; } = AppSettingsDefaults.TabHeight;
 
     // ===== ウィンドウ =====
@@ -197,7 +197,7 @@ internal static class AppSettingsDefaults
     // DocumentFileService の byte 配列上限を超えない整数 MB。
     public const int MaximumLargeFileThresholdMegabytes = 2047;
 
-    /// <summary>Kiriha と同じ縦タブ高さの契約。</summary>
+    /// <summary>横タブ列の高さ（TabHeight）の下限・上限。</summary>
     public const double MinimumTabHeight = 26;
     public const double MaximumTabHeight = 60;
     public const double MinimumSidePanelWidth = 120;

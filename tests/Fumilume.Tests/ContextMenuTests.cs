@@ -1,4 +1,3 @@
-using Fumilume.Models;
 using Fumilume.Services;
 using Fumilume.ViewModels;
 
@@ -15,8 +14,8 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
 
     private static readonly string[] WindowsTabLayout =
     [
-        "新しいタブを下に開く", Separator, "タブをピン留め", Separator,
-        "タブを閉じる", "下側のタブを閉じる", "他のタブを閉じる", "タブの詳細操作", Separator,
+        "新しいタブを右に開く", Separator, "タブをピン留め", Separator,
+        "タブを閉じる", "右側のタブを閉じる", "他のタブを閉じる", "タブの詳細操作", Separator,
         "閉じたタブを開く", "最近閉じたタブ", Separator,
         "切り取り", "コピー", "パスのコピー", "名前の変更", "削除", Separator,
         "ターミナルで開く", "エクスプローラーで表示",
@@ -24,8 +23,8 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
 
     private static readonly string[] DetailLayout =
     [
-        "上側のタブを閉じる", "ピン留めされていないタブをすべて閉じる", "すべてのタブをピン留め", "すべてのピン留めを解除",
-        "上側のタブをピン留め", "下側のタブをピン留め", "すべてのタブを開き直す", "上側のタブを開き直す", "下側のタブを開き直す",
+        "左側のタブを閉じる", "ピン留めされていないタブをすべて閉じる", "すべてのタブをピン留め", "すべてのピン留めを解除",
+        "左側のタブをピン留め", "右側のタブをピン留め", "すべてのタブを開き直す", "左側のタブを開き直す", "右側のタブを開き直す",
         "先頭へ移動", "末尾へ移動", "名前順に並べ替え", "パス順に並べ替え", "並び順を反転",
         "親フォルダをフォルダツリーで開く", "タブ名をコピー", "file URI としてコピー", "Markdown リンクとしてコピー",
         "すべてのタブのパスをコピー",
@@ -53,11 +52,11 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
 
         var first = vm.BuildTabContextMenu(TabOf(vm, paths[0]), false);
         Assert.Contains("先頭へ移動", Disabled(Entry(first, "タブの詳細操作").Children!));
-        Assert.Contains("上側のタブを閉じる", Disabled(Entry(first, "タブの詳細操作").Children!));
-        Assert.DoesNotContain("下側のタブを閉じる", Disabled(first));
+        Assert.Contains("左側のタブを閉じる", Disabled(Entry(first, "タブの詳細操作").Children!));
+        Assert.DoesNotContain("右側のタブを閉じる", Disabled(first));
 
         var last = vm.BuildTabContextMenu(TabOf(vm, paths[2]), false);
-        Assert.Contains("下側のタブを閉じる", Disabled(last));
+        Assert.Contains("右側のタブを閉じる", Disabled(last));
         Assert.Contains("末尾へ移動", Disabled(Entry(last, "タブの詳細操作").Children!));
         Assert.DoesNotContain("他のタブを閉じる", Disabled(last));
     });
@@ -108,7 +107,7 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
 
         var menu = vm.BuildTabContextMenu(TabOf(vm, paths[0]), false);
         Assert.Equal(
-            ["下側のタブを閉じる", "他のタブを閉じる", "切り取り", "コピー", "名前の変更", "削除", "プロパティ",
+            ["右側のタブを閉じる", "他のタブを閉じる", "切り取り", "コピー", "名前の変更", "削除", "プロパティ",
                 "ターミナルで開く", "エクスプローラーで表示"],
             Disabled(menu));
         Assert.True(Entry(menu, "パスのコピー").IsEnabled);
@@ -120,8 +119,8 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
         var untitled = Assert.Single(vm.Tabs);
         var menu = vm.BuildTabContextMenu(untitled, false);
         Assert.Equal(
-            ["新しいタブを下に開く", Separator, "タブをピン留め", Separator,
-                "タブを閉じる", "下側のタブを閉じる", "他のタブを閉じる", "タブの詳細操作", Separator,
+            ["新しいタブを右に開く", Separator, "タブをピン留め", Separator,
+                "タブを閉じる", "右側のタブを閉じる", "他のタブを閉じる", "タブの詳細操作", Separator,
                 "閉じたタブを開く", "最近閉じたタブ"],
             Layout(menu));
 

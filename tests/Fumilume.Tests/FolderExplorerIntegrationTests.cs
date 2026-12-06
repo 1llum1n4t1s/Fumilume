@@ -297,7 +297,7 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
             Assert.Equal(splitRatio, top.Bounds.Height / (top.Bounds.Height + bottom.Bounds.Height), precision: 2);
             Observe(scope, "minimum-window");
 
-            foreach (var kind in new[] { SidePanelKind.Tabs, SidePanelKind.Outline, SidePanelKind.Bookmarks })
+            foreach (var kind in new[] { SidePanelKind.Outline, SidePanelKind.Bookmarks })
             {
                 scope.ViewModel.SidePanel.Kind = kind;
                 scope.Window.KeyPress(Key.B, RawInputModifiers.Control, default, null);
@@ -316,7 +316,7 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
                 AssertLayout(scope.Window);
                 Assert.Equal(splitRatio, top.Bounds.Height / (top.Bounds.Height + bottom.Bounds.Height), precision: 2);
             }
-            scope.ViewModel.SidePanel.Kind = SidePanelKind.Tabs;
+            scope.ViewModel.SidePanel.Kind = SidePanelKind.Outline;
             Assert.Equal(text, scope.ViewModel.SelectedDocument!.Text);
             Complete(scope.ViewModel.PersistSessionStateAsync());
             Assert.Equal(splitRatio, SessionStateService.Load().SidebarSplitRatio, precision: 2);

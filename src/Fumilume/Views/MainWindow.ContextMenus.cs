@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 using Fumilume.Services;
@@ -9,8 +8,9 @@ using Fumilume.ViewModels;
 namespace Fumilume.Views;
 
 /// <summary>
-/// 縦タブとフォルダツリーの右クリックメニュー。項目は <see cref="MainWindowViewModel"/> が組み立て、
-/// ここは「どの行で起きたか」の特定と <see cref="MenuFlyout"/> への変換・表示だけを受け持つ。
+/// 横タブとフォルダツリーの右クリックメニュー。項目は <see cref="MainWindowViewModel"/> が組み立て、
+/// ここは「どのタブで起きたか」の特定と <see cref="MenuFlyout"/> への変換・表示だけを受け持つ。
+/// タブ一覧の余白（タブの右）の右クリックは、タブ列全体のメニュー（新しいタブ・閉じたタブを開く）になる。
 ///
 /// <c>MenuFlyout.ItemsSource</c> のデータバインドは階層メニューでリフレクション束縛になり、
 /// <c>PublishAot</c> のトリミングで落ちるので、エディタのメニューと同じく C# で組み立てる。
@@ -31,9 +31,10 @@ public sealed partial class MainWindow
 
     private void InitializeContextMenus()
     {
-        if (this.FindControl<ListBox>("TabList") is { } tabList)
+        // 受け口はタブ一覧ではなくタブ列全体。タブ一覧は中身の幅まで縮むので、右の余白は一覧の外になる。
+        if (this.FindControl<Grid>("TabStrip") is { } tabStrip)
         {
-            tabList.ContextRequested += TabList_ContextRequested;
+            tabStrip.ContextRequested += TabStrip_ContextRequested;
         }
 
         if (this.FindControl<TreeView>("FolderTree") is { } folderTree)
@@ -42,19 +43,19 @@ public sealed partial class MainWindow
         }
     }
 
-    private async void TabList_ContextRequested(object? sender, ContextRequestedEventArgs args)
+    private async void TabStrip_ContextRequested(object? sender, ContextRequestedEventArgs args)
     {
-        if (sender is not ListBox tabList)
+        if (sender is not Control tabStrip || this.FindControl<ListBox>("TabList") is not { } tabList)
         {
             return;
         }
 
         args.Handled = true;
-        var keyboard = !args.TryGetPosition(tabList, out _);
+        var keyboard = !args.TryGetPosition(tabStrip, out _);
         var tab = keyboard
             ? _viewModel.SelectedTab
             : (args.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext as WorkspaceTabViewModel;
-        var anchor = keyboard && tab is not null ? tabList.ContainerFromItem(tab) as Control ?? tabList : tabList;
+        var anchor = keyboard && tab is not null ? tabList.ContainerFromItem(tab) as Control ?? tabStrip : tabStrip;
         await ShowContextMenuAsync(
             anchor,
             keyboard,

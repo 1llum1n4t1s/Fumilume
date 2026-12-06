@@ -332,7 +332,7 @@
                                 </StackPanel>
                             </HeaderedContentControl>
 
-                            <HeaderedContentControl Classes="settingscard" Header="タブ一覧">
+                            <HeaderedContentControl Classes="settingscard" Header="タブ">
                                 <StackPanel Spacing="8">
                                     <TextBlock Classes="settingscaption" Margin="0" Text="タブの高さ" />
                                     <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Left">
@@ -344,7 +344,7 @@
                                                    Foreground="{DynamicResource TextSecondary}" Text="px" />
                                     </StackPanel>
                                     <TextBlock Classes="settingscaption" TextWrapping="Wrap"
-                                               Text="Kiriha と同じ 26～60 px・2 px刻みです。既定は 34 px です。" />
+                                               Text="ウィンドウ上部の横タブの高さです。26～60 px・2 px刻み、既定は 34 px です。" />
                                 </StackPanel>
                             </HeaderedContentControl>
                         </StackPanel>

@@ -5,7 +5,7 @@ using Fumilume.ViewModels;
 namespace Fumilume.Tests;
 
 /// <summary>
-/// 左サイドのパネル。タブ一覧・アウトライン・ブックマークを 1 か所で切り替えるので、
+/// 左サイドのパネル。アウトライン・ブックマークを 1 か所で切り替えるので、
 /// 「開いていない面は引き直さない」「選んだ行へ飛ぶ」の 2 つが崩れないことを確かめる。
 /// </summary>
 public sealed class SidePanelTests
@@ -13,13 +13,12 @@ public sealed class SidePanelTests
     private const string MarkdownPath = @"C:\sample\notes.md";
 
     [Fact]
-    public void TheTabListIsShownFirst()
+    public void TheOutlineIsShownFirst()
     {
         var viewModel = CreateViewModel();
 
-        Assert.Equal(SidePanelKind.Tabs, viewModel.SidePanel.Kind);
-        Assert.True(viewModel.SidePanel.IsTabsPanel);
-        Assert.False(viewModel.SidePanel.IsOutlinePanel);
+        Assert.Equal(SidePanelKind.Outline, viewModel.SidePanel.Kind);
+        Assert.True(viewModel.SidePanel.IsOutlinePanel);
         Assert.False(viewModel.SidePanel.IsBookmarksPanel);
     }
 
@@ -30,18 +29,30 @@ public sealed class SidePanelTests
         var settings = new AppSettings();
         var viewModel = CreateViewModel(settings);
 
-        viewModel.SidePanel.SelectSidePanelCommand.Execute(SidePanelKind.Outline);
+        viewModel.SidePanel.SelectSidePanelCommand.Execute(SidePanelKind.Bookmarks);
 
-        Assert.Equal(nameof(SidePanelKind.Outline), settings.SidePanel);
-        Assert.Equal(SidePanelKind.Outline, CreateViewModel(settings).SidePanel.Kind);
+        Assert.Equal(nameof(SidePanelKind.Bookmarks), settings.SidePanel);
+        Assert.Equal(SidePanelKind.Bookmarks, CreateViewModel(settings).SidePanel.Kind);
     }
 
     [Fact]
-    public void AnUnreadableStoredPanelFallsBackToTheTabList()
+    public void AnUnreadableStoredPanelFallsBackToTheOutline()
     {
         var viewModel = CreateViewModel(new AppSettings { SidePanel = "存在しない面" });
 
-        Assert.Equal(SidePanelKind.Tabs, viewModel.SidePanel.Kind);
+        Assert.Equal(SidePanelKind.Outline, viewModel.SidePanel.Kind);
+    }
+
+    [Theory]
+    [InlineData("Tabs")]
+    [InlineData("0")]
+    [InlineData("2")]
+    [InlineData("-1")]
+    public void ARemovedOrNumericStoredPanelFallsBackToTheOutline(string stored)
+    {
+        var viewModel = CreateViewModel(new AppSettings { SidePanel = stored });
+
+        Assert.Equal(SidePanelKind.Outline, viewModel.SidePanel.Kind);
     }
 
     [Fact]
@@ -60,7 +71,7 @@ public sealed class SidePanelTests
     [Fact]
     public void TheOutlineIsNotParsedWhileItsPanelIsClosed()
     {
-        var viewModel = CreateViewModel();
+        var viewModel = CreateViewModel(new AppSettings { SidePanel = nameof(SidePanelKind.Bookmarks) });
 
         LoadMarkdown(viewModel, "# 表題\n");
 

@@ -4,7 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 namespace Fumilume.ViewModels;
 
 /// <summary>
-/// 左の縦タブに並ぶ項目の共通契約。
+/// 上部の横タブ列に並ぶ項目の共通契約。
 ///
 /// タブの実体を文書（<see cref="DocumentViewModel"/>）に固定せず、設定タブ
 /// （<see cref="SettingsTabViewModel"/>）のような「ファイルを持たないタブ」も同じ一覧へ並べるための基底。

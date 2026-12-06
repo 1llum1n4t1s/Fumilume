@@ -8,7 +8,7 @@ namespace Fumilume.ViewModels;
 /// <summary>
 /// フォルダ横断検索の結果タブ（秀丸の grep 結果に当たる）。
 ///
-/// 文書と同じ縦タブ一覧へ並べるのは、結果を「一時的なウィンドウ」ではなく
+/// 文書と同じ横タブ列へ並べるのは、結果を「一時的なウィンドウ」ではなく
 /// 開いている作業のひとつとして残すため。行を選べば該当ファイルの該当行へ飛べる。
 /// </summary>
 public sealed partial class GrepResultTabViewModel : WorkspaceTabViewModel, IDisposable

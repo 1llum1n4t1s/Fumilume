@@ -10,65 +10,129 @@
              項目テンプレート側（MainWindow.axaml）の Grid.Height と、この ControlTheme の
              MinHeight の両方に効かせる必要があるため、値を 1 つのリソースへ寄せてある。 -->
         <x:Double x:Key="TabItemHeight">34</x:Double>
+        <!-- 横タブ 1 枚の幅（固定）。 -->
+        <x:Double x:Key="TabItemWidth">180</x:Double>
     </Styles.Resources>
 
-    <!-- 縦タブの見た目。姉妹アプリ Kiriha と同じ作り（角丸 8・行間 1px・選択中だけ左 2px のバー）に
-         揃えてある。色は App.axaml の Tab 系トークンを使い、アクセント色ではなくテーマ内の明暗差で
-         選択・固定を示す。 -->
-    <Style Selector="ListBox.verticaltabs">
+    <!-- 横タブの見た目。非選択は形なし（文字だけ）で、ホバーで角丸の面が淡く出る。選択は TabShape
+         （上の左右が丸く、下は外向きの逆角丸で本文パネルの上枠へ S 字に繋がる）を描く。
+         色は App.axaml の Tab 系トークンを使い、アクセント色ではなくテーマ内の明暗差で示す。
+         ListBox の余白: 左 23 = 本文パネルの角丸 14 + 選択形のはみ出し 9、右 9 と下 1 = はみ出し分
+         （ScrollViewer は表示範囲で切り抜くため、余白がないと選択形の端が切れる）。 -->
+    <Style Selector="ListBox.workspacetabs">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Padding" Value="8,4,8,0" />
+        <Setter Property="Padding" Value="23,0,9,0" />
     </Style>
-    <Style Selector="ListBox.verticaltabs ListBoxItem">
+    <Style Selector="ListBox.workspacetabs ListBoxItem">
         <Setter Property="Padding" Value="0" />
-        <!-- 行の高さは設定「タブの厚み」で決まる。MainWindow のコードビハインドが TabItemHeight を
+        <!-- タブの高さは設定「タブの厚み」で決まる。MainWindow のコードビハインドが TabItemHeight を
              書き換えるので、固定値ではなく動的リソースで追従させる（項目テンプレート側の
-             Grid.Height も同じリソースを見ている）。 -->
+             Grid.Height も同じリソースを見ている）。幅は固定。 -->
         <Setter Property="MinHeight" Value="{DynamicResource TabItemHeight}" />
-        <Setter Property="Margin" Value="0,1" />
-        <Setter Property="CornerRadius" Value="8" />
-        <Setter Property="Background" Value="{DynamicResource TabIdleBg}" />
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+        <Setter Property="Width" Value="{DynamicResource TabItemWidth}" />
+        <Setter Property="Margin" Value="0" />
+        <Setter Property="ClipToBounds" Value="False" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Stretch" />
-        <!-- 既定テンプレートの選択枠・押下色を使わず、塗りと左バーだけを描くテンプレートへ差し替える。
-             下の状態別スタイルは、この PART_ContentPresenter の Background / BorderBrush を直接書き換える。 -->
+        <!-- 既定テンプレートの選択枠・押下色を使わず、区切り線・ホバー面・選択形・内容だけを重ねる。
+             PART_Shape は容器の外へ左右 9px・下 1px はみ出す（IsHitTestVisible=False なので、クリックは
+             矩形の容器が受ける）。 -->
         <Setter Property="Template">
             <ControlTemplate>
-                <ContentPresenter Name="PART_ContentPresenter"
-                                  Background="{TemplateBinding Background}"
-                                  BorderBrush="{TemplateBinding BorderBrush}"
-                                  BorderThickness="{TemplateBinding BorderThickness}"
-                                  CornerRadius="{TemplateBinding CornerRadius}"
-                                  Content="{TemplateBinding Content}"
-                                  ContentTemplate="{TemplateBinding ContentTemplate}"
-                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
-                                  Padding="{TemplateBinding Padding}" />
+                <Panel Background="Transparent" ClipToBounds="False">
+                    <Border Name="PART_Separator" Width="1" Height="16" HorizontalAlignment="Left"
+                            VerticalAlignment="Center" Background="{DynamicResource TabSeparator}" />
+                    <Border Name="PART_Hover" Margin="3,4" CornerRadius="8" Opacity="0"
+                            Background="{DynamicResource TabHoverBg}">
+                        <Border.Transitions>
+                            <Transitions>
+                                <DoubleTransition Property="Opacity" Duration="0:0:0.15" />
+                            </Transitions>
+                        </Border.Transitions>
+                    </Border>
+                    <v:TabShape Name="PART_Shape" Margin="-9,0,-9,-1" IsVisible="False" IsHitTestVisible="False"
+                                TopRadius="14" FlareRadius="9"
+                                Fill="{DynamicResource ContentBg}" Stroke="{DynamicResource Divider}" />
+                    <!-- 名前を PART_ContentPresenter にしない: FluentTheme の ListBoxItem は
+                         :selected / :pointerover でその名前の Background を青で塗るため、選択形と
+                         ホバー面が覆い隠される。 -->
+                    <ContentPresenter Name="PART_TabContent"
+                                      Background="{TemplateBinding Background}"
+                                      Content="{TemplateBinding Content}"
+                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                      Padding="{TemplateBinding Padding}" />
+                </Panel>
             </ControlTemplate>
         </Setter>
     </Style>
-    <Style Selector="ListBox.verticaltabs ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource TabHoverBg}" />
+    <!-- 区切り線は先頭・選択中・選択の右隣で消す（MainWindow.TabStrip.cs が noseparator を付け直す）。 -->
+    <Style Selector="ListBox.workspacetabs ListBoxItem.noseparator /template/ Border#PART_Separator">
+        <Setter Property="IsVisible" Value="False" />
     </Style>
-    <!-- 押している間も既定テンプレートの押下色へ戻さず、ホバーと同じ沈み方にとどめる。 -->
-    <Style Selector="ListBox.verticaltabs ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource TabHoverBg}" />
+    <!-- ホバー中のタブ自身の左の線も消す（面の左端と線が並ぶのを避ける）。 -->
+    <Style Selector="ListBox.workspacetabs ListBoxItem:pointerover /template/ Border#PART_Separator">
+        <Setter Property="IsVisible" Value="False" />
     </Style>
-    <!-- 選択中は専用の一段暗い面と、左 2px のバー。選択の目印はアクセント色ではなく
-         TabSelectedBar（テーマ内で一番強い明暗）で示す。 -->
-    <Style Selector="ListBox.verticaltabs ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource TabSelectedBg}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource TabSelectedBar}" />
-        <Setter Property="BorderThickness" Value="2,0,0,0" />
+    <!-- ホバー・押下は非選択だけ。選択タブは形そのものが目印なので面を足さない。 -->
+    <Style Selector="ListBox.workspacetabs ListBoxItem:pointerover:not(:selected) /template/ Border#PART_Hover">
+        <Setter Property="Opacity" Value="1" />
     </Style>
-    <Style Selector="ListBox.verticaltabs ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource TabSelectedBg}" />
+    <Style Selector="ListBox.workspacetabs ListBoxItem:pressed:not(:selected) /template/ Border#PART_Hover">
+        <Setter Property="Opacity" Value="1" />
     </Style>
-    <Style Selector="ListBox.verticaltabs ListBoxItem:selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource TabSelectedBg}" />
+    <!-- 選択中: 形を出し、隣のタブへ重ねる。文字は主色。 -->
+    <Style Selector="ListBox.workspacetabs ListBoxItem:selected">
+        <Setter Property="ZIndex" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <Style Selector="ListBox.workspacetabs ListBoxItem:selected /template/ v|TabShape#PART_Shape">
+        <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <!-- 設定タブの本文は SettingsPageBg なので、継ぎ目の塗りも合わせる。 -->
+    <Style Selector="ListBox.workspacetabs ListBoxItem.settingstab /template/ v|TabShape#PART_Shape">
+        <Setter Property="Fill" Value="{DynamicResource SettingsPageBg}" />
+    </Style>
+
+    <!-- タブ列の ‹ › ＋。ホバーで角丸の薄い面（TabHoverBg）が出る。高さはタブと同じ（TabItemHeight）で、
+         面だけ上下 4 縮めてタブのホバー面と揃える。幅 28 は TabStripPanel.ScrollButtonWidth の既定と合わせる。 -->
+    <Style Selector="Button.tabaction">
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="{DynamicResource TabItemHeight}" />
+        <Setter Property="VerticalAlignment" Value="Bottom" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Panel Background="Transparent">
+                    <Border Name="PART_Hover" Margin="2,4" CornerRadius="8" Opacity="0"
+                            Background="{DynamicResource TabHoverBg}" />
+                    <ContentPresenter Name="PART_TabActionContent" Content="{TemplateBinding Content}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Panel>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="Button.tabaction:pointerover /template/ Border#PART_Hover">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Button.tabaction:pointerover">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <Style Selector="Button.tabaction:disabled">
+        <Setter Property="Opacity" Value="0.35" />
+    </Style>
+    <Style Selector="Button.tabaction:disabled /template/ Border#PART_Hover">
+        <Setter Property="Opacity" Value="0" />
     </Style>
 
     <!-- 左サイドのパネル切り替え。今どの面を見ているかは塗りで示す（文言を入れる幅が無い）。 -->
@@ -98,7 +162,7 @@
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
 
-    <!-- アウトラインとブックマークの一覧。縦タブより行を詰めて、一度に見える件数を稼ぐ。 -->
+    <!-- アウトラインとブックマークの一覧。他の一覧より行を詰めて、一度に見える件数を稼ぐ。 -->
     <Style Selector="ListBox.sidelist">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />

@@ -26,6 +26,18 @@ public sealed class TitleBarHitTestTests(HeadlessAppFixture fixture)
         Assert.NotNull(titleBar.Background);
     });
 
+    /// <summary>タブ列の余白も窓を掴む場所なので、Background の置き忘れ（ヒットテスト対象外）を検出する。</summary>
+    [Fact]
+    public void MainWindowTabStripIsHitTestable() => fixture.Run(() =>
+    {
+        using var storage = new TemporaryStorage();
+        var window = new MainWindow();
+        var tabStrip = window.FindControl<Grid>("TabStrip");
+
+        Assert.NotNull(tabStrip);
+        Assert.NotNull(tabStrip.Background);
+    });
+
     [Fact]
     public void DialogTitleBarIsHitTestable() => fixture.Run(() =>
     {

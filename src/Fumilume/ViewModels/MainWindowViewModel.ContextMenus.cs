@@ -3,7 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 namespace Fumilume.ViewModels;
 
 /// <summary>
-/// 右クリックメニュー（縦タブの行・タブ一覧の余白・フォルダツリーのノード・ツリーの余白）の項目を組み立てる。
+/// 右クリックメニュー（横タブの 1 枚・タブ一覧の余白・フォルダツリーのノード・ツリーの余白）の項目を組み立てる。
 /// View 非依存の <see cref="ContextMenuEntry"/> を返し、View が MenuFlyout へ変換する。
 /// 項目の有効・無効と表示条件はここで決め、実際の操作は <c>TabActions</c> と <c>FileOperations</c> の窓口へ委ねる。
 /// </summary>
@@ -46,11 +46,11 @@ public sealed partial class MainWindowViewModel
 
     // ===== タブ =====
 
-    /// <summary>縦タブの行のメニュー。貼り付けはタブに無いので <paramref name="canPaste"/> は使わない。</summary>
+    /// <summary>横タブ 1 枚のメニュー。貼り付けはタブに無いので <paramref name="canPaste"/> は使わない。</summary>
     public IReadOnlyList<ContextMenuEntry> BuildTabContextMenu(WorkspaceTabViewModel tab, bool canPaste)
     {
         var menu = new List<ContextMenuEntry>();
-        AddGroup(menu, Item("新しいタブを下に開く", () => NewTabBelow(tab)));
+        AddGroup(menu, Item("新しいタブを右に開く", () => NewTabBelow(tab)));
         if (tab.CanPin)
         {
             AddGroup(menu, Item(tab.PinTooltip, () => TogglePinTab(tab)));
@@ -59,7 +59,7 @@ public sealed partial class MainWindowViewModel
         AddGroup(
             menu,
             Item("タブを閉じる", () => CloseTabCoreAsync(tab), gesture: "Ctrl+W"),
-            Item("下側のタブを閉じる", () => CloseTabsBelowAsync(tab), CanCloseTabsBelow(tab)),
+            Item("右側のタブを閉じる", () => CloseTabsBelowAsync(tab), CanCloseTabsBelow(tab)),
             Item("他のタブを閉じる", () => CloseOtherTabsAsync(tab), CanCloseOtherTabs(tab)),
             new ContextMenuEntry("タブの詳細操作", Children: BuildTabDetailMenu(tab)));
         AddGroup(
@@ -104,15 +104,15 @@ public sealed partial class MainWindowViewModel
     private IReadOnlyList<ContextMenuEntry> BuildTabDetailMenu(WorkspaceTabViewModel tab)
         =>
         [
-            Item("上側のタブを閉じる", () => CloseTabsAboveAsync(tab), CanCloseTabsAbove(tab)),
+            Item("左側のタブを閉じる", () => CloseTabsAboveAsync(tab), CanCloseTabsAbove(tab)),
             Item("ピン留めされていないタブをすべて閉じる", () => CloseUnpinnedTabsAsync(), CanCloseUnpinnedTabs()),
             Item("すべてのタブをピン留め", () => PinAllTabs(), CanPinAllTabs()),
             Item("すべてのピン留めを解除", () => UnpinAllTabs(), CanUnpinAllTabs()),
-            Item("上側のタブをピン留め", () => PinTabsAbove(tab), CanPinTabsAbove(tab)),
-            Item("下側のタブをピン留め", () => PinTabsBelow(tab), CanPinTabsBelow(tab)),
+            Item("左側のタブをピン留め", () => PinTabsAbove(tab), CanPinTabsAbove(tab)),
+            Item("右側のタブをピン留め", () => PinTabsBelow(tab), CanPinTabsBelow(tab)),
             Item("すべてのタブを開き直す", () => ReloadAllTabsAsync(), CanReloadAllTabs()),
-            Item("上側のタブを開き直す", () => ReloadTabsAboveAsync(tab), CanReloadTabsAbove(tab)),
-            Item("下側のタブを開き直す", () => ReloadTabsBelowAsync(tab), CanReloadTabsBelow(tab)),
+            Item("左側のタブを開き直す", () => ReloadTabsAboveAsync(tab), CanReloadTabsAbove(tab)),
+            Item("右側のタブを開き直す", () => ReloadTabsBelowAsync(tab), CanReloadTabsBelow(tab)),
             Item("先頭へ移動", () => MoveTabToStart(tab), CanMoveTabToStart(tab)),
             Item("末尾へ移動", () => MoveTabToEnd(tab), CanMoveTabToEnd(tab)),
             Item("名前順に並べ替え", () => SortTabsByName(), CanSortTabs()),

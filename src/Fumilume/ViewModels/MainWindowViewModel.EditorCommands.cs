@@ -146,7 +146,7 @@ public sealed partial class MainWindowViewModel
 
             if (CanCloseTabsBelow(tab))
             {
-                yield return Entry(FileCategory, "下側のタブを閉じる", null, () => CloseTabsBelowAsync(tab));
+                yield return Entry(FileCategory, "右側のタブを閉じる", null, () => CloseTabsBelowAsync(tab));
             }
 
             if (GetTabFilePath(tab) is not null)

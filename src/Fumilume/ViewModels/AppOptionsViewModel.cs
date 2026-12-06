@@ -314,7 +314,7 @@ public sealed class AppOptionsViewModel : ObservableObject
         set => SetOption(_settings.UseAcrylic, value, v => _settings.UseAcrylic = v);
     }
 
-    /// <summary>左のタブ一覧の 1 行の厚み（px）。</summary>
+    /// <summary>横タブ列の高さ（px）。</summary>
     public double TabHeight
     {
         get => _settings.TabHeight;
@@ -357,7 +357,9 @@ public sealed class AppOptionsViewModel : ObservableObject
 
     /// <summary>前回開いていた左パネル。設定タブには出さず、操作した結果だけを覚える。</summary>
     public SidePanelKind SidePanel
-        => Enum.TryParse<SidePanelKind>(_settings.SidePanel, out var kind) ? kind : SidePanelKind.Tabs;
+        => Enum.TryParse<SidePanelKind>(_settings.SidePanel, out var kind) && Enum.IsDefined(kind)
+            ? kind
+            : SidePanelKind.Outline;
 
     public void RememberSidePanel(SidePanelKind kind)
     {

@@ -4,7 +4,7 @@
 
 ## 目的と範囲
 
-複数のテキスト文書を垂直タブで扱うデスクトップエディタです。文字コード・改行コードを維持した編集、Markdown・CSVプレビュー、PDF閲覧、設定・更新・ファイル関連付けを提供します。Windows（`net11.0-windows10.0.26100.0`、Windows 10 1809以降）とApple Silicon macOS（`net11.0` / `osx-arm64`、macOS 15以降）向けに、自己完結型 Native AOT で配布します。
+複数のテキスト文書をChrome 風の横タブで扱うデスクトップエディタです。文字コード・改行コードを維持した編集、Markdown・CSVプレビュー、PDF閲覧、設定・更新・ファイル関連付けを提供します。Windows（`net11.0-windows10.0.26100.0`、Windows 10 1809以降）とApple Silicon macOS（`net11.0` / `osx-arm64`、macOS 15以降）向けに、自己完結型 Native AOT で配布します。
 
 ## 主要部品と境界
 

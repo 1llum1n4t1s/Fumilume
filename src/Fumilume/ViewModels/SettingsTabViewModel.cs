@@ -8,7 +8,7 @@ using Fumilume.Services;
 namespace Fumilume.ViewModels;
 
 /// <summary>
-/// 設定タブ。文書と同じ縦タブ一覧へ並ぶが、ファイルの実体を持たない。
+/// 設定タブ。文書と同じ横タブ列へ並ぶが、ファイルの実体を持たない。
 ///
 /// 設定画面から呼びたいコマンド（更新確認）と、失敗をユーザーへ伝える手段は
 /// <see cref="MainWindowViewModel"/> から受け取って公開する。ビュー側で <c>$parent[Window]</c> を

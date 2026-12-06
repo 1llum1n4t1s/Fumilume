@@ -159,10 +159,10 @@ public sealed partial class MainWindowViewModel
 
     public bool CanCloseUnpinnedTabs() => Tabs.Any(tab => !tab.IsSettingsTab && IsClosableInBulk(tab));
 
-    /// <summary>下側のタブを閉じる（ピン留めは残す）。</summary>
+    /// <summary>右側のタブを閉じる（ピン留めは残す）。</summary>
     public Task CloseTabsBelowAsync(WorkspaceTabViewModel tab) => CloseTabsInOrderAsync(TabsBelow(tab));
 
-    /// <summary>上側のタブを閉じる（ピン留めは残す）。</summary>
+    /// <summary>左側のタブを閉じる（ピン留めは残す）。</summary>
     public Task CloseTabsAboveAsync(WorkspaceTabViewModel tab) => CloseTabsInOrderAsync(TabsAbove(tab));
 
     /// <summary>他のタブを閉じる（ピン留めは残す。設定タブは閉じる対象）。</summary>
@@ -261,6 +261,22 @@ public sealed partial class MainWindowViewModel
             MoveTab(tab, GroupEnd(tab));
         }
     }
+
+    /// <summary>ドラッグ並べ替えで index へ動かせるか。設定タブは動かさず、群（ピン留め／通常）の外は群の端へ丸める。</summary>
+    public bool CanMoveTabTo(WorkspaceTabViewModel tab, int index)
+        => !tab.IsSettingsTab && Tabs.IndexOf(tab) is var current and >= 0 && ClampToGroup(tab, index) != current;
+
+    /// <summary>同じ群の中で index へ移す。群の外は端へ丸め、同じ位置なら何もしない。選択は保つ。</summary>
+    public void MoveTabTo(WorkspaceTabViewModel tab, int index)
+    {
+        if (CanMoveTabTo(tab, index))
+        {
+            MoveTab(tab, ClampToGroup(tab, index));
+        }
+    }
+
+    private int ClampToGroup(WorkspaceTabViewModel tab, int index)
+        => Math.Clamp(index, GroupStart(tab), Math.Max(GroupStart(tab), GroupEnd(tab)));
 
     /// <summary>名前順・パス順・反転は、2 つ以上の内容タブがあるときだけ意味がある。</summary>
     public bool CanSortTabs() => Tabs.Count(tab => !tab.IsSettingsTab) > 1;

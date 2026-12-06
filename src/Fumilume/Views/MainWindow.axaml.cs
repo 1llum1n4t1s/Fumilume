@@ -6,7 +6,6 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
-using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -98,6 +97,7 @@ public sealed partial class MainWindow : Window
             AppSettingsDefaults.MaximumSidePanelWidth));
         InitializeFolderExplorer();
         InitializeContextMenus();
+        InitializeTabStrip();
 
         _editor = this.FindControl<TextEditor>("Editor")
             ?? throw new InvalidOperationException("エディタを初期化できませんでした。");
@@ -164,11 +164,15 @@ public sealed partial class MainWindow : Window
         ExtendClientAreaTitleBarHeightHint = 0;
         WindowDecorations = WindowDecorations.Full;
 
-        // macOS ではシステムのタイトルバーと traffic lights を使い、自前の Windows 用行を畳む。
+        // macOS ではシステムのタイトルバーと traffic lights を使い、自前の Windows 用タイトルバーを隠す。
+        // Row0 はタブ列のために残し（高さは ApplyTabHeight が決める）、キャプションボタンが無いので右の逃げも不要。
         if (this.FindControl<Grid>("TitleBar") is { } titleBar)
         {
             titleBar.IsVisible = false;
-            workspaceGrid.RowDefinitions[0].Height = new GridLength(0);
+            if (this.FindControl<Grid>("TabStrip") is { } tabStrip)
+            {
+                tabStrip.Margin = new Thickness(0, 0, 8, 0);
+            }
         }
     }
 
@@ -383,11 +387,22 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>タブ 1 行の厚みを反映する。項目テンプレートの Grid と ListBoxItem の
+    /// <summary>タブ 1 枚の高さを反映する。項目テンプレートの Grid と ListBoxItem の
     /// ControlTheme が同じ <c>TabItemHeight</c> を DynamicResource で見ているので、
     /// ここを 1 箇所書き換えれば両方が追従する（DataTemplate の DataContext はタブ側の
-    /// ビューモデルなので、テンプレートから設定を辿らせずに済ませたい）。</summary>
-    private void ApplyTabHeight() => Resources["TabItemHeight"] = _options.TabHeight;
+    /// ビューモデルなので、テンプレートから設定を辿らせずに済ませたい）。
+    /// タブ列の行（Row0）は <see cref="TabStripRowHeight"/> に追従させる。</summary>
+    private void ApplyTabHeight()
+    {
+        Resources["TabItemHeight"] = _options.TabHeight;
+        if (this.FindControl<Grid>("WorkspaceGrid") is { } workspaceGrid)
+        {
+            workspaceGrid.RowDefinitions[0].Height = new GridLength(TabStripRowHeight(_options.TabHeight));
+        }
+    }
+
+    /// <summary>タブ列の行の高さ。タブの上に 6px の余白（窓を掴む場所）を残し、キャプションボタンの高さ 32 を下回らせない。</summary>
+    internal static double TabStripRowHeight(double tabHeight) => Math.Max(32, tabHeight + 6);
 
     /// <summary>
     /// 今の文書に合う強調表示を当てる。同梱定義の役割名をOne Dark／One Lightの
@@ -1590,7 +1605,8 @@ public sealed partial class MainWindow : Window
     private void TitleBar_PointerPressed(object? sender, PointerPressedEventArgs args)
     {
         // キャプションボタンの上はボタン自身の操作に任せる。ここで掴むとクリックがドラッグに化ける。
-        if (args.Source is Visual visual && visual.FindAncestorOfType<Button>() is not null)
+        // タブ列でもこのハンドラを共用する。タブの上はタブ自身の選択・ドラッグ操作に任せ、余白だけで窓を動かす。
+        if (IsOnWindowControl(args.Source))
         {
             return;
         }
@@ -1602,7 +1618,20 @@ public sealed partial class MainWindow : Window
     }
 
     private void TitleBar_DoubleTapped(object? sender, TappedEventArgs args)
-        => ToggleMaximize();
+    {
+        if (IsOnWindowControl(args.Source))
+        {
+            return;
+        }
+
+        ToggleMaximize();
+    }
+
+    /// <summary>窓の移動・最大化に使ってはいけない場所（ボタンの上、またはタブ <see cref="ListBoxItem"/> の上）か。</summary>
+    internal static bool IsOnWindowControl(object? source)
+        => source is Visual visual
+           && (visual.FindAncestorOfType<Button>(includeSelf: true) is not null
+               || visual.FindAncestorOfType<ListBoxItem>(includeSelf: true) is not null);
 
     private void Minimize_Click(object? sender, RoutedEventArgs args)
         => WindowState = WindowState.Minimized;

@@ -9,9 +9,6 @@ namespace Fumilume.ViewModels;
 /// <summary>左サイドに出す面。1 枚に 1 つの用途だけを持たせ、切り替えで出し分ける。</summary>
 public enum SidePanelKind
 {
-    /// <summary>開いているタブの一覧。</summary>
-    Tabs,
-
     /// <summary>本文から拾った見出し。</summary>
     Outline,
 
@@ -32,7 +29,7 @@ public sealed record BookmarkEntry(int LineNumber, string Preview)
 /// <summary>
 /// 左サイドのパネル。
 ///
-/// 機能を 1 か所へ積むと優先度が消えるため、タブ一覧・アウトライン・ブックマークを
+/// 機能を 1 か所へ積むと優先度が消えるため、アウトライン・ブックマークを
 /// 同じ場所で切り替える。フォルダ横断検索の結果だけは横幅が要るので、ここではなく
 /// 中央のタブに出す（縦 190px では 1 行 1 一致の一覧が読めない）。
 /// </summary>
@@ -55,12 +52,9 @@ public sealed partial class SidePanelViewModel : ObservableObject
     private bool _bookmarksStale = true;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsTabsPanel))]
     [NotifyPropertyChangedFor(nameof(IsOutlinePanel))]
     [NotifyPropertyChangedFor(nameof(IsBookmarksPanel))]
     private SidePanelKind _kind;
-
-    public bool IsTabsPanel => Kind is SidePanelKind.Tabs;
 
     public bool IsOutlinePanel => Kind is SidePanelKind.Outline;
 
