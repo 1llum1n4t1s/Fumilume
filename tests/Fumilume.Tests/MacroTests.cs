@@ -59,7 +59,7 @@ public sealed class MacroTests
 
     [Theory]
     [InlineData("sample.cs", "class C\n{", "class C\n{\n    ")]
-    [InlineData("sample.json", "{\n  \"items\": [", "{\n  \"items\": [\n        ")]
+    [InlineData("sample.json", "{\n  \"items\": [", "{\n  \"items\": [\n    ")]
     public async Task ReplayedNewLineUsesTheDocumentIndentation(
         string path,
         string before,

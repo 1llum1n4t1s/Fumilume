@@ -119,6 +119,32 @@ public sealed class BracketPairServiceTests
         Assert.Equal("{\n  \"items\": [\n    value", document.Text);
     }
 
+    [Theory]
+    [InlineData("  ", 4)]
+    [InlineData("\t", 2)]
+    public void JsonIndentationFollowsTheIndentAlreadyUsedInTheDocument(string unit, int configuredSize)
+    {
+        var options = new TextEditorOptions { ConvertTabsToSpaces = true, IndentationSize = configuredSize };
+        var strategy = EditorIndentationService.Resolve("settings.json", options);
+        var document = new TextDocument($"{{\n{unit}\"a\": 1,\n");
+
+        strategy.IndentLine(document, document.GetLineByNumber(3));
+
+        Assert.Equal($"{{\n{unit}\"a\": 1,\n{unit}", document.Text);
+    }
+
+    [Fact]
+    public void JsonIndentationFallsBackToTheConfiguredIndentWithoutExistingIndent()
+    {
+        var options = new TextEditorOptions { ConvertTabsToSpaces = true, IndentationSize = 4 };
+        var strategy = EditorIndentationService.Resolve("settings.json", options);
+        var document = new TextDocument("{\n");
+
+        strategy.IndentLine(document, document.GetLineByNumber(2));
+
+        Assert.Equal("{\n    ", document.Text);
+    }
+
     [Fact]
     public void JsonClosingBracketReturnsToItsParentIndent()
     {
