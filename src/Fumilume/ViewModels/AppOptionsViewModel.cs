@@ -314,16 +314,6 @@ public sealed class AppOptionsViewModel : ObservableObject
         set => SetOption(_settings.UseAcrylic, value, v => _settings.UseAcrylic = v);
     }
 
-    /// <summary>横タブ列の高さ（px）。</summary>
-    public double TabHeight
-    {
-        get => _settings.TabHeight;
-        set => SetOption(
-            _settings.TabHeight,
-            AppSettingsDefaults.NormalizeTabHeight(value),
-            v => _settings.TabHeight = v);
-    }
-
     // ===== ウィンドウ / 更新 =====
 
     public bool RememberWindowBounds

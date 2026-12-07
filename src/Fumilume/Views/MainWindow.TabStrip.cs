@@ -30,11 +30,34 @@ public sealed partial class MainWindow
             tabList.AddHandler(PointerReleasedEvent, TabList_PointerReleased, Avalonia.Interactivity.RoutingStrategies.Tunnel);
             tabList.AddHandler(PointerCaptureLostEvent, (_, _) => EndTabDrag(), Avalonia.Interactivity.RoutingStrategies.Tunnel);
             tabList.AddHandler(KeyDownEvent, TabList_KeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+
+            if (this.FindControl<TabStripPanel>("TabStripLayout") is { } panel)
+            {
+                var motion = new TabStripMotion(this, tabList, panel, TabScrollStep);
+                _tabMotion = motion;
+                // ListBox の購読との順序には頼らない（容器は DataContext で引き、無ければ準備の通知を待つ）。
+                _viewModel.Tabs.CollectionChanged += (_, args) => motion.OnTabsChanged(args, _viewModel.Tabs);
+            }
         }
 
         // 縦ホイールも横スクロールに使う（ListBox の ScrollViewer は縦が Disabled で、縦の回転を拾わない）。
         this.FindControl<Grid>("TabStrip")?.AddHandler(
             PointerWheelChangedEvent, TabStrip_PointerWheelChanged, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+    }
+
+    private TabStripMotion? _tabMotion;
+
+    internal TabStripMotion TabMotion => _tabMotion
+        ?? throw new InvalidOperationException("タブ列を初期化できませんでした。");
+
+    /// <summary>セッション復元と起動引数のタブを開き終えてから、タブ列の動きを有効にする。</summary>
+    private async Task EnableTabMotionAfterAsync(Task initialization)
+    {
+        await initialization;
+        if (TabStripMotion.DefaultEnabled)
+        {
+            _tabMotion?.Enable();
+        }
     }
 
     private const double TabDragThreshold = 4;
@@ -79,6 +102,7 @@ public sealed partial class MainWindow
             }
 
             _tabDragging = true;
+            _tabMotion?.FinishAll();
             // 並べ替えで容器が作り直されても捕捉が切れないよう、項目ではなく ListBox に置く。
             e.Pointer.Capture(tabList);
         }
@@ -129,9 +153,9 @@ public sealed partial class MainWindow
 
     /// <summary>‹ › 1 回で送る量。タブ 1 枚分（なければ既定の幅）。</summary>
     private double TabScrollStep()
-        => Application.Current?.TryGetResource("TabItemWidth", ActualThemeVariant, out var width) == true && width is double step
+        => this.TryFindResource("TabItemWidth", ActualThemeVariant, out var width) && width is double step
             ? step
-            : 180;
+            : 110;
 
     private void TabStrip_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
@@ -214,6 +238,7 @@ public sealed partial class MainWindow
         if (e.Container is ListBoxItem item && sender is ListBox tabList)
         {
             ApplyTabClasses(tabList, item, e.Index);
+            _tabMotion?.OnContainerPrepared(item, tabList.Items[e.Index]);
             Dispatcher.UIThread.Post(UpdateTabEdgeCut, DispatcherPriority.Background);
         }
     }
@@ -231,12 +256,13 @@ public sealed partial class MainWindow
         if (sender is ListBox tabList)
         {
             RefreshTabClasses(tabList);
+            _tabMotion?.OnSelectionChanged();
             Dispatcher.UIThread.Post(() => EnsureSelectedTabShapeVisible(tabList), DispatcherPriority.Background);
         }
     }
 
     /// <summary>
-    /// ListBox 標準の「選択を表示範囲へ」は容器の矩形だけを見るので、選択形が左右へ 9px はみ出す分が
+    /// ListBox 標準の「選択を表示範囲へ」は容器の矩形だけを見るので、選択形が左右へはみ出す分（TabCornerRadius）が
     /// ScrollViewer に切られる。選択タブの形ごと収まるよう横オフセットを直す（先頭は 0、末尾は端）。
     /// </summary>
     internal static void EnsureSelectedTabShapeVisible(ListBox tabList)
@@ -249,7 +275,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        const double flare = 9;
+        var flare = tabList.TryFindResource("TabCornerRadius", out var radius) && radius is double value ? value : 14;
         var offset = viewer.Offset.X;
         var viewport = viewer.Viewport.Width;
         if (index == 0)

@@ -66,9 +66,6 @@ public sealed partial class SettingsTabViewModel : WorkspaceTabViewModel
 
     public override string TabTitle => "設定";
 
-    /// <summary>同梱 Fluent System Icons の歯車。</summary>
-    public override string TabGlyph => "";
-
     public override string TabTooltip => "アプリの設定";
 
     public override bool IsSettingsTab => true;

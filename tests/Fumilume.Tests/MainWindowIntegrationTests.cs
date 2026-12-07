@@ -749,7 +749,7 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
 
         next.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         SettleTabStrip(scope.Window);
-        Assert.Equal(180, viewer.Offset.X, 0.5);
+        Assert.Equal(110, viewer.Offset.X, 0.5);
         Assert.True(previous.IsEnabled);
 
         for (var i = 0; i < 20 && next.IsEnabled; i++)
@@ -868,7 +868,7 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
         Assert.True(MainWindow.IsOnWindowControl(((Control)TabList(scope.Window).ContainerFromIndex(0)!)));
 
         // 超えたら指のタブの位置へ。先頭を 2 枚右へ。
-        DragTab(scope, 0, 180 * 2);
+        DragTab(scope, 0, 110 * 2);
         Assert.Equal(["b.txt", "c.txt", "a.txt", "d.txt"], Names());
         Assert.Same(first, vm.SelectedTab);
 
@@ -879,18 +879,18 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
         // ピン留め群は通常群へ出ず、通常群はピン留め群へ入らない。
         vm.Tabs[0].IsPinned = true;
         SettleTabStrip(scope.Window);
-        DragTab(scope, 0, 180 * 3);
+        DragTab(scope, 0, 110 * 3);
         Assert.Equal(["a.txt", "b.txt", "c.txt", "d.txt"], Names());
-        DragTab(scope, 2, -180 * 2);
+        DragTab(scope, 2, -110 * 2);
         Assert.Equal(["a.txt", "c.txt", "b.txt", "d.txt"], Names());
 
         // 設定タブは掴めず、他のタブも設定タブの後ろへ行かない。
         vm.OpenSettingsCommand.Execute(null);
         SettleTabStrip(scope.Window);
         var settingsIndex = vm.Tabs.Count - 1;
-        DragTab(scope, settingsIndex, -180 * 2);
+        DragTab(scope, settingsIndex, -110 * 2);
         Assert.True(vm.Tabs[^1].IsSettingsTab);
-        DragTab(scope, 3, 180 * 3);
+        DragTab(scope, 3, 110 * 3);
         Assert.True(vm.Tabs[^1].IsSettingsTab);
         Assert.Equal(["a.txt", "c.txt", "b.txt", "d.txt"], Names().Take(4));
     });
@@ -1004,7 +1004,7 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
         Assert.False(string.IsNullOrEmpty(directory), "FUMILUME_E2E_ARTIFACTS に保存先を指定してください。");
         Directory.CreateDirectory(directory);
 
-        // 7 枚のタブ（各 180）が横スクロールなしで全部収まる幅。スクロールがあると先頭タブの x が選択で変わり、
+        // 7 枚のタブ（各 110）が横スクロールなしで全部収まる幅。スクロールがあると先頭タブの x が選択で変わり、
         // 形・ホバー・余白の見比べができなくなる（タブ列の横スクロールは別単位）。
         using var scope = new WindowScope(1800, 560);
         var paths = WriteFiles(scope, "alpha.txt", "beta.txt", "gamma.txt", "delta.txt", "pinned-notes.md");
@@ -1020,6 +1020,8 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
 
         var documents = paths.Select(path => scope.ViewModel.Documents.Single(doc => doc.FilePath == path)).ToArray();
         documents[4].IsPinned = true;
+        // IsModified を直接立てると、遅れて届くファイル監視の通知で再計算されて戻る。実際に本文を編集する。
+        documents[1].Text += "未保存の編集";
         Dispatcher.UIThread.RunJobs();
 
         var settings = scope.ViewModel.Tabs.Single(tab => tab.IsSettingsTab);
@@ -1059,6 +1061,15 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
                         Thread.Sleep(40);
                     }
 
+                    // 未保存の印が撮影の時点で出ていること。
+                    Assert.True(documents[1].IsModified, $"撮影前に未保存の状態が戻った（{theme.Key}-{label}）");
+                    var unsavedTab = TabContainers(scope.Window).Single(item => ReferenceEquals(item.DataContext, documents[1]));
+                    var mark = unsavedTab.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == "●");
+                    Assert.True(mark.IsEffectivelyVisible, $"未保存の印が非表示（{theme.Key}-{label}）");
+                    Assert.True(mark.Bounds.Width > 0, $"未保存の印の幅が無い（{theme.Key}-{label}）");
+                    var markRight = mark.TranslatePoint(new Point(mark.Bounds.Width, 0), unsavedTab)!.Value.X;
+                    Assert.InRange(markRight, mark.Bounds.Width, unsavedTab.Bounds.Width);
+
                     using var frame = scope.Window.CaptureRenderedFrame();
                     Assert.NotNull(frame);
                     frame.Save(
@@ -1069,11 +1080,11 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
                         AssertSelectedTabPixels(scope.Window, frame, tab.IsSettingsTab ? "SettingsPageBg" : "ContentBg");
                     }
 
-                    // 先頭タブは選択に関係なく、タブ列の左端＋ListBox の左 Padding（23）から始まる。
+                    // 先頭タブは選択に関係なく、タブ列の左端＋ListBox の左 Padding（28）から始まる。
                     var list = TabList(scope.Window);
                     var firstLeft = TabContainers(scope.Window).Min(item => item.TranslatePoint(new Point(0, 0), scope.Window)!.Value.X);
                     var listLeft = list.TranslatePoint(new Point(0, 0), scope.Window)!.Value.X;
-                    Assert.Equal(listLeft + 23, firstLeft, 0.5);
+                    Assert.Equal(listLeft + 28, firstLeft, 0.5);
 
                     // ホバー面（TabHoverBg）は、ホバー中だけ非選択タブの左寄り（アイコンより左の余白の内側）に出る。
                     Assert.True(Application.Current!.TryGetResource("TabHoverBg", scope.Window.ActualThemeVariant, out var hoverBrush));
@@ -1117,6 +1128,9 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
         using var scope = new WindowScope(700, 560);
         OpenManyTabs(scope, 10);
         var tabs = scope.ViewModel.Tabs;
+        scope.ViewModel.Documents.First(doc => doc.FilePath?.EndsWith("tab1.txt", StringComparison.Ordinal) == true).IsPinned = true;
+        // 直接 IsModified を立てると監視通知で戻るので、本文を編集する。
+        scope.ViewModel.Documents.First(doc => doc.FilePath?.EndsWith("tab6.txt", StringComparison.Ordinal) == true).Text += "未保存の編集";
         var states = new (string Label, int Index)[] { ("first", 0), ("middle", 5), ("last", tabs.Count - 1) };
         foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
         {
@@ -1201,6 +1215,39 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
 
     private static Border Separator(ListBoxItem item)
         => item.GetVisualDescendants().OfType<Border>().First(border => border.Name == "PART_Separator");
+
+    /// <summary>既定のタブは 110x43 で、アイコンを持たず、題名は左端から 16、×の中心は右端から 21。</summary>
+    [Fact]
+    public void DefaultTabsHaveTheFixedSizeAndLayout() => fixture.Run(() =>
+    {
+        using var scope = new WindowScope(1400, 560);
+        MainWindowE2ETestHelper.Pump(scope.ViewModel.OpenPathsAsync(WriteFiles(scope, "a.txt", "b.txt")));
+        var documents = scope.ViewModel.Documents.Where(doc => doc.FilePath is not null).ToArray();
+        documents[0].IsPinned = true;
+        documents[1].IsModified = true;
+        SettleTabStrip(scope.Window);
+
+        foreach (var item in TabContainers(scope.Window))
+        {
+            var tab = (WorkspaceTabViewModel)item.DataContext!;
+            Assert.Equal(new Size(110, 43), item.Bounds.Size);
+            var texts = item.GetVisualDescendants().OfType<TextBlock>().ToArray();
+            Assert.DoesNotContain(texts, text => text.Classes.Contains("icon"));
+            var title = texts.Single(text => text.Text == tab.TabLabel);
+            Assert.Equal(16, title.TranslatePoint(new Point(0, 0), item)!.Value.X, 0.5);
+            var close = item.GetVisualDescendants().OfType<Button>().Single(button => button.Classes.Contains("tabclose"));
+            if (close.IsEffectivelyVisible)
+            {
+                Assert.Equal(110 - 21, close.TranslatePoint(new Point(close.Bounds.Width / 2, 0), item)!.Value.X, 0.5);
+            }
+
+            var pin = item.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single(path => path.Classes.Contains("pinmark"));
+            Assert.Equal(tab.IsPinned, pin.IsEffectivelyVisible);
+            Assert.Equal(tab.IsUnsaved, texts.Single(text => text.Text == "●").IsEffectivelyVisible);
+        }
+
+        Assert.Contains(TabContainers(scope.Window), item => ((WorkspaceTabViewModel)item.DataContext!).IsUnsaved);
+    });
 
     /// <summary>選択形（TabShape）は選択中の容器だけに見え、当たり判定を持たない（クリックは矩形の容器が受ける）。</summary>
     [Fact]
@@ -1941,31 +1988,31 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
 
     /// <summary>ウィンドウ 1 つ分の後始末（設定の隔離と、開いたウィンドウを閉じるところまで）。</summary>
     /// <summary>
-    /// タブの厚みは項目テンプレートの Grid と ListBoxItem の ControlTheme の 2 箇所、およびタブ列の行（Row0）に効く。
-    /// 片方だけ追従しても見た目は途中まで変わるので、実際に並んだタブの高さと行の高さで確かめる。
+    /// タブ列の寸法は動的リソースと行定義に固定値で置いてある。キーが欠けてもビルドは通るので、
+    /// 実際に並んだ寸法で確かめる。
     /// </summary>
     [Fact]
-    public void TabHeightSettingReachesTheTabList() => fixture.Run(() =>
+    public void TabStripIsLaidOutWithTheFixedMetrics() => fixture.Run(() =>
     {
         using var scope = new WindowScope();
-        var grid = scope.Window.FindControl<Grid>("WorkspaceGrid")!;
-
-        scope.ViewModel.Options.TabHeight = 60;
-        Dispatcher.UIThread.RunJobs();
         scope.Window.UpdateLayout();
+        var list = TabList(scope.Window);
+        var item = TabContainers(scope.Window)[0];
+        var shape = item.GetVisualDescendants().OfType<TabShape>().Single();
 
-        var item = scope.Window.GetVisualDescendants().OfType<ListBoxItem>().First();
-        Assert.Equal(60, item.MinHeight);
-        Assert.Equal(60, item.Bounds.Height);
-        Assert.Equal(66, grid.RowDefinitions[0].Height.Value);
+        Assert.Equal(43, item.Bounds.Height);
+        Assert.Equal(49, scope.Window.FindControl<Grid>("WorkspaceGrid")!.RowDefinitions[0].ActualHeight);
         // タブ列は本文パネルの上枠を覆うため、行より 1px（下マージン -1）高い。
-        Assert.Equal(67, scope.Window.FindControl<Grid>("TabStrip")!.Bounds.Height);
+        Assert.Equal(50, scope.Window.FindControl<Grid>("TabStrip")!.Bounds.Height);
+        Assert.Equal(new Thickness(28, 0, 14, 0), list.Padding);
+        Assert.Equal(new Thickness(-14, 0, -14, -1), shape.Margin);
+        // TabShape の登録時の既定（足元 9）と区別できる値で、半径のキー欠落を見つける。
+        Assert.Equal(14, shape.TopRadius);
+        Assert.Equal(14, shape.FlareRadius);
 
-        // 既定付近の薄いタブでも、行はキャプションボタンの高さ（32）を下回らない。
-        scope.ViewModel.Options.TabHeight = 26;
-        Dispatcher.UIThread.RunJobs();
-        scope.Window.UpdateLayout();
-        Assert.Equal(32, grid.RowDefinitions[0].Height.Value);
+        // あふれたときの余白は別のリソースキーから来る。
+        list.Classes.Add("overflowing");
+        Assert.Equal(new Thickness(14, 0), list.Padding);
     });
 
     /// <summary>タブ列は本文パネルと同じ列に置かれ、右端がキャプションボタンの左端より内側に収まる。</summary>
@@ -2001,20 +2048,6 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
         Assert.True(MainWindow.IsOnWindowControl(close));
         Assert.False(MainWindow.IsOnWindowControl(strip));
         Assert.False(MainWindow.IsOnWindowControl(TabList(scope.Window)));
-    });
-
-    /// <summary>厚みは閉じるボタンが潰れない範囲へ丸める。</summary>
-    [Fact]
-    public void TabHeightIsClampedToTheAllowedRange() => fixture.Run(() =>
-    {
-        using var scope = new WindowScope();
-        var options = scope.ViewModel.Options;
-
-        options.TabHeight = 4;
-        Assert.Equal(AppSettingsDefaults.MinimumTabHeight, options.TabHeight);
-
-        options.TabHeight = 400;
-        Assert.Equal(AppSettingsDefaults.MaximumTabHeight, options.TabHeight);
     });
 
     [Fact]

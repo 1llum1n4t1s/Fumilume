@@ -138,8 +138,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
 
     public override string TabTitle => Path.GetFileName(FilePath);
 
-    public override string TabGlyph => "";
-
     public override string TabTooltip => FilePath;
 
     public override bool IsPdfTab => true;

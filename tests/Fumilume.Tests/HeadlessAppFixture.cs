@@ -105,6 +105,13 @@ public sealed class HeadlessAppFixture : IDisposable
     public void Dispose() => _queue.CompleteAdding();
 }
 
+/// <summary>タブ列の動きはテストでは既定で止める。確かめるテストだけが手動の時計で有効にする。</summary>
+internal static class TabMotionDefaults
+{
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Disable() => Fumilume.Views.TabStripMotion.DefaultEnabled = false;
+}
+
 /// <summary>UI スレッドは 1 本しか無いので、使うテストは同じコレクションへ入れて直列化する。</summary>
 [CollectionDefinition(HeadlessAppCollection.Name)]
 public sealed class HeadlessAppCollection : ICollectionFixture<HeadlessAppFixture>

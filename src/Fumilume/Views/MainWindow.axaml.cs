@@ -110,7 +110,6 @@ public sealed partial class MainWindow : Window
         _editor.TextArea.TextView.LineTransformers.Add(_fullWidthSpaceHider);
         ApplyUiFontOptions();
         ApplyEditorOptions();
-        ApplyTabHeight();
 
         BuildEditorContextMenu();
         ApplyPlatformShortcutLabels();
@@ -165,7 +164,7 @@ public sealed partial class MainWindow : Window
         WindowDecorations = WindowDecorations.Full;
 
         // macOS ではシステムのタイトルバーと traffic lights を使い、自前の Windows 用タイトルバーを隠す。
-        // Row0 はタブ列のために残し（高さは ApplyTabHeight が決める）、キャプションボタンが無いので右の逃げも不要。
+        // Row0 はタブ列のために残し、キャプションボタンが無いので右の逃げも不要。
         if (this.FindControl<Grid>("TitleBar") is { } titleBar)
         {
             titleBar.IsVisible = false;
@@ -261,7 +260,7 @@ public sealed partial class MainWindow : Window
         // テーマ辞書はウィンドウが VisualRoot へ接続されたあとに確定する。
         ApplyUiFontOptions();
         ApplyEditorOptions();
-        _ = _viewModel.InitializeAsync(Program.StartupArgs);
+        _ = EnableTabMotionAfterAsync(_viewModel.InitializeAsync(Program.StartupArgs));
         while (_pendingForwardedArguments.TryDequeue(out var arguments))
         {
             StartForwardedOpen(arguments);
@@ -291,6 +290,7 @@ public sealed partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs args)
     {
+        _tabMotion?.Disable();
         _viewModel.DisposeFolderTree();
         _fileChangeMonitor.FileChanged -= OnExternalFileChanged;
         _fileChangeMonitor.Dispose();
@@ -388,23 +388,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>タブ 1 枚の高さを反映する。項目テンプレートの Grid と ListBoxItem の
-    /// ControlTheme が同じ <c>TabItemHeight</c> を DynamicResource で見ているので、
-    /// ここを 1 箇所書き換えれば両方が追従する（DataTemplate の DataContext はタブ側の
-    /// ビューモデルなので、テンプレートから設定を辿らせずに済ませたい）。
-    /// タブ列の行（Row0）は <see cref="TabStripRowHeight"/> に追従させる。</summary>
-    private void ApplyTabHeight()
-    {
-        Resources["TabItemHeight"] = _options.TabHeight;
-        if (this.FindControl<Grid>("WorkspaceGrid") is { } workspaceGrid)
-        {
-            workspaceGrid.RowDefinitions[0].Height = new GridLength(TabStripRowHeight(_options.TabHeight));
-        }
-    }
-
-    /// <summary>タブ列の行の高さ。タブの上に 6px の余白（窓を掴む場所）を残し、キャプションボタンの高さ 32 を下回らせない。</summary>
-    internal static double TabStripRowHeight(double tabHeight) => Math.Max(32, tabHeight + 6);
-
     /// <summary>
     /// 今の文書に合う強調表示を当てる。同梱定義の役割名をOne Dark／One Lightの
     /// 共通パレットへ割り当ててから、現在のテーマへ適用する。
@@ -434,12 +417,6 @@ public sealed partial class MainWindow : Window
         if (args.PropertyName == nameof(AppOptionsViewModel.UseAcrylic))
         {
             ApplyBackdrop();
-            return;
-        }
-
-        if (args.PropertyName == nameof(AppOptionsViewModel.TabHeight))
-        {
-            ApplyTabHeight();
             return;
         }
 
@@ -1566,6 +1543,8 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(object? sender, WindowClosingEventArgs args)
     {
+        // 終了は確認で取り消せるので、ここでは終えるだけにし、無効化は OnClosed で行う。
+        _tabMotion?.FinishAll();
         if (_closeConfirmed)
         {
             return;

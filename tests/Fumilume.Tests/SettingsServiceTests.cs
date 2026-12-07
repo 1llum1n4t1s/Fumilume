@@ -235,6 +235,25 @@ public sealed class SettingsServiceTests
     }
 
     [Fact]
+    public void RemovedTabKeysAreIgnoredAndDroppedOnSave()
+    {
+        using var storage = new TemporaryStorage();
+        var path = Path.Combine(storage.Path, "settings.json");
+        File.WriteAllText(path, """{"TabHeight":60,"SettingsVersion":1,"ThemeMode":"Dark","FontSize":18}""");
+
+        var loaded = SettingsService.Load();
+        Assert.Equal("Dark", loaded.ThemeMode);
+        Assert.Equal(18, loaded.FontSize);
+
+        SettingsService.Save(loaded);
+        var saved = File.ReadAllText(path);
+        Assert.DoesNotContain("TabHeight", saved);
+        Assert.DoesNotContain("SettingsVersion", saved);
+        Assert.Equal("Dark", SettingsService.Load().ThemeMode);
+        Assert.Equal(18, SettingsService.Load().FontSize);
+    }
+
+    [Fact]
     public void SavingDoesNotLeaveTemporaryFilesBehind()
     {
         using var storage = new TemporaryStorage();

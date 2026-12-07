@@ -147,9 +147,6 @@ public sealed class AppSettings
 
     public bool UseAcrylic { get; set; } = true;
 
-    /// <summary>横タブ列の高さ（px）。</summary>
-    public double TabHeight { get; set; } = AppSettingsDefaults.TabHeight;
-
     // ===== ウィンドウ =====
     public bool RememberWindowBounds { get; set; } = true;
 
@@ -185,7 +182,6 @@ internal static class AppSettingsDefaults
     public const double LineHeightFactor = 1.0;
     public const int LargeFileThresholdMegabytes = 32;
     public const string GrepFileMask = "*.*";
-    public const double TabHeight = 34;
     public const double SidePanelWidth = 240;
 
     public const double MinimumFontSize = 8;
@@ -200,9 +196,6 @@ internal static class AppSettingsDefaults
     // DocumentFileService の byte 配列上限を超えない整数 MB。
     public const int MaximumLargeFileThresholdMegabytes = 2047;
 
-    /// <summary>横タブ列の高さ（TabHeight）の下限・上限。</summary>
-    public const double MinimumTabHeight = 26;
-    public const double MaximumTabHeight = 60;
     public const double MinimumSidePanelWidth = 120;
     public const double MaximumSidePanelWidth = 480;
 
@@ -220,8 +213,6 @@ internal static class AppSettingsDefaults
     public static double NormalizeLineHeightFactor(double value) => Math.Clamp(value, MinimumLineHeightFactor, MaximumLineHeightFactor);
 
     public static int NormalizeLargeFileThreshold(int value) => Math.Clamp(value, MinimumLargeFileThresholdMegabytes, MaximumLargeFileThresholdMegabytes);
-
-    public static double NormalizeTabHeight(double value) => Math.Clamp(Math.Round(value), MinimumTabHeight, MaximumTabHeight);
 }
 
 // PublishAot=true のためリフレクションベースのシリアライザは使えない。ソース生成を通す。
@@ -297,7 +288,6 @@ public static class SettingsService
         settings.ColumnRulerPosition = AppSettingsDefaults.NormalizeColumnRulerPosition(settings.ColumnRulerPosition);
         settings.LineHeightFactor = AppSettingsDefaults.NormalizeLineHeightFactor(settings.LineHeightFactor);
         settings.LargeFileThresholdMegabytes = AppSettingsDefaults.NormalizeLargeFileThreshold(settings.LargeFileThresholdMegabytes);
-        settings.TabHeight = AppSettingsDefaults.NormalizeTabHeight(settings.TabHeight);
         settings.SidePanelWidth = Math.Clamp(
             Math.Round(settings.SidePanelWidth),
             AppSettingsDefaults.MinimumSidePanelWidth,

@@ -75,12 +75,12 @@ public sealed class MainWindowChromeTests(HeadlessAppFixture fixture)
         var list = scope.Window.FindControl<ListBox>("TabList")!;
 
         Assert.True(panel.IsOverflowing);
-        Assert.Equal(9, list.Padding.Left);
+        Assert.Equal(14, list.Padding.Left);
 
         while (scope.ViewModel.Tabs.Count > 1) scope.ViewModel.Tabs.RemoveAt(scope.ViewModel.Tabs.Count - 1);
         Dispatcher.UIThread.RunJobs();
         Assert.False(panel.IsOverflowing);
-        Assert.Equal(23, list.Padding.Left);
+        Assert.Equal(28, list.Padding.Left);
     });
 
     [Fact]

@@ -35,6 +35,13 @@ public sealed class TabStripPanel : Panel
     /// <summary>あふれている間にタブ一覧の左余白を縮める量（MainWindowStyles の overflowing と揃える）。</summary>
     private const double OverflowPaddingTrim = 14;
 
+    private double _measuredWidth;
+    private double _availableWidth;
+
+    /// <summary>前回の測定値で、タブ列が <paramref name="extraWidth"/> 広がっても収まるか。</summary>
+    internal bool FitsWith(double extraWidth)
+        => !IsOverflowing && _measuredWidth + extraWidth <= _availableWidth;
+
     protected override Size MeasureOverride(Size availableSize)
     {
         if (Children.Count < 4)
@@ -50,6 +57,8 @@ public sealed class TabStripPanel : Panel
         var addWidth = add.DesiredSize.Width;
         var overflow = !double.IsInfinity(availableSize.Width) && natural + addWidth > availableSize.Width;
         IsOverflowing = overflow;
+        _measuredWidth = natural + addWidth;
+        _availableWidth = availableSize.Width;
 
         var height = Math.Max(list.DesiredSize.Height, add.DesiredSize.Height);
         if (!overflow)

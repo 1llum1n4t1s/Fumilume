@@ -73,7 +73,8 @@
         <!-- ぼかしの上に敷くテーマ色の膜。これが無いと壁紙の色に染まって本文の面から浮く。 -->
         <Border x:Name="AcrylicScrim" Background="{DynamicResource AcrylicScrimBrush}" IsHitTestVisible="False" />
 
-        <Grid x:Name="WorkspaceGrid" RowDefinitions="32,*">
+        <!-- Row0 はタブ列。高さ 43 のタブの上に 6px（窓を掴む場所）を残して 49。 -->
+        <Grid x:Name="WorkspaceGrid" RowDefinitions="49,*">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="240" MinWidth="120" MaxWidth="480" />
                 <ColumnDefinition Width="4" />
@@ -129,16 +130,19 @@
                   DoubleTapped="TitleBar_DoubleTapped">
                 <!-- 左サイドパネルの開閉。最初のタブより左に固定し、パネルが開いていても閉じていても
                      タブ列の先頭（閉じているときはウィンドウ左端）で押せる。 -->
-                <Button x:Name="SidePanelToggleButton" Grid.Column="0" Classes="tabaction"
-                        Margin="6,0,0,0"
-                        FontFamily="fonts:Fumilume#FluentSystemIcons-Regular" FontSize="16"
-                        Content="&#xE8B0;"
-                        Command="{Binding SidePanel.ToggleSidePanelCommand}" />
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Bottom" Margin="6,0,0,0">
+                    <Button x:Name="SidePanelToggleButton" Classes="tabaction sidetoggle"
+                            FontFamily="fonts:Fumilume#FluentSystemIcons-Regular" FontSize="15"
+                            Content="&#xE8B0;"
+                            Command="{Binding SidePanel.ToggleSidePanelCommand}" />
+                    <Border Width="1" Height="14" Margin="4,0" VerticalAlignment="Center"
+                            Background="{DynamicResource TabSeparator}" />
+                </StackPanel>
                 <!-- 名前とツールチップは開閉の状態でコードビハインド（ApplySidePanelToggleText）が入れる。 -->
                 <!-- TabStripPanel: ‹・タブ一覧・›・＋の順。収まるときは＋がタブのすぐ右、はみ出すときは
                      ‹ › を両端に出して＋を右端（キャプションボタンの手前）へ固定する。 -->
-                <v:TabStripPanel x:Name="TabStripLayout" Grid.Column="1">
-                <Button x:Name="TabScrollLeftButton" Classes="tabaction" Click="TabScrollLeft_Click"
+                <v:TabStripPanel x:Name="TabStripLayout" Grid.Column="1" ScrollButtonWidth="38">
+                <Button x:Name="TabScrollLeftButton" Classes="tabaction tabscroll" Click="TabScrollLeft_Click"
                         IsVisible="{Binding #TabStripLayout.IsOverflowing}"
                         AutomationProperties.Name="前のタブへスクロール" ToolTip.Tip="前のタブへスクロール">
                     <PathIcon Width="12" Height="12" Data="M 7.4,1 L 8.4,2 L 4.4,6 L 8.4,10 L 7.4,11 L 2.4,6 Z" />
@@ -160,15 +164,13 @@
                     </ListBox.ItemsPanel>
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:WorkspaceTabViewModel">
-                            <!-- 列はアイコン 30・題名（右端に未保存の印）・末尾 Auto。高さは設定「タブの厚み」（TabItemHeight）、
+                            <!-- 列は左の余白 16・題名（右端に未保存の印）・末尾 Auto。高さは TabItemHeight、
                                  幅は TabItemWidth に追従させる。
                                  ピン留めの操作入口は常時表示のボタンではなく、タブの右クリックメニュー。
                                  固定タブは末尾が閉じるボタンではなくピンの目印になるため、閉じる手段は
                                  このメニューと Ctrl+W（Macでは ⌘W）・コマンドパレットで残している。 -->
                             <Grid Height="{DynamicResource TabItemHeight}"
-                                  ColumnDefinitions="30,*,Auto" Background="Transparent">
-                                <TextBlock Grid.Column="0" Classes="icon" Text="{Binding TabGlyph}"
-                                           HorizontalAlignment="Center" />
+                                  ColumnDefinitions="16,*,Auto" Background="Transparent">
                                 <!-- 未保存の印は題名と別の要素（右寄せ）に置く。長い題名が省略されても印が切れない。 -->
                                 <DockPanel Grid.Column="1" Margin="0,0,6,0" LastChildFill="True">
                                     <TextBlock DockPanel.Dock="Right" Text="●" FontSize="10" Margin="4,0,0,0"
@@ -177,7 +179,7 @@
                                                IsVisible="{Binding IsUnsaved}"
                                                AutomationProperties.Name="未保存"
                                                ToolTip.Tip="未保存" />
-                                    <TextBlock Text="{Binding TabLabel}" FontSize="12.5"
+                                    <TextBlock Text="{Binding TabLabel}" FontSize="14"
                                                FontStyle="{Binding PreviewFontStyle}"
                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                ToolTip.Tip="{Binding TabTooltip}" />
@@ -185,7 +187,7 @@
                                 <!-- 固定中の目印。輪郭だけのアイコンフォントでは小さいと読み取りにくいので、
                                      塗りつぶしのベクターパスを斜め（-35 度）に傾けて、閉じるボタンの位置へ出す。 -->
                                 <Path Grid.Column="2" Classes="pinmark" Width="14" Height="14"
-                                      Margin="0,0,10,0" VerticalAlignment="Center"
+                                      Margin="0,0,14,0" VerticalAlignment="Center"
                                       Data="M16 9V4L17 3V2H7V3L8 4V9C8 10.66 6.66 12 5 12V14H10.97V21L12 22L13.03 21V14H19V12C17.34 12 16 10.66 16 9Z"
                                       Fill="{DynamicResource TabPinnedBar}"
                                       Stretch="Uniform"
@@ -196,7 +198,7 @@
                                 <!-- 閉じるボタンは固定されていないタブだけに出す（固定タブは誤って閉じにくくする）。 -->
                                 <Button Grid.Column="2" Classes="tabclose" Command="{Binding CloseTabCommand}"
                                         IsVisible="{Binding !IsPinned}"
-                                        Margin="0,0,8,0" VerticalAlignment="Center"
+                                        Margin="0,0,12,0" VerticalAlignment="Center"
                                         AutomationProperties.Name="タブを閉じる">
                                     <PathIcon Width="8" Height="8" Data="{StaticResource CloseIconGeometry}" />
                                 </Button>
@@ -204,15 +206,15 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
-                <Button x:Name="TabScrollRightButton" Classes="tabaction" Click="TabScrollRight_Click"
+                <Button x:Name="TabScrollRightButton" Classes="tabaction tabscroll" Click="TabScrollRight_Click"
                         IsVisible="{Binding #TabStripLayout.IsOverflowing}"
                         AutomationProperties.Name="次のタブへスクロール" ToolTip.Tip="次のタブへスクロール">
                     <PathIcon Width="12" Height="12" Data="M 4.6,1 L 3.6,2 L 7.6,6 L 3.6,10 L 4.6,11 L 9.6,6 Z" />
                 </Button>
                 <Button x:Name="NewTabButton" Classes="tabaction" Command="{Binding NewDocumentCommand}"
                         AutomationProperties.Name="新しいタブ" ToolTip.Tip="新しいタブ">
-                    <PathIcon Width="12" Height="12"
-                              Data="M 5.4,0 L 6.6,0 L 6.6,5.4 L 12,5.4 L 12,6.6 L 6.6,6.6 L 6.6,12 L 5.4,12 L 5.4,6.6 L 0,6.6 L 0,5.4 L 5.4,5.4 Z" />
+                    <PathIcon Width="9" Height="9"
+                              Data="M 5.4,0L 6.6,0 L 6.6,5.4 L 12,5.4 L 12,6.6 L 6.6,6.6 L 6.6,12 L 5.4,12 L 5.4,6.6 L 0,6.6 L 0,5.4 L 5.4,5.4 Z" />
                 </Button>
                 </v:TabStripPanel>
             </Grid>

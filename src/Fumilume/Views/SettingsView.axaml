@@ -331,22 +331,6 @@
                                                Text="OFF にすると、次回は既定のサイズ・位置で起動します。" />
                                 </StackPanel>
                             </HeaderedContentControl>
-
-                            <HeaderedContentControl Classes="settingscard" Header="タブ">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Classes="settingscaption" Margin="0" Text="タブの高さ" />
-                                    <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Left">
-                                        <NumericUpDown Classes="settingsfield" Width="140"
-                                                       Minimum="26" Maximum="60" Increment="2"
-                                                       FormatString="0"
-                                                       Value="{Binding Options.TabHeight, Mode=TwoWay}" />
-                                        <TextBlock VerticalAlignment="Center" FontSize="13"
-                                                   Foreground="{DynamicResource TextSecondary}" Text="px" />
-                                    </StackPanel>
-                                    <TextBlock Classes="settingscaption" TextWrapping="Wrap"
-                                               Text="ウィンドウ上部の横タブの高さです。26～60 px・2 px刻み、既定は 34 px です。" />
-                                </StackPanel>
-                            </HeaderedContentControl>
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>

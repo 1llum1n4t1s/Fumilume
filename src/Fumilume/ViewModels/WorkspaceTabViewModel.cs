@@ -27,9 +27,6 @@ public abstract partial class WorkspaceTabViewModel : ObservableObject
     /// <summary>未保存の変更があるか。長い題名が省略されても印が切れないよう、題名とは別に出す。</summary>
     public virtual bool IsUnsaved => false;
 
-    /// <summary>タブ一覧のアイコン（同梱 Fluent System Icons のグリフ）。</summary>
-    public abstract string TabGlyph { get; }
-
     /// <summary>タブ一覧のツールチップ。</summary>
     public abstract string TabTooltip { get; }
 
