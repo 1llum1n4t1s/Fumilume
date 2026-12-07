@@ -40,8 +40,11 @@ $run = Get-MacRun
 if (-not $run) {
     & gh workflow run macos-release.yml --repo $repository --ref $releaseTag
     if ($LASTEXITCODE -ne 0) { throw 'Mac CIの開始に失敗しました。' }
-    Start-Sleep -Seconds 5
-    $run = Get-MacRun
+    # 起動した run が一覧 API に出るまで 5 秒を超えることがあるため、最大約 1 分照会を繰り返す。
+    for ($attempt = 1; $attempt -le 12 -and -not $run; $attempt++) {
+        Start-Sleep -Seconds 5
+        $run = Get-MacRun
+    }
     if (-not $run) { throw 'Mac CIの実行を特定できません。' }
 }
 if ($run.status -ne 'completed') {
