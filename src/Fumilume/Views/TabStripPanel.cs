@@ -32,6 +32,9 @@ public sealed class TabStripPanel : Panel
         set => SetValue(ScrollButtonWidthProperty, value);
     }
 
+    /// <summary>あふれている間にタブ一覧の左余白を縮める量（MainWindowStyles の overflowing と揃える）。</summary>
+    private const double OverflowPaddingTrim = 14;
+
     protected override Size MeasureOverride(Size availableSize)
     {
         if (Children.Count < 4)
@@ -42,7 +45,8 @@ public sealed class TabStripPanel : Panel
         var (previous, list, next, add) = (Children[0], Children[1], Children[2], Children[3]);
         add.Measure(new Size(double.PositiveInfinity, availableSize.Height));
         list.Measure(new Size(double.PositiveInfinity, availableSize.Height));
-        var natural = list.DesiredSize.Width;
+        // 縮めた余白は戻して比べる。戻さないと境目の幅で「あふれる／収まる」を往復する。
+        var natural = list.DesiredSize.Width + (IsOverflowing ? OverflowPaddingTrim : 0);
         var addWidth = add.DesiredSize.Width;
         var overflow = !double.IsInfinity(availableSize.Width) && natural + addWidth > availableSize.Width;
         IsOverflowing = overflow;

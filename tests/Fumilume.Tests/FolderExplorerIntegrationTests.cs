@@ -28,6 +28,9 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         var panel = scope.Window.FindControl<Grid>("FolderExplorerRoot")!;
         var outline = scope.Window.FindControl<ListBox>("OutlineList")!;
         var bookmarks = scope.Window.FindControl<ListBox>("BookmarkList")!;
+        scope.ViewModel.SidePanel.Kind = SidePanelKind.Outline;
+        Dispatcher.UIThread.RunJobs();
+        scope.Window.UpdateLayout();
         Assert.False(panel.IsEffectivelyVisible);
         Assert.True(outline.IsEffectivelyVisible);
         var explorerButton = scope.Window.GetVisualDescendants().OfType<Button>()
@@ -256,6 +259,32 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         Assert.Single(scope.ViewModel.Documents, item => item.FilePath == file);
     });
     [Fact]
+    public void SidePanelToggleButtonCollapsesAndRestoresTheLeftPane() => fixture.Run(() =>
+    {
+        using var scope = new WindowScope();
+        scope.Window.Width = 1000;
+        scope.Window.Height = 700;
+        scope.Window.UpdateLayout();
+        var root = scope.Window.FindControl<Grid>("SidePanelRoot")!;
+        var button = scope.Window.FindControl<Button>("SidePanelToggleButton")!;
+        var tabs = scope.Window.FindControl<Grid>("TabStrip")!;
+        var openWidth = root.Bounds.Width;
+        Assert.True(openWidth > 100);
+
+        button.Command!.Execute(null);
+        scope.Window.UpdateLayout();
+        Assert.False(scope.ViewModel.SidePanel.IsOpen);
+        Assert.False(root.IsEffectivelyVisible);
+        Assert.True(button.IsEffectivelyVisible);
+        Assert.True(tabs.Bounds.X < 1, "閉じたタブ列が左端へ寄っていません。");
+
+        button.Command!.Execute(null);
+        scope.Window.UpdateLayout();
+        Assert.True(root.IsEffectivelyVisible);
+        Assert.Equal(openWidth, root.Bounds.Width, 1);
+    });
+
+    [Fact]
     public void SidePanelButtonsShowOneFaceAtFullHeightAndRestartKeepsTheChoice() => fixture.Run(() =>
     {
         using var storage = new TemporaryStorage();
@@ -337,6 +366,10 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
             Assert.False(restored.ViewModel.IsFolderTreeVisible);
             Assert.False(restored.Window.FindControl<Grid>("FolderExplorerRoot")!.IsEffectivelyVisible);
             Assert.True(restored.Window.FindControl<ListBox>("BookmarkList")!.IsEffectivelyVisible);
+            // 前回の窓は狭く表示幅が抑えられているので、広げると利用者が決めた幅で出る。
+            restored.Window.Width = 1000;
+            Dispatcher.UIThread.RunJobs();
+            restored.Window.UpdateLayout();
             Assert.Equal(sharedWidth, restored.Window.FindControl<Grid>("SidePanelRoot")!.Bounds.Width, precision: 1);
             restored.ViewModel.SidePanel.Kind = SidePanelKind.Explorer;
             Complete(restored.ViewModel.PersistSessionStateAsync());
@@ -507,6 +540,26 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         }
         Dispatcher.UIThread.RunJobs();
     }
+
+    [Fact]
+    public void RestoringTheSessionFolderKeepsAClosedSidePanelClosed() => fixture.Run(() =>
+    {
+        using var storage = new TemporaryStorage();
+        var folder = Directory.CreateDirectory(Path.Combine(storage.Path, "workspace")).FullName;
+        Assert.True(SessionStateService.Save(new SessionState { FolderPath = folder, FolderTreeVisible = true }));
+        var settings = new AppSettings { SidePanelOpen = false };
+        SettingsService.Save(settings);
+        using var scope = new WindowScope(settings);
+
+        Assert.True(scope.ViewModel.HasFolder);
+        Assert.Equal(SidePanelKind.Explorer, scope.ViewModel.SidePanel.Kind);
+        Assert.False(scope.ViewModel.SidePanel.IsOpen);
+        Assert.False(SettingsService.Load().SidePanelOpen);
+
+        // 利用者がフォルダを開く操作は、閉じたパネルを開く。
+        Complete(scope.ViewModel.OpenFolderPathAsync(folder));
+        Assert.True(scope.ViewModel.SidePanel.IsOpen);
+    });
 
     private sealed class WindowScope : IDisposable
     {

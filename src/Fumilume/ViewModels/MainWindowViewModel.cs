@@ -51,8 +51,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _fileChangeMonitor = fileChangeMonitor;
         Options = new AppOptionsViewModel(settings ?? new AppSettings());
 
-        SidePanel = new SidePanelViewModel(Options.SidePanel);
+        SidePanel = new SidePanelViewModel(Options.SidePanel, Options.SidePanelOpen);
         SidePanel.KindChanged += Options.RememberSidePanel;
+        SidePanel.OpenChanged += Options.RememberSidePanelOpen;
         _folderTreeVisibleCache = SidePanel.IsExplorerPanel;
         SidePanel.PropertyChanged += OnSidePanelPropertyChanged;
         SidePanel.StatusChanged += message => StatusMessage = message;
@@ -150,7 +151,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             // フォルダを開くとエクスプローラー面へ切り替わるので、前回の選択（設定の SidePanel）を覚えておく。
             var savedKind = SidePanel.Kind;
-            await OpenFolderPathCoreAsync(session.FolderPath);
+            await OpenFolderPathCoreAsync(session.FolderPath, openSidePanel: false);
             if (!(session.FolderTreeVisible && HasFolder))
             {
                 SidePanel.Kind = savedKind is SidePanelKind.Explorer ? SidePanel.LastContentKind : savedKind;

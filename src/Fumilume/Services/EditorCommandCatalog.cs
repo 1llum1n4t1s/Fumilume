@@ -90,7 +90,10 @@ public static class EditorCommandCatalog
     [
         new("OpenFolder", "ファイル", "フォルダを開く", "Ctrl+K, Ctrl+O"),
         new("CloseFolder", "ファイル", "フォルダを閉じる"),
-        new("ToggleFolderTree", "表示", "エクスプローラーを表示 / 前の面へ戻す", "Ctrl+B"),
+        new("ToggleFolderTree", "表示", "エクスプローラーを表示 / 直前のパネルへ戻す", "Ctrl+B"),
+        new("ToggleSidePanel", "表示", "サイドパネルを開く / 閉じる", "Ctrl+Shift+B"),
+        new("ShowOutline", "表示", "アウトラインを表示"),
+        new("ShowBookmarks", "表示", "ブックマーク一覧を表示"),
         new("RefreshFolder", "表示", "エクスプローラーを更新"),
         new("CollapseFolders", "表示", "エクスプローラーをすべて折りたたむ"),
         new("RevealFileInFolder", "表示", "現在のファイルをエクスプローラーに表示"),

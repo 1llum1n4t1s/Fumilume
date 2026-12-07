@@ -193,6 +193,7 @@ public sealed partial class MainWindow : Window
         SetShortcutTip("TogglePreviewToolbarButton", "Markdown / CSV プレビュー (⇧⌘M)");
         SetShortcutTip("SettingsToolbarButton", "設定 (⌘,)");
         SetShortcutTip("GrepToolbarButton", "新しい検索 (⇧⌘F)");
+        SetShortcutTip("ExplorerPanelButton", "エクスプローラー (⌘B)");
 
         if (this.FindControl<TextBlock>("CommandPaletteShortcutLabel") is { } paletteShortcut)
         {
@@ -536,7 +537,7 @@ public sealed partial class MainWindow : Window
     {
         var settings = _options.Settings;
         settings.SidePanelWidth = Math.Clamp(
-            _sidePanelColumn.ActualWidth,
+            _viewModel.SidePanel.IsOpen ? _sidePanelColumn.Width.Value : _sidePanelOpenWidth,
             AppSettingsDefaults.MinimumSidePanelWidth,
             AppSettingsDefaults.MaximumSidePanelWidth);
         if (!settings.RememberWindowBounds)
@@ -1002,6 +1003,28 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void DocumentToolbar_SizeChanged(object? sender, SizeChangedEventArgs args)
+    {
+        if (sender is Control toolbar)
+        {
+            toolbar.Classes.Set("compact", args.NewSize.Width < 560);
+        }
+    }
+
+    /// <summary>コマンド欄が狭いときは、ショートカット、文言の順に隠す。</summary>
+    private void CommandPaletteButton_SizeChanged(object? sender, SizeChangedEventArgs args)
+    {
+        if (this.FindControl<TextBlock>("CommandPaletteShortcutLabel") is { } shortcut)
+        {
+            shortcut.IsVisible = args.NewSize.Width >= 250;
+        }
+
+        if (this.FindControl<TextBlock>("CommandPaletteTextLabel") is { } label)
+        {
+            label.IsVisible = args.NewSize.Width >= 110;
+        }
+    }
+
     private void OnCommandPaletteOpened()
     {
         var input = this.FindControl<TextBox>("CommandPaletteInput");
@@ -1109,6 +1132,13 @@ public sealed partial class MainWindow : Window
         {
             _formatDocumentChordPending = false;
             _viewModel.OpenFolderCommand.Execute(null);
+            args.Handled = true;
+            return;
+        }
+        if (args.Key == Key.B
+            && args.KeyModifiers == ((UsesMacPlatformConventions ? KeyModifiers.Meta : KeyModifiers.Control) | KeyModifiers.Shift))
+        {
+            _viewModel.SidePanel.ToggleSidePanelCommand.Execute(null);
             args.Handled = true;
             return;
         }

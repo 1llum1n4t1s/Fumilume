@@ -13,12 +13,13 @@ public sealed class SidePanelTests
     private const string MarkdownPath = @"C:\sample\notes.md";
 
     [Fact]
-    public void TheOutlineIsShownFirst()
+    public void TheExplorerIsShownFirst()
     {
         var viewModel = CreateViewModel();
 
-        Assert.Equal(SidePanelKind.Outline, viewModel.SidePanel.Kind);
-        Assert.True(viewModel.SidePanel.IsOutlinePanel);
+        Assert.Equal(SidePanelKind.Explorer, viewModel.SidePanel.Kind);
+        Assert.True(viewModel.SidePanel.IsExplorerPanel);
+        Assert.False(viewModel.SidePanel.IsOutlinePanel);
         Assert.False(viewModel.SidePanel.IsBookmarksPanel);
     }
 
@@ -57,11 +58,30 @@ public sealed class SidePanelTests
     }
 
     [Fact]
-    public void AnUnreadableStoredPanelFallsBackToTheOutline()
+    public void TheOpenStateIsRememberedAndOldSettingsStayOpen()
+    {
+        using var storage = new TemporaryStorage();
+        var settings = new AppSettings();
+        var viewModel = CreateViewModel(settings);
+        Assert.True(viewModel.SidePanel.IsOpen);
+
+        viewModel.SidePanel.ToggleSidePanelCommand.Execute(null);
+
+        Assert.False(viewModel.SidePanel.IsOpen);
+        Assert.False(settings.SidePanelOpen);
+        Assert.False(CreateViewModel(settings).SidePanel.IsOpen);
+
+        // 閉じていても、エクスプローラーを出す操作（Ctrl+B）は左ペインを開き直す。
+        viewModel.ToggleFolderTreeCommand.Execute(null);
+        Assert.True(viewModel.SidePanel.IsOpen);
+    }
+
+    [Fact]
+    public void AnUnreadableStoredPanelFallsBackToTheExplorer()
     {
         var viewModel = CreateViewModel(new AppSettings { SidePanel = "存在しない面" });
 
-        Assert.Equal(SidePanelKind.Outline, viewModel.SidePanel.Kind);
+        Assert.Equal(SidePanelKind.Explorer, viewModel.SidePanel.Kind);
     }
 
     [Theory]
@@ -69,11 +89,11 @@ public sealed class SidePanelTests
     [InlineData("0")]
     [InlineData("2")]
     [InlineData("-1")]
-    public void ARemovedOrNumericStoredPanelFallsBackToTheOutline(string stored)
+    public void ARemovedOrNumericStoredPanelFallsBackToTheExplorer(string stored)
     {
         var viewModel = CreateViewModel(new AppSettings { SidePanel = stored });
 
-        Assert.Equal(SidePanelKind.Outline, viewModel.SidePanel.Kind);
+        Assert.Equal(SidePanelKind.Explorer, viewModel.SidePanel.Kind);
     }
 
     [Fact]

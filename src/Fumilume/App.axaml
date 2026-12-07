@@ -10,13 +10,13 @@
                 <ResourceDictionary x:Key="Light">
                     <!-- 横タブ。非選択は形なしで、ホバーのときだけ TabHoverBg の角丸の面が出る。選択は本文パネルと
                          同じ色の形（TabShape）で示す。区切り線は非選択タブの間に置く。 -->
-                    <SolidColorBrush x:Key="TabHoverBg" Color="#D5D9E0" />
+                    <SolidColorBrush x:Key="TabHoverBg" Color="#CDD2DA" />
                     <SolidColorBrush x:Key="TabSeparator" Color="#B0B4BA" />
                     <!-- 固定タブの目印。アクセント色ではなく、テーマ内の明暗差で示す。 -->
                     <SolidColorBrush x:Key="TabPinnedBar" Color="#5F6368" />
                     <!-- 閉じるボタンのホバー面。ホバー中の行（TabHoverBg）に埋もれない一段濃い色。 -->
-                    <SolidColorBrush x:Key="TabCloseHoverBg" Color="#C4C8CF" />
-                    <SolidColorBrush x:Key="TabClosePressedBg" Color="#B0B5BD" />
+                    <SolidColorBrush x:Key="TabCloseHoverBg" Color="#BCC1C9" />
+                    <SolidColorBrush x:Key="TabClosePressedBg" Color="#A9AEB7" />
                     <!-- 左パネル切り替えボタンの「今の面」を示す塗り。横タブ（TabShape）の選択色とは用途が違うので
                          専用トークンにしてある（共用すると、タブの配色を変えるたびにこちらが崩れる）。 -->
                     <SolidColorBrush x:Key="PanelSwitchActiveBg" Color="#C4C7CC" />
@@ -50,12 +50,16 @@
                     <!-- マクロを記録中であることを示す丸。アクセント色だと通常の強調と見分けが付かない。 -->
                     <SolidColorBrush x:Key="RecordingIndicator" Color="#C5221F" />
 
+                    <!-- PDF の用紙はテーマに関係なく白なので、両テーマとも白に対して 4.5:1 を超える赤。 -->
+                    <SolidColorBrush x:Key="PdfErrorForeground" Color="#B3261E" />
+
                     <!-- ThemeService が OS のアクセントカラーで上書きするまでの初期値。 -->
                     <SolidColorBrush x:Key="AccentBrush" Color="#0F6CBD" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <!-- 横タブ（ライトと同じ考え方）。 -->
-                    <SolidColorBrush x:Key="TabHoverBg" Color="#2B2C2F" />
+                    <!-- 選択タブ（ContentBg）と同色にしない。窓の地と選択タブの中間。 -->
+                    <SolidColorBrush x:Key="TabHoverBg" Color="#27282B" />
                     <SolidColorBrush x:Key="TabSeparator" Color="#5F6368" />
                     <SolidColorBrush x:Key="TabPinnedBar" Color="#BDC1C6" />
                     <SolidColorBrush x:Key="TabCloseHoverBg" Color="#3C4043" />
@@ -88,6 +92,7 @@
                     <SolidColorBrush x:Key="SettingsButtonBg" Color="#2B2C2F" />
 
                     <SolidColorBrush x:Key="RecordingIndicator" Color="#F28B82" />
+                    <SolidColorBrush x:Key="PdfErrorForeground" Color="#B3261E" />
 
                     <SolidColorBrush x:Key="AccentBrush" Color="#4CA3F0" />
                 </ResourceDictionary>

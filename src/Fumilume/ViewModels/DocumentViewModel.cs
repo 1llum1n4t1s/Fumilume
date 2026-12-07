@@ -180,7 +180,7 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
         _ => "改行",
     };
 
-    public string StatisticsText => $"{LineCount:N0} 行  |  {CharacterCount:N0} 文字";
+    public string StatisticsText => $"{LineCount:N0} 行、{CharacterCount:N0} 文字";
 
     public string Text
     {

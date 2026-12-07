@@ -37,7 +37,11 @@ public sealed partial class MainWindowViewModel
         get => SidePanel.IsExplorerPanel;
         set
         {
-            if (value) SidePanel.Kind = SidePanelKind.Explorer;
+            if (value)
+            {
+                SidePanel.IsOpen = true;
+                SidePanel.Kind = SidePanelKind.Explorer;
+            }
             else if (SidePanel.IsExplorerPanel) SidePanel.Kind = SidePanel.LastContentKind;
         }
     }
@@ -58,7 +62,8 @@ public sealed partial class MainWindowViewModel
         await OpenFolderPathCoreAsync(path);
     }
 
-    private async Task OpenFolderPathCoreAsync(string path)
+    /// <param name="openSidePanel">起動時の復元では false。利用者が閉じたサイドパネルは開かず、面だけを切り替える。</param>
+    private async Task OpenFolderPathCoreAsync(string path, bool openSidePanel = true)
     {
         if (_folderDisposed) return;
         var request = ++_folderOpenGeneration;
@@ -70,7 +75,8 @@ public sealed partial class MainWindowViewModel
             generation = ++_folderGeneration;
             ResetFolderTree();
             FolderPath = fullPath;
-            IsFolderTreeVisible = true;
+            if (openSidePanel) IsFolderTreeVisible = true;
+            else SidePanel.Kind = SidePanelKind.Explorer;
             var name = Path.GetFileName(fullPath);
             var root = CreateFolderNode(new(fullPath, string.IsNullOrEmpty(name) ? fullPath : name, true, false));
             FolderRoots.Add(root);
@@ -241,7 +247,7 @@ public sealed partial class MainWindowViewModel
     }
 
     [RelayCommand]
-    private void ToggleFolderTree() => IsFolderTreeVisible = !IsFolderTreeVisible;
+    private void ToggleFolderTree() => IsFolderTreeVisible = !SidePanel.IsOpen || !IsFolderTreeVisible;
 
     private void OnSidePanelPropertyChanged(object? sender, PropertyChangedEventArgs args)
     {

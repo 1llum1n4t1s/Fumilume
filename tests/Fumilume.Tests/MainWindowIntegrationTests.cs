@@ -1640,14 +1640,18 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
             .Where(button => button.Classes.Contains("panelswitch"))
             .ToList();
         // 縦のタブ面は撤去した（横タブへ移行）ので、切り替えはアウトライン・ブックマーク・エクスプローラーの 3 つ。
-        // 既定の面はアウトライン。
+        // 既定の面はエクスプローラーで、フォルダ未選択なら「フォルダを開く」を出す。
         Assert.Equal(3, switches.Count);
-        Assert.Equal([true, false, false], switches.Select(button => button.Classes.Contains("active")));
+        Assert.Equal([false, false, true], switches.Select(button => button.Classes.Contains("active")));
+        Assert.True(scope.Window.FindControl<Button>("OpenFolderButton")!.IsEffectivelyVisible);
 
         var outline = scope.Window.FindControl<ListBox>("OutlineList");
         var bookmarks = scope.Window.FindControl<ListBox>("BookmarkList");
         Assert.NotNull(outline);
         Assert.NotNull(bookmarks);
+        Assert.False(outline.IsEffectivelyVisible);
+        switches[0].Command?.Execute(switches[0].CommandParameter);
+        Dispatcher.UIThread.RunJobs();
         Assert.True(outline.IsEffectivelyVisible);
         Assert.False(bookmarks.IsEffectivelyVisible);
 

@@ -89,6 +89,7 @@
                   PointerPressed="TitleBar_PointerPressed"
                   DoubleTapped="TitleBar_DoubleTapped">
                 <Grid Grid.Column="0" Width="{Binding #SidePanelRoot.Bounds.Width}"
+                      IsVisible="{Binding SidePanel.IsOpen}"
                       Margin="16,0,10,0" IsHitTestVisible="False">
                     <TextBlock Text="Fumilume" FontSize="12.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
@@ -122,19 +123,28 @@
                  TitleBar より後ろに書いて前面へ重ねる。 -->
             <!-- 下マージン -1 と ZIndex 1 は、選択タブの形が本文パネル（ContentIsland）の上枠 1px を覆うため。 -->
             <Grid x:Name="TabStrip" Grid.Row="0" Grid.Column="2" Margin="0,0,138,-1"
-                  ZIndex="1"
+                  ZIndex="1" ColumnDefinitions="Auto,*"
                   Background="Transparent"
                   PointerPressed="TitleBar_PointerPressed"
                   DoubleTapped="TitleBar_DoubleTapped">
+                <!-- 左サイドパネルの開閉。最初のタブより左に固定し、パネルが開いていても閉じていても
+                     タブ列の先頭（閉じているときはウィンドウ左端）で押せる。 -->
+                <Button x:Name="SidePanelToggleButton" Grid.Column="0" Classes="tabaction"
+                        Margin="6,0,0,0"
+                        FontFamily="fonts:Fumilume#FluentSystemIcons-Regular" FontSize="16"
+                        Content="&#xE8B0;"
+                        Command="{Binding SidePanel.ToggleSidePanelCommand}" />
+                <!-- 名前とツールチップは開閉の状態でコードビハインド（ApplySidePanelToggleText）が入れる。 -->
                 <!-- TabStripPanel: ‹・タブ一覧・›・＋の順。収まるときは＋がタブのすぐ右、はみ出すときは
                      ‹ › を両端に出して＋を右端（キャプションボタンの手前）へ固定する。 -->
-                <v:TabStripPanel x:Name="TabStripLayout">
+                <v:TabStripPanel x:Name="TabStripLayout" Grid.Column="1">
                 <Button x:Name="TabScrollLeftButton" Classes="tabaction" Click="TabScrollLeft_Click"
                         IsVisible="{Binding #TabStripLayout.IsOverflowing}"
                         AutomationProperties.Name="前のタブへスクロール" ToolTip.Tip="前のタブへスクロール">
                     <PathIcon Width="12" Height="12" Data="M 7.4,1 L 8.4,2 L 4.4,6 L 8.4,10 L 7.4,11 L 2.4,6 Z" />
                 </Button>
                 <ListBox x:Name="TabList" Classes="workspacetabs" VerticalAlignment="Bottom"
+                         Classes.overflowing="{Binding #TabStripLayout.IsOverflowing}"
                          ItemsSource="{Binding Tabs}"
                          SelectedItem="{Binding SelectedTab}"
                          ScrollViewer.HorizontalScrollBarVisibility="Hidden"
@@ -212,7 +222,8 @@
                  用途しか持たせないので、機能が増えても幅と優先度が崩れない。
                  フォルダ横断検索の結果だけは 1 行 1 一致で横幅が要るため、ここではなく
                  中央のタブに出す（最小幅では場所と本文が同時に読めない）。 -->
-            <Grid x:Name="SidebarRoot" Grid.Row="1" Grid.Column="0" Margin="0,0,0,6">
+            <Grid x:Name="SidebarRoot" Grid.Row="1" Grid.Column="0" Margin="0,0,0,6"
+                  IsVisible="{Binding SidePanel.IsOpen}">
                 <Grid x:Name="SidePanelRoot" RowDefinitions="Auto,*">
                     <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="10,0,10,4">
                         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2">
@@ -225,8 +236,8 @@
                                     Content="&#xF1F5;"
                                     Command="{Binding SidePanel.SelectSidePanelCommand}"
                                     CommandParameter="{x:Static vm:SidePanelKind.Bookmarks}"
-                                    AutomationProperties.Name="ブックマーク" ToolTip.Tip="ブックマーク (Ctrl+F2)" />
-                            <Button Classes="panelswitch" Classes.active="{Binding SidePanel.IsExplorerPanel}"
+                                    AutomationProperties.Name="ブックマーク" ToolTip.Tip="ブックマーク一覧" />
+                            <Button x:Name="ExplorerPanelButton" Classes="panelswitch" Classes.active="{Binding SidePanel.IsExplorerPanel}"
                                     Content="&#xF42F;"
                                     Command="{Binding SidePanel.SelectSidePanelCommand}"
                                     CommandParameter="{x:Static vm:SidePanelKind.Explorer}"
@@ -236,7 +247,11 @@
 
                     <Panel Grid.Row="1">
                         <!-- アウトライン。選ぶだけでその行へ飛ぶので、矢印キーで見出しを辿れる。 -->
-                        <Panel IsVisible="{Binding SidePanel.IsOutlinePanel}">
+                        <Grid RowDefinitions="Auto,*" IsVisible="{Binding SidePanel.IsOutlinePanel}">
+                            <Grid Classes="sideheading">
+                                <TextBlock Classes="sidetitle" Text="アウトライン" />
+                            </Grid>
+                            <Panel Grid.Row="1">
                             <ListBox x:Name="OutlineList" Classes="sidelist"
                                      ItemsSource="{Binding SidePanel.Outline}"
                                      SelectedItem="{Binding SidePanel.SelectedOutlineItem}"
@@ -255,10 +270,15 @@
                             </ListBox>
                             <TextBlock Classes="sideempty" IsVisible="{Binding !SidePanel.HasOutline}"
                                        Text="{Binding SidePanel.OutlineEmptyMessage}" />
-                        </Panel>
+                            </Panel>
+                        </Grid>
 
                         <!-- ブックマーク。行番号と本文を並べ、選ぶとその行へ飛ぶ。 -->
-                        <Panel IsVisible="{Binding SidePanel.IsBookmarksPanel}">
+                        <Grid RowDefinitions="Auto,*" IsVisible="{Binding SidePanel.IsBookmarksPanel}">
+                            <Grid Classes="sideheading">
+                                <TextBlock Classes="sidetitle" Text="ブックマーク" />
+                            </Grid>
+                            <Panel Grid.Row="1">
                             <ListBox x:Name="BookmarkList" Classes="sidelist"
                                      ItemsSource="{Binding SidePanel.Bookmarks}"
                                      SelectedItem="{Binding SidePanel.SelectedBookmark}"
@@ -279,16 +299,14 @@
                             </ListBox>
                             <TextBlock Classes="sideempty" IsVisible="{Binding !SidePanel.HasBookmarks}"
                                        Text="{Binding SidePanel.BookmarkEmptyMessage}" />
-                        </Panel>
+                            </Panel>
+                        </Grid>
 
                         <!-- エクスプローラー。左ペインを 1 面だけで使うので、上下に分割せず全高を占める。 -->
                         <Grid x:Name="FolderExplorerRoot" RowDefinitions="Auto,*,Auto"
                               IsVisible="{Binding SidePanel.IsExplorerPanel}">
-                            <Grid ColumnDefinitions="*,Auto" Margin="8,2,6,6">
-                                <TextBlock Text="エクスプローラー" FontSize="12" FontWeight="SemiBold"
-                                           VerticalAlignment="Center" Margin="0,0,6,0"
-                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="エクスプローラー"
-                                           Foreground="{DynamicResource TextSecondary}" />
+                            <Grid Classes="sideheading" ColumnDefinitions="*,Auto">
+                                <TextBlock Classes="sidetitle" Text="エクスプローラー" ToolTip.Tip="エクスプローラー" />
                                 <Button Grid.Column="1" Classes="command" Content="…" Width="28" Height="28" Padding="0"
                                         AutomationProperties.Name="フォルダ操作" ToolTip.Tip="フォルダ操作">
                                     <Button.Flyout>
@@ -313,7 +331,7 @@
                             <TreeView x:Name="FolderTree" Grid.Row="1" ItemsSource="{Binding FolderRoots}"
                                       IsVisible="{Binding HasFolder}"
                                       SelectedItem="{Binding SelectedFolderNode}" Focusable="True"
-                                      ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                       ScrollViewer.AllowAutoHide="False"
                                       AutomationProperties.Name="エクスプローラーのツリー">
                                 <TreeView.Styles>
@@ -343,6 +361,7 @@
                                                   PointerPressed="FolderNode_PointerPressed" ToolTip.Tip="{Binding Tooltip}">
                                                 <TextBlock Classes="icon" Text="{Binding Glyph}" />
                                                 <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12.5"
+                                                           TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center" Foreground="{DynamicResource TextPrimary}" />
                                             </Grid>
                                             <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding HasError}"
@@ -351,8 +370,8 @@
                                     </TreeDataTemplate>
                                 </TreeView.ItemTemplate>
                             </TreeView>
-                            <TextBlock Grid.Row="2" Text="{Binding FolderPath}" FontSize="10.5" Margin="8,4"
-                                       TextWrapping="Wrap" ToolTip.Tip="{Binding FolderPath}"
+                            <TextBlock x:Name="FolderPathLabel" Grid.Row="2" Text="{Binding FolderPath}" FontSize="10.5" Margin="8,4"
+                                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FolderPath}"
                                        Foreground="{DynamicResource TextSecondary}" />
                         </Grid>
                     </Panel>
@@ -360,9 +379,10 @@
             </Grid>
 
             <GridSplitter x:Name="SidebarWidthSplitter" Grid.Row="1" Grid.Column="1"
+                          IsVisible="{Binding SidePanel.IsOpen}"
                           ResizeDirection="Columns" Background="Transparent"
-                          AutomationProperties.Name="サイドバーの幅を変更"
-                          ToolTip.Tip="ドラッグしてサイドバーの幅を変更" />
+                          AutomationProperties.Name="サイドパネルの幅を変更"
+                          ToolTip.Tip="ドラッグしてサイドパネルの幅を変更" />
 
             <!-- ===== コンテンツ島 ===== -->
             <!-- 角丸の切り抜きは ClipToBounds ではなくコードビハインドの Clip で行う
@@ -378,7 +398,8 @@
 
                     <Grid RowDefinitions="48,*,36" IsVisible="{Binding IsDocumentSelected}">
                         <Border Grid.Row="0" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1">
-                            <Grid x:Name="DocumentToolbar" ColumnDefinitions="Auto,*,Auto" Margin="8,4">
+                            <Grid x:Name="DocumentToolbar" ColumnDefinitions="Auto,*,Auto" Margin="8,4"
+                                  SizeChanged="DocumentToolbar_SizeChanged">
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2">
                                     <Button x:Name="NewDocumentToolbarButton" Classes="command" Command="{Binding NewDocumentCommand}"
                                             AutomationProperties.Name="新しい文書" ToolTip.Tip="新しい文書 (Ctrl+N)">
@@ -415,13 +436,15 @@
                                      タイトルバーを掴んで動かす作りと両立しないため置けない）。 -->
                                 <Button x:Name="CommandPaletteButton" Grid.Column="1" Classes="palette"
                                         Command="{Binding OpenCommandPaletteCommand}"
+                                        SizeChanged="CommandPaletteButton_SizeChanged"
                                         AutomationProperties.Name="コマンドパレット"
                                         ToolTip.Tip="すべての機能を名前で探す (Ctrl+Shift+P)">
                                     <Grid ColumnDefinitions="Auto,*,Auto">
                                         <TextBlock Grid.Column="0" Classes="icon" Text="&#xF68F;" FontSize="12"
                                                    VerticalAlignment="Center"
                                                    Foreground="{DynamicResource TextSecondary}" />
-                                        <TextBlock Grid.Column="1" Margin="8,0" VerticalAlignment="Center"
+                                        <TextBlock x:Name="CommandPaletteTextLabel" Grid.Column="1" Margin="8,0"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                    FontSize="12.5" Text="コマンドを名前で探す"
                                                    Foreground="{DynamicResource TextSecondary}" />
                                         <TextBlock x:Name="CommandPaletteShortcutLabel" Grid.Column="2" VerticalAlignment="Center" FontSize="11.5"
@@ -484,7 +507,7 @@
                                                VerticalAlignment="Center"
                                                Foreground="{DynamicResource TextPrimary}" />
                                 </StackPanel>
-                                <TextBlock Grid.Column="1" Text="{Binding StatusMessage}" FontSize="12"
+                                <TextBlock Grid.Column="1" Text="{Binding StatusMessage}" FontSize="12" Margin="0,0,12,0"
                                            Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis" />
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="14">
@@ -505,6 +528,7 @@
                                                           CommandParameter="{x:Static m:DocumentEncoding.Utf8}" />
                                                 <MenuItem Header="UTF-8 with BOM" Command="{Binding SetDocumentEncodingCommand}"
                                                           CommandParameter="{x:Static m:DocumentEncoding.Utf8Bom}" />
+                                                <Separator />
                                                 <MenuItem Header="UTF-16 LE" Command="{Binding SetDocumentEncodingCommand}"
                                                           CommandParameter="{x:Static m:DocumentEncoding.Utf16LittleEndian}" />
                                                 <MenuItem Header="UTF-16 BE" Command="{Binding SetDocumentEncodingCommand}"
@@ -513,6 +537,7 @@
                                                           CommandParameter="{x:Static m:DocumentEncoding.Utf16LittleEndianNoBom}" />
                                                 <MenuItem Header="UTF-16 BE (BOMなし)" Command="{Binding SetDocumentEncodingCommand}"
                                                           CommandParameter="{x:Static m:DocumentEncoding.Utf16BigEndianNoBom}" />
+                                                <Separator />
                                                 <MenuItem Header="UTF-32 LE" Command="{Binding SetDocumentEncodingCommand}"
                                                           CommandParameter="{x:Static m:DocumentEncoding.Utf32LittleEndian}" />
                                                 <MenuItem Header="UTF-32 BE" Command="{Binding SetDocumentEncodingCommand}"
@@ -521,6 +546,7 @@
                                                           CommandParameter="{x:Static m:DocumentEncoding.Utf32LittleEndianNoBom}" />
                                                 <MenuItem Header="UTF-32 BE (BOMなし)" Command="{Binding SetDocumentEncodingCommand}"
                                                           CommandParameter="{x:Static m:DocumentEncoding.Utf32BigEndianNoBom}" />
+                                                <Separator />
                                                 <MenuItem Header="Shift_JIS" Command="{Binding SetDocumentEncodingCommand}"
                                                           CommandParameter="{x:Static m:DocumentEncoding.ShiftJis}" />
                                                 <MenuItem Header="EUC-JP" Command="{Binding SetDocumentEncodingCommand}"
@@ -643,7 +669,7 @@
                                                            Foreground="{DynamicResource TextSecondary}" Text="PDF を描画しています…" />
                                                 <TextBlock Margin="12" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                            IsVisible="{Binding ErrorMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                                                           Foreground="IndianRed" TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource PdfErrorForeground}" TextWrapping="Wrap"
                                                            Text="{Binding ErrorMessage}" />
                                             </Grid>
                                         </Border>
@@ -741,55 +767,57 @@
                             </Grid>
                         </Border>
                     </Grid>
-
-                    <!-- ===== コマンドパレット =====
-                         sakura のメニューバーは Fumilume には置けない（タイトルバーを掴んで動かす作りと
-                         両立しない）。機能が 400 件規模まで増えても入り口が変わらないよう、
-                         島の中へ浮かべる絞り込み一覧を出す。地の意匠は設定カードと同じものを使う。 -->
-                    <Border IsVisible="{Binding IsCommandPaletteOpen}"
-                            Background="{DynamicResource CommandPaletteScrim}"
-                            PointerPressed="CommandPaletteScrim_PointerPressed">
-                        <Border Width="560" MaxHeight="420" Margin="0,56,0,0"
-                                VerticalAlignment="Top" HorizontalAlignment="Center"
-                                Background="{DynamicResource SettingsCardBg}"
-                                BorderBrush="{DynamicResource SettingsCardBorder}" BorderThickness="1"
-                                CornerRadius="14"
-                                BoxShadow="0 12 32 0 #40000000">
-                            <Grid RowDefinitions="Auto,*" Margin="8">
-                                <TextBox x:Name="CommandPaletteInput" Grid.Row="0"
-                                         Classes="settingsfield" Margin="4,4,4,8"
-                                         PlaceholderText="コマンド名で絞り込み"
-                                         Text="{Binding CommandPaletteQuery, Mode=TwoWay}"
-                                         KeyDown="CommandPalette_KeyDown"
-                                         AutomationProperties.Name="コマンドの絞り込み" />
-                                <ListBox x:Name="CommandPaletteList" Grid.Row="1"
-                                         Background="Transparent" BorderThickness="0"
-                                         ItemsSource="{Binding CommandPaletteResults}"
-                                         SelectedItem="{Binding SelectedPaletteCommand, Mode=TwoWay}"
-                                         DoubleTapped="CommandPaletteList_DoubleTapped"
-                                         KeyDown="CommandPalette_KeyDown"
-                                         AutomationProperties.Name="コマンド候補">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:CommandPaletteEntry">
-                                            <Grid ColumnDefinitions="64,*,Auto" Height="30">
-                                                <TextBlock Grid.Column="0" Text="{Binding Category}" FontSize="11.5"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource TextSecondary}" />
-                                                <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource TextPrimary}"
-                                                           TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Grid.Column="2" Text="{Binding Gesture}" FontSize="11.5"
-                                                           VerticalAlignment="Center" Margin="12,0,4,0"
-                                                           Foreground="{DynamicResource TextSecondary}" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-                            </Grid>
-                        </Border>
-                    </Border>
                 </Panel>
+            </Border>
+
+            <!-- ===== コマンドパレット =====
+                 sakura のメニューバーは Fumilume には置けない（タイトルバーを掴んで動かす作りと
+                 両立しない）。機能が 400 件規模まで増えても入り口が変わらないよう、
+                 浮かべる絞り込み一覧を出す。暗幕はタブ列とサイドパネルも覆い、外側を押すと閉じる。
+                 地の意匠は設定カードと同じものを使う。 -->
+            <Border Grid.RowSpan="2" Grid.ColumnSpan="3" ZIndex="2"
+                    IsVisible="{Binding IsCommandPaletteOpen}"
+                    Background="{DynamicResource CommandPaletteScrim}"
+                    PointerPressed="CommandPaletteScrim_PointerPressed">
+                <Border MaxWidth="560" MaxHeight="420" Margin="16,88,16,16"
+                        VerticalAlignment="Top" HorizontalAlignment="Stretch"
+                        Background="{DynamicResource SettingsCardBg}"
+                        BorderBrush="{DynamicResource SettingsCardBorder}" BorderThickness="1"
+                        CornerRadius="14"
+                        BoxShadow="0 12 32 0 #40000000">
+                    <Grid RowDefinitions="Auto,*" Margin="8">
+                        <TextBox x:Name="CommandPaletteInput" Grid.Row="0"
+                                 Classes="settingsfield" Margin="4,4,4,8"
+                                 PlaceholderText="コマンド名で絞り込み"
+                                 Text="{Binding CommandPaletteQuery, Mode=TwoWay}"
+                                 KeyDown="CommandPalette_KeyDown"
+                                 AutomationProperties.Name="コマンドの絞り込み" />
+                        <ListBox x:Name="CommandPaletteList" Grid.Row="1"
+                                 Background="Transparent" BorderThickness="0"
+                                 ItemsSource="{Binding CommandPaletteResults}"
+                                 SelectedItem="{Binding SelectedPaletteCommand, Mode=TwoWay}"
+                                 DoubleTapped="CommandPaletteList_DoubleTapped"
+                                 KeyDown="CommandPalette_KeyDown"
+                                 AutomationProperties.Name="コマンド候補">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:CommandPaletteEntry">
+                                    <Grid ColumnDefinitions="64,*,Auto" Height="30">
+                                        <TextBlock Grid.Column="0" Text="{Binding Category}" FontSize="11.5"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextSecondary}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextPrimary}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Gesture}" FontSize="11.5"
+                                                   VerticalAlignment="Center" Margin="12,0,4,0"
+                                                   Foreground="{DynamicResource TextSecondary}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+                </Border>
             </Border>
         </Grid>
     </Panel>

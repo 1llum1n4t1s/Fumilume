@@ -106,8 +106,11 @@ public sealed class AppSettings
     public bool GrepIncludeSubfolders { get; set; } = true;
 
     // ===== 左サイドのパネル =====
-    /// <summary>前回開いていた左パネル（SidePanelKind の名前。読めない値・旧版の「Tabs」はアウトラインへ倒す）。</summary>
-    public string SidePanel { get; set; } = "Outline";
+    /// <summary>前回開いていた左パネル（SidePanelKind の名前。未設定・読めない値・旧版の「Tabs」はエクスプローラーへ倒す）。</summary>
+    public string SidePanel { get; set; } = "Explorer";
+
+    /// <summary>左パネルを開いているか。項目の無い旧設定は開いている（true）に倒す。</summary>
+    public bool SidePanelOpen { get; set; } = true;
 
     /// <summary>左パネル（検索・アウトライン等）の幅。</summary>
     public double SidePanelWidth { get; set; } = AppSettingsDefaults.SidePanelWidth;

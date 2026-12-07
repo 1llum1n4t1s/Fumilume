@@ -51,5 +51,11 @@ public sealed class CommandPaletteEntry(string category, string title, string? g
         return display;
     }
 
+    /// <summary>Windows 表記のキーを Mac の記号へ直す。Shift 付きを先に置き換える。</summary>
+    internal static string? ToMacGesture(string? gesture)
+        => gesture?
+            .Replace("Ctrl+Shift+", "⇧⌘", StringComparison.Ordinal)
+            .Replace("Ctrl+", "⌘", StringComparison.Ordinal);
+
     public Task RunAsync() => run();
 }

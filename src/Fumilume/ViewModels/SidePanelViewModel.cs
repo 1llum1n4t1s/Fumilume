@@ -40,9 +40,10 @@ public sealed partial class SidePanelViewModel : ObservableObject
 {
     private DocumentViewModel? _document;
 
-    public SidePanelViewModel(SidePanelKind initialKind)
+    public SidePanelViewModel(SidePanelKind initialKind, bool initialOpen = true)
     {
         _kind = initialKind;
+        _isOpen = initialOpen;
         LastContentKind = initialKind is SidePanelKind.Explorer ? SidePanelKind.Outline : initialKind;
     }
 
@@ -50,6 +51,29 @@ public sealed partial class SidePanelViewModel : ObservableObject
     internal SidePanelKind LastContentKind { get; private set; }
 
     internal event Action<SidePanelKind>? KindChanged;
+
+    internal event Action<bool>? OpenChanged;
+
+    /// <summary>左ペイン自体を開いているか。閉じても選択中の面（<see cref="Kind"/>）は保つ。</summary>
+    [ObservableProperty]
+    private bool _isOpen;
+
+    partial void OnIsOpenChanged(bool value) => OpenChanged?.Invoke(value);
+
+    [RelayCommand]
+    private void ToggleSidePanel() => IsOpen = !IsOpen;
+
+    [RelayCommand]
+    private void ShowOutline() => Show(SidePanelKind.Outline);
+
+    [RelayCommand]
+    private void ShowBookmarks() => Show(SidePanelKind.Bookmarks);
+
+    private void Show(SidePanelKind kind)
+    {
+        Kind = kind;
+        IsOpen = true;
+    }
 
     internal event Action<string>? StatusChanged;
 

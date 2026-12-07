@@ -97,7 +97,8 @@ public sealed partial class MainWindowViewModel
         yield return Entry(FileCategory, "ファイルを開く", PrimaryShortcut("O"), () => OpenAsync());
         foreach (var definition in EditorCommandCatalog.WorkspaceCommands)
         {
-            if (!HasFolder && definition.Id is not ("OpenFolder" or "ToggleFolderTree"))
+            if (!HasFolder && definition.Id is not
+                ("OpenFolder" or "ToggleFolderTree" or "ToggleSidePanel" or "ShowOutline" or "ShowBookmarks"))
             {
                 continue;
             }
@@ -106,12 +107,15 @@ public sealed partial class MainWindowViewModel
                 "OpenFolder" => (System.Windows.Input.ICommand)OpenFolderCommand,
                 "CloseFolder" => CloseFolderCommand,
                 "ToggleFolderTree" => ToggleFolderTreeCommand,
+                "ToggleSidePanel" => SidePanel.ToggleSidePanelCommand,
+                "ShowOutline" => SidePanel.ShowOutlineCommand,
+                "ShowBookmarks" => SidePanel.ShowBookmarksCommand,
                 "RefreshFolder" => RefreshFolderCommand,
                 "CollapseFolders" => CollapseFoldersCommand,
                 _ => RevealFileInFolderCommand,
             };
             var gesture = OperatingSystem.IsMacOS()
-                ? definition.Gesture?.Replace("Ctrl+", "⌘", StringComparison.Ordinal)
+                ? CommandPaletteEntry.ToMacGesture(definition.Gesture)
                 : definition.Gesture;
             yield return Entry(definition.Category, definition.Title, gesture, async () =>
             {
@@ -181,7 +185,7 @@ public sealed partial class MainWindowViewModel
                         ? !pdf.HasTextSelection
                         : pdf.CurrentTextPage is not { Characters.Count: > 0 }) continue;
                 var gesture = OperatingSystem.IsMacOS()
-                    ? definition.Gesture?.Replace("Ctrl+", "⌘", StringComparison.Ordinal)
+                    ? CommandPaletteEntry.ToMacGesture(definition.Gesture)
                     : definition.Gesture;
                 yield return Entry(definition.Category, definition.Title, gesture,
                     () =>

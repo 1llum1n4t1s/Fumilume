@@ -24,6 +24,11 @@
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="23,0,9,0" />
     </Style>
+    <!-- あふれているときは ‹ が左隣にあるので、左は選択形のはみ出し分だけでよい
+         （縮める 14 は TabStripPanel.OverflowPaddingTrim と揃える）。 -->
+    <Style Selector="ListBox.workspacetabs.overflowing">
+        <Setter Property="Padding" Value="9,0" />
+    </Style>
     <Style Selector="ListBox.workspacetabs ListBoxItem">
         <Setter Property="Padding" Value="0" />
         <!-- タブの高さは設定「タブの厚み」で決まる。MainWindow のコードビハインドが TabItemHeight を
@@ -70,6 +75,10 @@
                 </Panel>
             </ControlTemplate>
         </Setter>
+    </Style>
+    <!-- ホバー面が濃いぶん、文字も主色にして読めるようにする。 -->
+    <Style Selector="ListBox.workspacetabs ListBoxItem:pointerover">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
     <!-- 区切り線は先頭・選択中・選択の右隣で消す（MainWindow.TabStrip.cs が noseparator を付け直す）。 -->
     <Style Selector="ListBox.workspacetabs ListBoxItem.noseparator /template/ Border#PART_Separator">
@@ -141,6 +150,11 @@
     <Style Selector="Button.tabaction:pressed, Button.tabaction:focus-visible">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
+    <!-- ホバーと見分けられるように、キーボードフォーカスにだけ枠を足す。 -->
+    <Style Selector="Button.tabaction:focus-visible /template/ Border#PART_Hover">
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
+    </Style>
     <Style Selector="Button.tabaction:disabled">
         <Setter Property="Opacity" Value="0.35" />
     </Style>
@@ -148,7 +162,21 @@
         <Setter Property="Opacity" Value="0" />
     </Style>
 
-    <!-- 左サイドのパネル切り替え。今どの面を見ているかは塗りで示す（文言を入れる幅が無い）。 -->
+    <!-- 左サイドの各パネルの見出し行。操作ボタン（28px）の有無で高さが変わらないように固定する。 -->
+    <Style Selector="Grid.sideheading">
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Margin" Value="8,2,6,6" />
+    </Style>
+    <Style Selector="TextBlock.sidetitle">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Margin" Value="0,0,6,0" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+    </Style>
+
+    <!-- 左サイドのパネル切り替え。今どのパネルを見ているかは塗りと下線で示す（文言を入れる幅が無い）。 -->
     <Style Selector="Button.panelswitch">
         <Setter Property="Width" Value="32" />
         <Setter Property="Height" Value="26" />
@@ -157,7 +185,7 @@
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="FontFamily" Value="fonts:Fumilume#FluentSystemIcons-Regular" />
-        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontSize" Value="16" />
         <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -173,6 +201,13 @@
     <Style Selector="Button.panelswitch.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource PanelSwitchActiveBg}" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <!-- 塗りの濃淡だけでは選択の差が弱いので下線を足す。下の角は丸めず線をまっすぐにする。
+         Fluent はホバー時に presenter の枠色を塗り替えるため、presenter 側へ指定する。 -->
+    <Style Selector="Button.panelswitch.active /template/ ContentPresenter#PART_ContentPresenter, Button.panelswitch.active:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.panelswitch.active:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,0,2" />
+        <Setter Property="CornerRadius" Value="8,8,0,0" />
     </Style>
 
     <!-- アウトラインとブックマークの一覧。他の一覧より行を詰めて、一度に見える件数を稼ぐ。 -->
@@ -251,6 +286,10 @@
     <Style Selector="Button.command:disabled">
         <Setter Property="Opacity" Value="0.4" />
     </Style>
+    <!-- Fluent 既定の無効時の地は、有効なボタンより目立つ灰色の塊になるので消す。 -->
+    <Style Selector="Button.command:disabled /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
 
     <!-- VS Code と同じく、ステータスの文字コード・改行コードそのものを選択入口にする。 -->
     <Style Selector="Button.statusitem">
@@ -294,7 +333,7 @@
     <!-- 全機能の入口。押すボタンではなく「名前を入れて引く欄」に見せたいので、
          検索欄と同じ角丸と枠を持たせる。 -->
     <Style Selector="Button.palette">
-        <Setter Property="MinWidth" Value="120" />
+        <Setter Property="MinWidth" Value="32" />
         <Setter Property="MaxWidth" Value="340" />
         <Setter Property="Height" Value="28" />
         <Setter Property="Margin" Value="8,0" />
@@ -310,6 +349,15 @@
     <Style Selector="Button.palette:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource HoverBg}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Divider}" />
+    </Style>
+
+    <!-- 狭いツールバーでは余白を詰め、コマンド欄が右の列へ重ならない幅を残す。 -->
+    <Style Selector="Grid.compact Button.command">
+        <Setter Property="Padding" Value="8,0" />
+    </Style>
+    <Style Selector="Grid.compact Button.palette">
+        <Setter Property="Margin" Value="4,0" />
+        <Setter Property="Padding" Value="9,0" />
     </Style>
 
     <Style Selector="ae|TextEditor.editor">

@@ -360,7 +360,7 @@ public sealed class AppOptionsViewModel : ObservableObject
         => Enum.TryParse<SidePanelKind>(_settings.SidePanel, out var kind)
             && Enum.GetNames<SidePanelKind>().Contains(_settings.SidePanel)
             ? kind
-            : SidePanelKind.Outline;
+            : SidePanelKind.Explorer;
 
     public void RememberSidePanel(SidePanelKind kind)
     {
@@ -371,6 +371,20 @@ public sealed class AppOptionsViewModel : ObservableObject
         }
 
         _settings.SidePanel = name;
+        Persist();
+    }
+
+    /// <summary>左パネルを開いているか。旧設定（項目なし）は開いている扱い。</summary>
+    public bool SidePanelOpen => _settings.SidePanelOpen;
+
+    public void RememberSidePanelOpen(bool open)
+    {
+        if (_settings.SidePanelOpen == open)
+        {
+            return;
+        }
+
+        _settings.SidePanelOpen = open;
         Persist();
     }
 
