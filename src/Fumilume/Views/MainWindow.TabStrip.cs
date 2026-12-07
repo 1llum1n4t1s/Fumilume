@@ -155,7 +155,7 @@ public sealed partial class MainWindow
     private double TabScrollStep()
         => this.TryFindResource("TabItemWidth", ActualThemeVariant, out var width) && width is double step
             ? step
-            : 110;
+            : 180;
 
     private void TabStrip_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {

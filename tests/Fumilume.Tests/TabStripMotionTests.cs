@@ -27,11 +27,11 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         scope.Tick(0);
         Assert.Equal(0, added.Width, 0.5);
         scope.Tick(83.5);
-        Assert.InRange(added.Width, 56, 109.9);
+        Assert.InRange(added.Width, 92, 179.9);
         scope.Tick(167);
         scope.Settle();
-        Assert.False(added.IsSet(Layoutable.WidthProperty) && added.Width != 110);
-        Assert.Equal(110, added.Bounds.Width, 0.5);
+        Assert.False(added.IsSet(Layoutable.WidthProperty) && added.Width != 180);
+        Assert.Equal(180,added.Bounds.Width, 0.5);
         Assert.False(Content(added).ClipToBounds);
     });
 
@@ -44,7 +44,7 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         Assert.Equal(0, added.Width);
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        while (added.Width != 110 && clock.Elapsed < TimeSpan.FromSeconds(5))
+        while (added.Width != 180 && clock.Elapsed < TimeSpan.FromSeconds(5))
         {
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
             Dispatcher.UIThread.RunJobs();
@@ -52,8 +52,8 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         }
 
         scope.Settle();
-        Assert.Equal(110, added.Width);
-        Assert.Equal(110, added.Bounds.Width, 0.5);
+        Assert.Equal(180,added.Width);
+        Assert.Equal(180,added.Bounds.Width, 0.5);
         Assert.False(Content(added).ClipToBounds);
     });
 
@@ -67,13 +67,13 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         Assert.Equal(0, added.Width);
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        while (added.Width != 110 && clock.Elapsed < TimeSpan.FromSeconds(5))
+        while (added.Width != 180 && clock.Elapsed < TimeSpan.FromSeconds(5))
         {
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
             Dispatcher.UIThread.RunJobs();
         }
 
-        Assert.Equal(110, added.Width);
+        Assert.Equal(180,added.Width);
         Assert.False(Content(added).ClipToBounds);
     });
 
@@ -83,10 +83,10 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         using var scope = new Scope(tabs: 3);
         var follower = scope.Container(1);
         scope.Close(0);
-        Assert.Equal(110, follower.Margin.Left);
+        Assert.Equal(180,follower.Margin.Left);
         scope.Tick(0);
         scope.Tick(75);
-        Assert.InRange(follower.Margin.Left, 0.1, 54);
+        Assert.InRange(follower.Margin.Left, 0.1, 88);
         scope.Tick(150);
         Assert.Equal(0, follower.Margin.Left);
 
@@ -94,10 +94,10 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         var last = scope.Container(0);
         scope.Close(scope.ViewModel.Tabs.Count - 1);
         scope.Settle();
-        Assert.Equal(110, last.Margin.Right);
+        Assert.Equal(180,last.Margin.Right);
         scope.Tick(1000);
         scope.Tick(1075);
-        Assert.InRange(last.Margin.Right, 0.1, 54);
+        Assert.InRange(last.Margin.Right, 0.1, 88);
         scope.Tick(1150);
         Assert.Equal(default, last.Margin);
     });
@@ -124,9 +124,9 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
     [Fact]
     public void OutlineMatchesTheHoverRectAtZeroAndTheTabShapeAtOne()
     {
-        // 幅 110・高さ 43 の容器に、裾 14 と下 1px を足した図形。
-        Assert.Equal(new TabShape.Outline(16, 122, 4, 38, 7, -7), TabShape.ComputeOutline(138, 44, 14, 14, 0));
-        Assert.Equal(new TabShape.Outline(14, 124, 0, 44, 14, 14), TabShape.ComputeOutline(138, 44, 14, 14, 1));
+        // 幅 180・高さ 43 の容器に、裾 14 と下 1px を足した図形。
+        Assert.Equal(new TabShape.Outline(16, 192, 4, 38, 7, -7), TabShape.ComputeOutline(208, 44, 14, 14, 0));
+        Assert.Equal(new TabShape.Outline(14, 194, 0, 44, 14, 14), TabShape.ComputeOutline(208, 44, 14, 14, 1));
     }
 
     [Fact]
@@ -136,7 +136,7 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         scope.ViewModel.NewDocumentCommand.Execute(null);
         scope.Settle();
         scope.ViewModel.NewDocumentCommand.Execute(null);
-        Assert.False(scope.Container(1).IsSet(Layoutable.WidthProperty) && scope.Container(1).Width != 110);
+        Assert.False(scope.Container(1).IsSet(Layoutable.WidthProperty) && scope.Container(1).Width != 180);
         Assert.Equal(0, scope.Container(2).Width);
     });
 
@@ -150,7 +150,7 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
 
         var panel = scope.Window.FindControl<TabStripPanel>("TabStripLayout")!;
         scope.Window.TabMotion.FinishAll();
-        while (panel.FitsWith(110))
+        while (panel.FitsWith(180))
         {
             scope.ViewModel.NewDocumentCommand.Execute(null);
             scope.Settle();
@@ -182,7 +182,7 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         scope.Window.MouseDown(start, MouseButton.Left);
         Assert.Equal(0, added.Width);
         scope.Window.MouseMove(start + new Point(10, 0), RawInputModifiers.LeftMouseButton);
-        Assert.False(added.IsSet(Layoutable.WidthProperty) && added.Width != 110);
+        Assert.False(added.IsSet(Layoutable.WidthProperty) && added.Width != 180);
         Assert.Equal(1, Shape(first).Morph);
         scope.Window.MouseUp(start + new Point(10, 0), MouseButton.Left);
     });
@@ -242,7 +242,7 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
             for (var index = 0; index < model.Tabs.Count; index++)
             {
                 var container = list.ContainerFromIndex(index)!;
-                Assert.Equal(110, container.Width);
+                Assert.Equal(180,container.Width);
                 Assert.Equal(default, container.Margin);
                 Assert.Equal(1, Shape(container).Morph);
             }
@@ -262,7 +262,7 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         {
             if (list.ContainerFromIndex(index) is { } container)
             {
-                Assert.True(double.IsNaN(container.Width) || container.Width == 110, $"タブ {index} の幅: {container.Width}");
+                Assert.True(double.IsNaN(container.Width) || container.Width == 180, $"タブ {index} の幅: {container.Width}");
                 Assert.Equal(default, container.Margin);
             }
         }
@@ -282,7 +282,8 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         {
             Window = new MainWindow(new AppSettings { RestoreSession = false, CheckUpdatesOnStartup = false })
             {
-                Width = 900,
+                // 幅 180 のタブ 3 枚が、横スクロールにならず収まる幅。
+                Width = 1400,
                 Height = 560,
             };
             ViewModel = (MainWindowViewModel)Window.DataContext!;

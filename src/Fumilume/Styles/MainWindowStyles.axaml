@@ -11,7 +11,7 @@
              （MainWindow.axaml の WorkspaceGrid の Row0 = 高さ + 6）も合わせる。 -->
         <x:Double x:Key="TabItemHeight">43</x:Double>
         <!-- 横タブ 1 枚の幅（固定）。 -->
-        <x:Double x:Key="TabItemWidth">110</x:Double>
+        <x:Double x:Key="TabItemWidth">180</x:Double>
         <!-- 選択形の角の半径（上の角と足元の逆角丸で共通）と、それに合わせた一覧の余白・はみ出し。 -->
         <x:Double x:Key="TabCornerRadius">14</x:Double>
         <Thickness x:Key="TabListPadding">28,0,14,0</Thickness>

@@ -749,7 +749,7 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
 
         next.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         SettleTabStrip(scope.Window);
-        Assert.Equal(110, viewer.Offset.X, 0.5);
+        Assert.Equal(180, viewer.Offset.X, 0.5);
         Assert.True(previous.IsEnabled);
 
         for (var i = 0; i < 20 && next.IsEnabled; i++)
@@ -868,7 +868,7 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
         Assert.True(MainWindow.IsOnWindowControl(((Control)TabList(scope.Window).ContainerFromIndex(0)!)));
 
         // 超えたら指のタブの位置へ。先頭を 2 枚右へ。
-        DragTab(scope, 0, 110 * 2);
+        DragTab(scope, 0, 180 * 2);
         Assert.Equal(["b.txt", "c.txt", "a.txt", "d.txt"], Names());
         Assert.Same(first, vm.SelectedTab);
 
@@ -879,18 +879,18 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
         // ピン留め群は通常群へ出ず、通常群はピン留め群へ入らない。
         vm.Tabs[0].IsPinned = true;
         SettleTabStrip(scope.Window);
-        DragTab(scope, 0, 110 * 3);
+        DragTab(scope, 0, 180 * 3);
         Assert.Equal(["a.txt", "b.txt", "c.txt", "d.txt"], Names());
-        DragTab(scope, 2, -110 * 2);
+        DragTab(scope, 2, -180 * 2);
         Assert.Equal(["a.txt", "c.txt", "b.txt", "d.txt"], Names());
 
         // 設定タブは掴めず、他のタブも設定タブの後ろへ行かない。
         vm.OpenSettingsCommand.Execute(null);
         SettleTabStrip(scope.Window);
         var settingsIndex = vm.Tabs.Count - 1;
-        DragTab(scope, settingsIndex, -110 * 2);
+        DragTab(scope, settingsIndex, -180 * 2);
         Assert.True(vm.Tabs[^1].IsSettingsTab);
-        DragTab(scope, 3, 110 * 3);
+        DragTab(scope, 3, 180 * 3);
         Assert.True(vm.Tabs[^1].IsSettingsTab);
         Assert.Equal(["a.txt", "c.txt", "b.txt", "d.txt"], Names().Take(4));
     });
@@ -1004,7 +1004,7 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
         Assert.False(string.IsNullOrEmpty(directory), "FUMILUME_E2E_ARTIFACTS に保存先を指定してください。");
         Directory.CreateDirectory(directory);
 
-        // 7 枚のタブ（各 110）が横スクロールなしで全部収まる幅。スクロールがあると先頭タブの x が選択で変わり、
+        // 7 枚のタブ（各 180）が横スクロールなしで全部収まる幅。スクロールがあると先頭タブの x が選択で変わり、
         // 形・ホバー・余白の見比べができなくなる（タブ列の横スクロールは別単位）。
         using var scope = new WindowScope(1800, 560);
         var paths = WriteFiles(scope, "alpha.txt", "beta.txt", "gamma.txt", "delta.txt", "pinned-notes.md");
@@ -1216,7 +1216,7 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
     private static Border Separator(ListBoxItem item)
         => item.GetVisualDescendants().OfType<Border>().First(border => border.Name == "PART_Separator");
 
-    /// <summary>既定のタブは 110x43 で、アイコンを持たず、題名は左端から 16、×の中心は右端から 21。</summary>
+    /// <summary>既定のタブは 180x43 で、アイコンを持たず、題名は左端から 16、×の中心は右端から 21。</summary>
     [Fact]
     public void DefaultTabsHaveTheFixedSizeAndLayout() => fixture.Run(() =>
     {
@@ -1230,7 +1230,7 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
         foreach (var item in TabContainers(scope.Window))
         {
             var tab = (WorkspaceTabViewModel)item.DataContext!;
-            Assert.Equal(new Size(110, 43), item.Bounds.Size);
+            Assert.Equal(new Size(180, 43), item.Bounds.Size);
             var texts = item.GetVisualDescendants().OfType<TextBlock>().ToArray();
             Assert.DoesNotContain(texts, text => text.Classes.Contains("icon"));
             var title = texts.Single(text => text.Text == tab.TabLabel);
@@ -1238,7 +1238,7 @@ public sealed class MainWindowIntegrationTests(HeadlessAppFixture fixture)
             var close = item.GetVisualDescendants().OfType<Button>().Single(button => button.Classes.Contains("tabclose"));
             if (close.IsEffectivelyVisible)
             {
-                Assert.Equal(110 - 21, close.TranslatePoint(new Point(close.Bounds.Width / 2, 0), item)!.Value.X, 0.5);
+                Assert.Equal(180 - 21,close.TranslatePoint(new Point(close.Bounds.Width / 2, 0), item)!.Value.X, 0.5);
             }
 
             var pin = item.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single(path => path.Classes.Contains("pinmark"));
