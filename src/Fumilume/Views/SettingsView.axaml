@@ -27,12 +27,12 @@
             <!-- ===== 設定を名前で探す =====
                  6 タブ 20 枚のカードを端から開いて回るのが唯一の探し方になっていたので、
                  見出し・項目名・補足文を通しで照合して、当たったカードだけを残す。
-                 左の 192px は TabControl.settingsnav の見出し列（180 ＋ 余白 12）ぶん。 -->
-            <Grid Grid.Row="0" ColumnDefinitions="192,*" Margin="0,0,0,14">
+                 左の 180px は TabControl.settingsnav の見出し列（右の余白 12 を含む）ぶん。 -->
+            <Grid Grid.Row="0" ColumnDefinitions="180,*" Margin="0,0,0,14">
                 <Grid Grid.Column="1" MaxWidth="960" ColumnDefinitions="*,Auto"
                       HorizontalAlignment="Stretch">
                     <TextBox x:Name="SettingsSearchBox" Grid.Column="0" Classes="settingsfield"
-                             MaxWidth="420" HorizontalAlignment="Left"
+                             Width="320" HorizontalAlignment="Left"
                              PlaceholderText="設定を名前で探す"
                              TextChanged="SettingsSearch_TextChanged"
                              KeyDown="SettingsSearch_KeyDown"
