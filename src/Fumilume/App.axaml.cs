@@ -10,7 +10,12 @@ namespace Fumilume;
 
 public sealed class App : Application
 {
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        // 設定を読む前に作るダイアログなども、日本語向けの既定 UI フォントで出す。
+        Resources["DefaultUiFont"] = AppFontFamilies.ResolveUiFont(AppSettingsDefaults.UiFontFamily);
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {

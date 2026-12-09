@@ -20,6 +20,9 @@ public static class AppFontFamilies
     public const string IbmPlexSansJpName = "IBM Plex Sans JP";
     public const string UdevGothicJpDocName = "UDEV Gothic JPDOC";
 
+    /// <summary>UI の既定にする OS 標準の日本語 UI フォント（Windows は游ゴシック UI、macOS はヒラギノ角ゴ）。</summary>
+    public static string SystemJapaneseUiName { get; } = OperatingSystem.IsMacOS() ? "Hiragino Sans" : "Yu Gothic UI";
+
     public const string IbmPlexSansJpUri = "fonts:Fumilume#IBM Plex Sans JP";
     public const string UdevGothicJpDocUri = "fonts:Fumilume#UDEV Gothic JPDOC";
 
@@ -32,7 +35,7 @@ public static class AppFontFamilies
             ? IbmPlexSansJpUri
             : family?.Trim() is { Length: > 0 } value
                 ? value
-                : IbmPlexSansJpUri);
+                : SystemJapaneseUiName);
 
     public static string ResolveEditorFont(string family)
         => string.Equals(family, UdevGothicJpDocName, StringComparison.OrdinalIgnoreCase)

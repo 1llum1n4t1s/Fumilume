@@ -5,7 +5,6 @@
          （ダイアログや設定タブなど複数のルートから同じキーを引くため）。 -->
     <Application.Resources>
         <ResourceDictionary>
-            <FontFamily x:Key="DefaultUiFont">fonts:Fumilume#IBM Plex Sans JP</FontFamily>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <!-- 横タブ。非選択は形なしで、ホバーのときだけ TabHoverBg の角丸の面が出る。選択は本文パネルと
@@ -109,7 +108,7 @@
     <Application.Styles>
         <FluentTheme />
         <Style Selector="Window">
-            <Setter Property="FontFamily" Value="{StaticResource DefaultUiFont}" />
+            <Setter Property="FontFamily" Value="{DynamicResource DefaultUiFont}" />
         </Style>
         <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
         <StyleInclude Source="/Styles/CommonStyles.axaml" />

@@ -44,7 +44,7 @@ public sealed class SettingsServiceTests
         Assert.True(loaded.ShowLineNumbers);
         Assert.Equal("System", loaded.ThemeMode);
         Assert.True(loaded.UseAcrylic);
-        Assert.Equal(AppFontFamilies.IbmPlexSansJpName, loaded.UiFontFamily);
+        Assert.Equal(AppFontFamilies.SystemJapaneseUiName, loaded.UiFontFamily);
         Assert.Equal(AppFontFamilies.UdevGothicJpDocName, loaded.FontFamily);
         Assert.Equal(14, loaded.UiFontSize);
     }
@@ -74,7 +74,7 @@ public sealed class SettingsServiceTests
 
         Assert.Equal("Consolas", loaded.FontFamily);
         Assert.Equal(18, loaded.FontSize);
-        Assert.Equal(AppFontFamilies.IbmPlexSansJpName, loaded.UiFontFamily);
+        Assert.Equal(AppFontFamilies.SystemJapaneseUiName, loaded.UiFontFamily);
         Assert.Equal(14, loaded.UiFontSize);
     }
 
@@ -88,8 +88,38 @@ public sealed class SettingsServiceTests
 
         var loaded = SettingsService.Load();
 
-        Assert.Equal(AppFontFamilies.IbmPlexSansJpName, loaded.UiFontFamily);
+        Assert.Equal(AppFontFamilies.SystemJapaneseUiName, loaded.UiFontFamily);
         Assert.Equal(AppFontFamilies.UdevGothicJpDocName, loaded.FontFamily);
+    }
+
+    [Fact]
+    public void FormerBundledUiDefaultMovesToTheSystemJapaneseFontOnce()
+    {
+        using var storage = new TemporaryStorage();
+        File.WriteAllText(
+            Path.Combine(storage.Path, "settings.json"),
+            """{"UiFontFamily":"IBM Plex Sans JP"}""");
+
+        var migrated = SettingsService.Load();
+        Assert.Equal(AppFontFamilies.SystemJapaneseUiName, migrated.UiFontFamily);
+
+        // 置き換え後に選び直した IBM Plex Sans JP は、次回以降の読み込みで戻されない。
+        migrated.UiFontFamily = AppFontFamilies.IbmPlexSansJpName;
+        SettingsService.Save(migrated);
+        var reloaded = SettingsService.Load();
+
+        Assert.Equal(AppFontFamilies.IbmPlexSansJpName, reloaded.UiFontFamily);
+    }
+
+    [Fact]
+    public void OtherUiFontChoicesAreNotTouchedByTheMigration()
+    {
+        using var storage = new TemporaryStorage();
+        File.WriteAllText(
+            Path.Combine(storage.Path, "settings.json"),
+            """{"UiFontFamily":"Meiryo UI"}""");
+
+        Assert.Equal("Meiryo UI", SettingsService.Load().UiFontFamily);
     }
 
     [Fact]
@@ -115,7 +145,7 @@ public sealed class SettingsServiceTests
         var loaded = SettingsService.Load();
 
         Assert.Equal(48, loaded.FontSize);
-        Assert.Equal(AppFontFamilies.IbmPlexSansJpName, loaded.UiFontFamily);
+        Assert.Equal(AppFontFamilies.SystemJapaneseUiName, loaded.UiFontFamily);
         Assert.Equal(8, loaded.UiFontSize);
         Assert.Equal(1, loaded.IndentationSize);
         Assert.Equal("System", loaded.ThemeMode);

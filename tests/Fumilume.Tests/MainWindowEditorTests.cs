@@ -560,15 +560,15 @@ public sealed class MainWindowEditorTests(HeadlessAppFixture fixture)
     });
 
     [Fact]
-    public void BundledFontsAreTheDefaultsAndAppearInThePickers() => fixture.Run(() =>
+    public void SystemJapaneseUiFontAndBundledEditorFontAreTheDefaultsAndBundledFontsStayInThePickers() => fixture.Run(() =>
     {
         using var scope = new WindowScope();
         var editor = scope.Window.FindControl<TextEditor>("Editor");
         Assert.NotNull(editor);
 
-        Assert.Equal(AppFontFamilies.IbmPlexSansJpName, scope.ViewModel.Options.UiFontFamily);
+        Assert.Equal(AppFontFamilies.SystemJapaneseUiName, scope.ViewModel.Options.UiFontFamily);
         Assert.Equal(AppFontFamilies.UdevGothicJpDocName, scope.ViewModel.Options.EditorFontFamily);
-        Assert.Contains(AppFontFamilies.IbmPlexSansJpName, scope.Window.FontFamily.ToString(), StringComparison.Ordinal);
+        Assert.Contains(AppFontFamilies.SystemJapaneseUiName, scope.Window.FontFamily.ToString(), StringComparison.Ordinal);
         Assert.Contains(AppFontFamilies.UdevGothicJpDocName, editor.FontFamily.ToString(), StringComparison.Ordinal);
 
         scope.ViewModel.OpenSettingsCommand.Execute(null);

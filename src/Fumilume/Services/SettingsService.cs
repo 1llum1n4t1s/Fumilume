@@ -46,6 +46,9 @@ public sealed class AppSettings
 
     public double UiFontSize { get; set; } = AppSettingsDefaults.UiFontSize;
 
+    /// <summary>既定値を見直した版（<see cref="AppSettingsDefaults.CurrentRevision"/>）。旧既定の一度きりの置き換えに使う。</summary>
+    public int SettingsRevision { get; set; }
+
     /// <summary>エディタで使うフォント。既存 settings.json との互換性を保つためプロパティ名は維持する。</summary>
     public string FontFamily { get; set; } = AppSettingsDefaults.FontFamily;
 
@@ -172,7 +175,11 @@ internal static class AppSettingsDefaults
 {
     public const string LegacyUiFontFamily = "Inter";
     public const string LegacyEditorFontFamily = "'Cascadia Mono', Consolas, monospace";
-    public const string UiFontFamily = AppFontFamilies.IbmPlexSansJpName;
+    public static string UiFontFamily { get; } = AppFontFamilies.SystemJapaneseUiName;
+
+    /// <summary>既定値を見直した版。この版より古い設定は、旧既定の値だけを現行の既定へ一度だけ置き換える。</summary>
+    public const int CurrentRevision = 1;
+
     public const double UiFontSize = 14;
     public const string FontFamily = AppFontFamilies.UdevGothicJpDocName;
     public const double FontSize = 15;
@@ -313,6 +320,18 @@ public static class SettingsService
                 StringComparison.OrdinalIgnoreCase))
         {
             settings.UiFontFamily = AppSettingsDefaults.UiFontFamily;
+        }
+
+        if (settings.SettingsRevision < AppSettingsDefaults.CurrentRevision)
+        {
+            // 旧既定の IBM Plex Sans JP は日本語の字形が欧文寄りだったため、OS の日本語 UI フォントへ替える。
+            // 版を残すので、あとから利用者が選び直した値は次回以降も保たれる。
+            if (string.Equals(settings.UiFontFamily, AppFontFamilies.IbmPlexSansJpName, StringComparison.OrdinalIgnoreCase))
+            {
+                settings.UiFontFamily = AppSettingsDefaults.UiFontFamily;
+            }
+
+            settings.SettingsRevision = AppSettingsDefaults.CurrentRevision;
         }
 
         if (string.IsNullOrWhiteSpace(settings.FontFamily)
