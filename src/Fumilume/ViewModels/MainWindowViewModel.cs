@@ -852,15 +852,28 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RecordClosedTab(closedPath);
         }
 
-        // 最後の 1 枚（文書・PDF・検索結果）を利用者が閉じたら、アプリも閉じる。空文書の補充は
-        // 終了の確認（ConfirmOnExit）で取り消されたときの受け皿として残す。
+        // 最後の 1 枚（文書・PDF・検索結果）を利用者が閉じ、設定タブも残っていないときは、アプリも閉じる。
+        // 設定タブが残るなら閉じず、設定タブを選ぶ。空文書の補充は終了の確認（ConfirmOnExit）で
+        // 取り消されたときと設定タブだけが残るときの受け皿として残す。
         var wasLastContentTab = IsContentTab(tab)
             && !Tabs.Any(item => !ReferenceEquals(item, tab) && IsContentTab(item));
+        var wasSelected = ReferenceEquals(SelectedTab, tab);
         RemoveTabCore(tab);
-        if (wasLastContentTab && !Tabs.Contains(tab))
+        if (!wasLastContentTab || Tabs.Contains(tab))
         {
-            LastTabClosed?.Invoke();
+            return;
         }
+
+        if (SettingsTab is { } settings && Tabs.Contains(settings))
+        {
+            if (wasSelected)
+            {
+                SelectedTab = settings;
+            }
+            return;
+        }
+
+        LastTabClosed?.Invoke();
     }
 
     /// <summary>利用者が最後のタブを閉じたとき。ウィンドウが受けてアプリを閉じる。</summary>

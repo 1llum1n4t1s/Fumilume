@@ -372,13 +372,28 @@ public sealed class WorkspaceTabTests
     public async Task ClosingTheLastContentTabRequestsToCloseTheApp()
     {
         var viewModel = CreateViewModel();
-        viewModel.OpenSettingsCommand.Execute(null);
         var requests = 0;
         viewModel.LastTabClosed += () => requests++;
 
         await viewModel.Documents.Single().CloseTabCommand.ExecuteAsync(null);
 
         Assert.Equal(1, requests);
+    }
+
+    [Fact]
+    public async Task ClosingTheLastContentTabWhileSettingsIsOpenKeepsTheAppAndSelectsSettings()
+    {
+        // 設定タブが残っているのにアプリが終了してしまう不具合の再発防止。
+        var viewModel = CreateViewModel();
+        viewModel.OpenSettingsCommand.Execute(null);
+        viewModel.SelectedTab = viewModel.Documents.Single();
+        var requests = 0;
+        viewModel.LastTabClosed += () => requests++;
+
+        await viewModel.Documents.Single().CloseTabCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, requests);
+        Assert.Same(viewModel.SettingsTab, viewModel.SelectedTab);
     }
 
     [Fact]
