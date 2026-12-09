@@ -113,7 +113,11 @@ internal static class Program
 
     private static async Task RunAsync()
     {
-        var desktop = (IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            throw new InvalidOperationException("The native E2E needs the classic desktop application lifetime");
+        }
+
         try
         {
             await WaitAsync(() => desktop.MainWindow is { IsVisible: true });
