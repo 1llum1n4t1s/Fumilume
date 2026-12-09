@@ -13,7 +13,7 @@ public sealed class ManagedFileTransferTests : IDisposable
 
     private string Make(string relative, string? content = "x")
     {
-        var path = Path.Combine(_root, relative);
+        var path = Path.GetFullPath(Path.Combine(_root, relative));
         if (content is null)
         {
             Directory.CreateDirectory(path);
@@ -53,7 +53,7 @@ public sealed class ManagedFileTransferTests : IDisposable
         var result = ManagedFileTransfer.Transfer([a, b, c], Path.Combine(_root, "dst"), move: false, renameOnCollision: false);
 
         Assert.True(result.IsFailed);
-        Assert.Contains("2 件", result.ErrorMessage);
+        Assert.Equal("2 件は転送先に同名の項目があるため、上書きせずに飛ばしました。", result.ErrorMessage);
         Assert.Equal(Path.Combine(_root, "dst", "b.txt"), Assert.Single(result.Completed).Destination);
         Assert.Equal("old", File.ReadAllText(Path.Combine(_root, "dst", "a.txt")));
     }
@@ -98,11 +98,117 @@ public sealed class ManagedFileTransferTests : IDisposable
         var intoItself = ManagedFileTransfer.Transfer([parent], parent, move, renameOnCollision: true);
         var intoChild = ManagedFileTransfer.Transfer([parent], Path.Combine(parent, "inner"), move, renameOnCollision: true);
 
-        Assert.True(intoItself.IsFailed);
-        Assert.True(intoChild.IsFailed);
+        var verb = move ? "移動" : "コピー";
+        Assert.Equal($"「dir」を自分自身またはその中へは{verb}できません。", intoItself.ErrorMessage);
+        Assert.Equal($"「dir」を自分自身またはその中へは{verb}できません。", intoChild.ErrorMessage);
         Assert.Empty(intoItself.Completed);
         Assert.Empty(intoChild.Completed);
         Assert.True(File.Exists(folder));
+    }
+
+    [Fact]
+    public void NoSourcesIsASuccessThatDoesNothing()
+    {
+        var result = ManagedFileTransfer.Transfer([], _root, move: true, renameOnCollision: true);
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.Completed);
+    }
+
+    [Fact]
+    public void AMissingDestinationFolderFailsBeforeTouchingTheSource()
+    {
+        var source = Make("a.txt");
+        var missing = Path.Combine(_root, "nowhere");
+
+        var result = ManagedFileTransfer.Transfer([source], missing, move: true, renameOnCollision: true);
+
+        Assert.Equal($"転送先のフォルダが見つかりません: {missing}", result.ErrorMessage);
+        Assert.Empty(result.Completed);
+        Assert.True(File.Exists(source));
+    }
+
+    [Fact]
+    public void AMissingSourceIsReportedAndTheOthersStillTransfer()
+    {
+        var present = Make("src/present.txt");
+        var ghost = Path.Combine(_root, "src", "ghost.txt");
+        var destination = Directory.CreateDirectory(Path.Combine(_root, "dst")).FullName;
+
+        var result = ManagedFileTransfer.Transfer([ghost, present], destination, move: false, renameOnCollision: false);
+
+        Assert.Equal("1 件が失敗しました。「ghost.txt」: 元の項目が見つかりません。", result.ErrorMessage);
+        Assert.Equal(
+            new ShellTransfer(present, Path.Combine(destination, "present.txt")),
+            Assert.Single(result.Completed));
+    }
+
+    [Fact]
+    public void SkippedAndFailedItemsAreReportedTogether()
+    {
+        var taken = Make("src/taken.txt");
+        var ghost = Path.Combine(_root, "src", "ghost.txt");
+        Make("dst/taken.txt", "old");
+
+        var result = ManagedFileTransfer.Transfer(
+            [taken, ghost], Path.Combine(_root, "dst"), move: false, renameOnCollision: false);
+
+        Assert.Equal(
+            "1 件は転送先に同名の項目があるため、上書きせずに飛ばしました。 1 件が失敗しました。「ghost.txt」: 元の項目が見つかりません。",
+            result.ErrorMessage);
+        Assert.Empty(result.Completed);
+    }
+
+    [Fact]
+    public void MovingAFileMovesItAndKeepsItsContent()
+    {
+        var source = Make("src/a.txt", "body");
+        var destination = Directory.CreateDirectory(Path.Combine(_root, "dst")).FullName;
+
+        var result = ManagedFileTransfer.Transfer([source], destination, move: true, renameOnCollision: false);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(new ShellTransfer(source, Path.Combine(destination, "a.txt")), Assert.Single(result.Completed));
+        Assert.False(File.Exists(source));
+        Assert.Equal("body", File.ReadAllText(Path.Combine(destination, "a.txt")));
+    }
+
+    [Fact]
+    public void MovingAFileOntoATakenNameRenamesItWhenAsked()
+    {
+        var source = Make("src/a.txt", "new");
+        Make("dst/a.txt", "old");
+
+        var result = ManagedFileTransfer.Transfer(
+            [source], Path.Combine(_root, "dst"), move: true, renameOnCollision: true);
+
+        var renamed = Path.Combine(_root, "dst", "a のコピー.txt");
+        Assert.Equal(new ShellTransfer(source, renamed), Assert.Single(result.Completed));
+        Assert.Equal("new", File.ReadAllText(renamed));
+        Assert.Equal("old", File.ReadAllText(Path.Combine(_root, "dst", "a.txt")));
+        Assert.False(File.Exists(source));
+    }
+
+    [Fact]
+    public void MovingIntoTheFolderItIsAlreadyInChangesNothing()
+    {
+        var source = Make("a.txt", "body");
+
+        var result = ManagedFileTransfer.Transfer([source], _root, move: true, renameOnCollision: true);
+
+        Assert.Equal(new ShellTransfer(source, source), Assert.Single(result.Completed));
+        Assert.Equal("body", File.ReadAllText(source));
+    }
+
+    [Fact]
+    public void MovingIntoTheSameFolderWrittenWithATrailingSeparatorChangesNothing()
+    {
+        var source = Make("a.txt", "body");
+
+        var result = ManagedFileTransfer.Transfer(
+            [source], _root + Path.DirectorySeparatorChar, move: true, renameOnCollision: true);
+
+        Assert.Equal(new ShellTransfer(source, source), Assert.Single(result.Completed));
     }
 
     [Fact]
@@ -118,10 +224,31 @@ public sealed class ManagedFileTransferTests : IDisposable
         var result = ManagedFileTransfer.Transfer([folder], destination, move: true, renameOnCollision: false, hooks);
 
         Assert.True(result.IsFailed);
-        Assert.Contains("元のフォルダを削除できませんでした", result.ErrorMessage);
+        Assert.Equal(
+            "1 件が失敗しました。「dir」: コピーは完了しましたが、元のフォルダを削除できませんでした。locked",
+            result.ErrorMessage);
         Assert.Equal(new ShellTransfer(folder, Path.Combine(destination, "dir")), Assert.Single(result.Completed));
         Assert.Equal("body", File.ReadAllText(Path.Combine(destination, "dir", "inner", "file.txt")));
         Assert.True(File.Exists(Path.Combine(folder, "inner", "file.txt")));
+    }
+
+    [Fact]
+    public void CrossVolumeMove_WhenTheCopyFails_RemovesTheUnfinishedCopyAndKeepsTheSource()
+    {
+        var folder = Make(Path.Combine("src", "dir"), content: null);
+        var locked = Make("src/dir/locked.txt", "body");
+        Make("src/dir/other.txt", "other");
+        var destination = Directory.CreateDirectory(Path.Combine(_root, "dst")).FullName;
+        var hooks = new ManagedFileTransfer.Hooks(true, _ => throw new InvalidOperationException("元は消さない"));
+        using var holder = new FileStream(locked, FileMode.Open, FileAccess.Write, FileShare.None);
+
+        var result = ManagedFileTransfer.Transfer([folder], destination, move: true, renameOnCollision: false, hooks);
+
+        Assert.StartsWith("1 件が失敗しました。「dir」: ", result.ErrorMessage);
+        Assert.Empty(result.Completed);
+        Assert.False(Directory.Exists(Path.Combine(destination, "dir")));
+        Assert.True(File.Exists(locked));
+        Assert.True(File.Exists(Path.Combine(folder, "other.txt")));
     }
 
     [Fact]

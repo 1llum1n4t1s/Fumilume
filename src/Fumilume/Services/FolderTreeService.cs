@@ -16,7 +16,41 @@ public sealed class FolderTreeService
             return fullPath;
         }, cancellationToken);
 
-    public Task<FolderTreeListing> ListAsync(string path, CancellationToken cancellationToken)
+    /// <summary>
+    /// PC 全体のツリーの根。Windows はドライブ、それ以外はルート（/）。
+    /// 切断されたネットワークドライブで待たないよう、ボリューム名は固定・リムーバブルだけで引く。
+    /// </summary>
+    public Task<IReadOnlyList<FolderTreeEntry>> ListRootsAsync(CancellationToken cancellationToken)
+        => Task.Run<IReadOnlyList<FolderTreeEntry>>(() =>
+        {
+            var roots = new List<FolderTreeEntry>();
+            if (!OperatingSystem.IsWindows())
+            {
+                roots.Add(new("/", "/", true, false));
+                return roots;
+            }
+
+            DriveInfo[] drives;
+            try { drives = DriveInfo.GetDrives(); }
+            catch (Exception ex) when (IsFileSystemError(ex)) { return roots; }
+            foreach (var drive in drives)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var letter = drive.Name.TrimEnd(Path.DirectorySeparatorChar);
+                var label = string.Empty;
+                try
+                {
+                    if (drive.DriveType is DriveType.Fixed or DriveType.Removable && drive.IsReady)
+                        label = drive.VolumeLabel;
+                }
+                catch (Exception ex) when (IsFileSystemError(ex)) { }
+                roots.Add(new(drive.Name, label.Length > 0 ? $"{label} ({letter})" : letter, true, false));
+            }
+            return roots;
+        }, cancellationToken);
+
+    /// <param name="hideSystem">システム属性の項目（$Recycle.Bin、pagefile.sys など）を除く。</param>
+    public Task<FolderTreeListing> ListAsync(string path, CancellationToken cancellationToken, bool hideSystem = false)
         => Task.Run(() =>
         {
             var entries = new List<FolderTreeEntry>();
@@ -29,6 +63,7 @@ public sealed class FolderTreeService
                     try
                     {
                         var attributes = entry.Attributes;
+                        if (hideSystem && (attributes & FileAttributes.System) != 0) continue;
                         entries.Add(new(entry.FullName, entry.Name,
                             (attributes & FileAttributes.Directory) != 0,
                             (attributes & FileAttributes.ReparsePoint) != 0));

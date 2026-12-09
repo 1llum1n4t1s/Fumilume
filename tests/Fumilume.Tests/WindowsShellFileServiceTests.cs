@@ -58,9 +58,46 @@ public sealed class WindowsShellFileServiceTests : IDisposable
 
         var result = await _service.RenameAsync(Path.GetDirectoryName(source)!, "taken");
 
-        Assert.True(result.IsFailed);
+        Assert.Equal(FileNameRules.ExistsMessage("taken"), result.ErrorMessage);
         Assert.Empty(result.Completed);
         Assert.True(File.Exists(source));
+    }
+
+    [Fact]
+    public async Task Rename_MissingSource_Fails()
+    {
+        var missing = Path.Combine(_root, "ghost.txt");
+
+        var result = await _service.RenameAsync(missing, "b.txt");
+
+        Assert.Equal($"「{missing}」が見つかりません。", result.ErrorMessage);
+        Assert.Empty(result.Completed);
+    }
+
+    [Fact]
+    public async Task Rename_ToTheSameName_SucceedsWithoutTouchingTheFile()
+    {
+        var source = MakeFile("a.txt", "body");
+
+        var result = await _service.RenameAsync(source, "a.txt");
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.Equal(new ShellTransfer(source, source), Assert.Single(result.Completed));
+        Assert.Equal("body", File.ReadAllText(source));
+    }
+
+    [Fact]
+    public async Task Rename_FolderGivenWithATrailingSeparator_RenamesTheFolder()
+    {
+        var inner = MakeFile(@"dir\inner.txt");
+        var folder = Path.GetDirectoryName(inner)!;
+
+        var result = await _service.RenameAsync(folder + Path.DirectorySeparatorChar, "renamed");
+
+        var renamed = Path.Combine(_root, "renamed");
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.Equal(new ShellTransfer(folder, renamed), Assert.Single(result.Completed));
+        Assert.True(File.Exists(Path.Combine(renamed, "inner.txt")));
     }
 
     [Fact]
@@ -117,34 +154,110 @@ public sealed class WindowsShellFileServiceTests : IDisposable
 
         var result = await _service.TransferAsync([folder], Path.GetDirectoryName(inner)!, move: true, renameOnCollision: true);
 
-        Assert.True(result.IsFailed);
+        Assert.Equal("フォルダを自分自身またはその中へ移動・コピーすることはできません。", result.ErrorMessage);
         Assert.Empty(result.Completed);
         Assert.True(File.Exists(inner));
     }
 
     [Fact]
-    public async Task Create_NewFileAndFolderSucceed_ExistingFails()
+    public async Task Transfer_NoSources_SucceedsWithNothingDone()
+    {
+        var result = await _service.TransferAsync([], _root, move: false, renameOnCollision: true);
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.Completed);
+    }
+
+    [Fact]
+    public async Task Transfer_MissingDestination_Fails()
+    {
+        var source = MakeFile("a.txt");
+        var missing = Path.Combine(_root, "nowhere");
+
+        var result = await _service.TransferAsync([source], missing, move: true, renameOnCollision: true);
+
+        Assert.Equal($"「{missing}」が見つかりません。", result.ErrorMessage);
+        Assert.True(File.Exists(source));
+    }
+
+    [Fact]
+    public async Task MoveToTrash_NoPaths_SucceedsWithNothingDone()
+    {
+        var result = await _service.MoveToTrashAsync([]);
+
+        Assert.True(result.IsSuccess);
+        Assert.Empty(result.Completed);
+    }
+
+    [Fact]
+    public async Task MoveToTrash_InTheSuppressedTestMode_RefusesAndKeepsTheFile()
+    {
+        var source = MakeFile("a.txt");
+
+        var result = await _service.MoveToTrashAsync([source]);
+
+        Assert.Equal("テスト用の抑止モードでは削除しない。", result.ErrorMessage);
+        Assert.True(File.Exists(source));
+    }
+
+    [Fact]
+    public async Task CreateFile_NewName_CreatesAnEmptyFile()
     {
         var file = Path.Combine(_root, "new.txt");
-        var folder = Path.Combine(_root, "newdir");
 
-        var created = await _service.CreateFileAsync(file);
-        var createdFolder = await _service.CreateFolderAsync(folder);
-        var duplicate = await _service.CreateFileAsync(file);
-        var duplicateFolder = await _service.CreateFolderAsync(file);
+        var result = await _service.CreateFileAsync(file);
 
-        Assert.Equal(new ShellTransfer(file, file), Assert.Single(created.Completed));
-        Assert.Equal(new ShellTransfer(folder, folder), Assert.Single(createdFolder.Completed));
-        Assert.True(File.Exists(file) && Directory.Exists(folder));
-        Assert.True(duplicate.IsFailed);
-        Assert.True(duplicateFolder.IsFailed);
+        Assert.Equal(new ShellTransfer(file, file), Assert.Single(result.Completed));
         Assert.Equal(0, new FileInfo(file).Length);
     }
 
-    [Theory]
-    [InlineData(@"C:\work\a;calc")]
-    public void Launcher_PathWithSemicolon_IsNotGivenToWindowsTerminal(string folder)
-        => Assert.False(WindowsShellLauncher.IsSafeForWindowsTerminal(folder));
+    [Fact]
+    public async Task CreateFolder_NewName_CreatesTheFolder()
+    {
+        var folder = Path.Combine(_root, "newdir");
+
+        var result = await _service.CreateFolderAsync(folder);
+
+        Assert.Equal(new ShellTransfer(folder, folder), Assert.Single(result.Completed));
+        Assert.True(Directory.Exists(folder));
+    }
+
+    [Fact]
+    public async Task CreateFile_ExistingName_FailsAndKeepsTheContent()
+    {
+        var file = MakeFile("taken.txt", "body");
+
+        var result = await _service.CreateFileAsync(file);
+
+        Assert.Equal(FileNameRules.ExistsMessage("taken.txt"), result.ErrorMessage);
+        Assert.Equal("body", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public async Task CreateFolder_NameOfAnExistingFile_Fails()
+    {
+        var file = MakeFile("taken.txt");
+
+        var result = await _service.CreateFolderAsync(file);
+
+        Assert.Equal(FileNameRules.ExistsMessage("taken.txt"), result.ErrorMessage);
+        Assert.True(File.Exists(file));
+    }
+
+    [Fact]
+    public async Task CreateFile_InAMissingFolder_Fails()
+    {
+        var parent = Path.Combine(_root, "nowhere");
+
+        var result = await _service.CreateFileAsync(Path.Combine(parent, "new.txt"));
+
+        Assert.Equal($"「{parent}」が見つかりません。", result.ErrorMessage);
+        Assert.False(Directory.Exists(parent));
+    }
+
+    [Fact]
+    public void Launcher_PathWithSemicolon_IsNotGivenToWindowsTerminal()
+        => Assert.False(WindowsShellLauncher.IsSafeForWindowsTerminal(@"C:\work\a;calc"));
 
     [Fact]
     public void Launcher_LocalFolder_UsesCmdWithWorkingDirectoryOnly()

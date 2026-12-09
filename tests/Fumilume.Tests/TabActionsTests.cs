@@ -3,83 +3,210 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
+/// <summary>タブのメニュー操作（閉じた履歴・一括閉じ・ピン・並べ替え・再読込・コピー）を、実ファイルと fake ダイアログで確認する。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class TabActionsTests(HeadlessAppFixture fixture)
 {
-    [Fact]
-    public void ClosedHistoryIsNewestFirstDeduplicatedAndCappedAtTwentyFive() => RunWithFiles(30, async (vm, dialogs, paths) =>
+    // ---- 閉じた履歴 ----
+
+    private static async Task CloseAllAsync(MainWindowViewModel vm, string[] paths)
     {
         await vm.OpenPathsAsync(paths);
         foreach (var path in paths)
         {
             await TabOf(vm, path).CloseTabCommand.ExecuteAsync(null);
         }
+    }
+
+    [Fact]
+    public void ClosedHistoryShowsTheNewestTenOfThirtyClosedTabs() => RunWithFiles(30, async (vm, dialogs, paths) =>
+    {
+        await CloseAllAsync(vm, paths);
 
         Assert.Equal(10, vm.RecentClosedTabPaths.Count);
-        Assert.Equal(paths[29], vm.RecentClosedTabPaths[0]);
-        Assert.Equal(paths[20], vm.RecentClosedTabPaths[9]);
+    });
 
-        // 同じパスを開き直して閉じ直しても 1 件だけ（新しい方が先頭）。
+    [Fact]
+    public void ClosedHistoryStartsWithTheNewestClosedTab() => RunWithFiles(30, async (vm, dialogs, paths) =>
+    {
+        await CloseAllAsync(vm, paths);
+
+        Assert.Equal(paths[29], vm.RecentClosedTabPaths[0]);
+    });
+
+    [Fact]
+    public void ClosedHistoryEndsWithTheTenthNewestClosedTab() => RunWithFiles(30, async (vm, dialogs, paths) =>
+    {
+        await CloseAllAsync(vm, paths);
+
+        Assert.Equal(paths[20], vm.RecentClosedTabPaths[9]);
+    });
+
+    [Fact]
+    public void ReopeningAndClosingATabAgainRecordsItOnce() => RunWithFiles(30, async (vm, dialogs, paths) =>
+    {
+        await CloseAllAsync(vm, paths);
+
         await vm.ReopenClosedTabAsync(paths[25]);
         await TabOf(vm, paths[25]).CloseTabCommand.ExecuteAsync(null);
-        Assert.Equal(paths[25], vm.RecentClosedTabPaths[0]);
-        Assert.Single(vm.RecentClosedTabPaths, item => item == paths[25]);
 
-        // 上限は 25 件。25 回開き直すと履歴は空になり、26 回目は何もしない。
+        Assert.Single(vm.RecentClosedTabPaths, item => item == paths[25]);
+    });
+
+    [Fact]
+    public void ReopeningAndClosingATabAgainMovesItToTheFront() => RunWithFiles(30, async (vm, dialogs, paths) =>
+    {
+        await CloseAllAsync(vm, paths);
+
+        await vm.ReopenClosedTabAsync(paths[25]);
+        await TabOf(vm, paths[25]).CloseTabCommand.ExecuteAsync(null);
+
+        Assert.Equal(paths[25], vm.RecentClosedTabPaths[0]);
+    });
+
+    [Fact]
+    public void TheHistoryKeepsAtMostTwentyFiveTabs() => RunWithFiles(30, async (vm, dialogs, paths) =>
+    {
+        await CloseAllAsync(vm, paths);
+
+        // 30 件閉じても残るのは 25 件。26 回目の開き直しは何もしない。
         for (var i = 0; i < 26; i++)
         {
             await vm.ReopenClosedTabAsync();
         }
 
         Assert.Equal(25, vm.Documents.Count(document => document.FilePath is not null));
+    });
+
+    [Fact]
+    public void ReopeningEveryClosedTabEmptiesTheHistory() => RunWithFiles(30, async (vm, dialogs, paths) =>
+    {
+        await CloseAllAsync(vm, paths);
+
+        for (var i = 0; i < 25; i++)
+        {
+            await vm.ReopenClosedTabAsync();
+        }
+
         Assert.Empty(vm.RecentClosedTabPaths);
     });
 
     [Fact]
-    public void UntitledPreviewReplacementAndRemoveTabCoreAreNotRecorded() => RunWithFiles(3, async (vm, dialogs, paths) =>
+    public void OpeningAFileOverTheEmptyDocumentRecordsNothing() => RunWithFiles(1, async (vm, dialogs, paths) =>
     {
-        // 空文書の除去（ファイルを開いたとき）は記録しない。
         await vm.OpenPathsAsync([paths[0]]);
-        Assert.Empty(vm.RecentClosedTabPaths);
 
-        // 一時タブの差し替えは記録しない。
+        Assert.Empty(vm.RecentClosedTabPaths);
+    });
+
+    [Fact]
+    public void ReplacingAPreviewTabClosesTheOldPreview() => RunWithFiles(2, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenFolderFileAsync(paths[0], permanent: false);
         await vm.OpenFolderFileAsync(paths[1], permanent: false);
-        await vm.OpenFolderFileAsync(paths[2], permanent: false);
-        Assert.Null(vm.Documents.FirstOrDefault(document => document.FilePath == paths[1]));
-        Assert.Empty(vm.RecentClosedTabPaths);
 
-        // RemoveTabCore は確認も記録もしない（未保存でも外す）。
+        Assert.Null(vm.Documents.FirstOrDefault(document => document.FilePath == paths[0]));
+    });
+
+    [Fact]
+    public void ReplacingAPreviewTabRecordsNothing() => RunWithFiles(2, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenFolderFileAsync(paths[0], permanent: false);
+        await vm.OpenFolderFileAsync(paths[1], permanent: false);
+
+        Assert.Empty(vm.RecentClosedTabPaths);
+    });
+
+    [Fact]
+    public void RemoveTabCoreRemovesAModifiedTab() => RunWithFiles(1, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync([paths[0]]);
         var modified = TabOf(vm, paths[0]);
         modified.Text = "edited";
-        vm.RemoveTabCore(modified);
-        Assert.DoesNotContain(modified, vm.Tabs);
-        Assert.Equal(0, dialogs.UnsavedPrompts);
-        Assert.Empty(vm.RecentClosedTabPaths);
 
-        // 利用者が閉じたものは記録する。
-        await TabOf(vm, paths[2]).CloseTabCommand.ExecuteAsync(null);
-        Assert.Equal([paths[2]], vm.RecentClosedTabPaths);
+        vm.RemoveTabCore(modified);
+
+        Assert.DoesNotContain(modified, vm.Tabs);
     });
 
     [Fact]
-    public void RemapAndMissingPathsKeepTheHistoryConsistent() => RunWithFiles(2, async (vm, dialogs, paths) =>
+    public void RemoveTabCoreDoesNotAskAboutUnsavedChanges() => RunWithFiles(1, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync([paths[0]]);
+        TabOf(vm, paths[0]).Text = "edited";
+
+        vm.RemoveTabCore(TabOf(vm, paths[0]));
+
+        Assert.Equal(0, dialogs.UnsavedPrompts);
+    });
+
+    [Fact]
+    public void RemoveTabCoreRecordsNothing() => RunWithFiles(1, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync([paths[0]]);
+
+        vm.RemoveTabCore(TabOf(vm, paths[0]));
+
+        Assert.Empty(vm.RecentClosedTabPaths);
+    });
+
+    [Fact]
+    public void ATabTheUserClosedIsRecorded() => RunWithFiles(1, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync([paths[0]]);
+
+        await TabOf(vm, paths[0]).CloseTabCommand.ExecuteAsync(null);
+
+        Assert.Equal([paths[0]], vm.RecentClosedTabPaths);
+    });
+
+    // ---- RemapClosedTabPaths ----
+
+    [Fact]
+    public void RemapRewritesTheClosedPathsUnderARenamedFolder() => RunWithFiles(2, async (vm, dialogs, paths) =>
     {
         await vm.OpenPathsAsync(paths);
         await TabOf(vm, paths[0]).CloseTabCommand.ExecuteAsync(null);
         await TabOf(vm, paths[1]).CloseTabCommand.ExecuteAsync(null);
-
         var folder = Path.GetDirectoryName(paths[0])!;
         var renamed = folder + "-renamed";
+
         vm.RemapClosedTabPaths(folder, renamed);
+
         Assert.Equal(
             [Path.Combine(renamed, Path.GetFileName(paths[1])), Path.Combine(renamed, Path.GetFileName(paths[0]))],
             vm.RecentClosedTabPaths);
+    });
 
-        // 消えたパスは開けず、履歴から外れる。
+    [Fact]
+    public void ReopeningAMissingClosedPathDropsItFromTheHistory() => RunWithFiles(2, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync(paths);
+        await TabOf(vm, paths[0]).CloseTabCommand.ExecuteAsync(null);
+        await TabOf(vm, paths[1]).CloseTabCommand.ExecuteAsync(null);
+        var folder = Path.GetDirectoryName(paths[0])!;
+        vm.RemapClosedTabPaths(folder, folder + "-renamed");
+
         await vm.ReopenClosedTabAsync();
+
         Assert.Single(vm.RecentClosedTabPaths);
+    });
+
+    [Fact]
+    public void ReopeningAMissingClosedPathOpensNoTab() => RunWithFiles(2, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync(paths);
+        await TabOf(vm, paths[0]).CloseTabCommand.ExecuteAsync(null);
+        await TabOf(vm, paths[1]).CloseTabCommand.ExecuteAsync(null);
+        var folder = Path.GetDirectoryName(paths[0])!;
+        vm.RemapClosedTabPaths(folder, folder + "-renamed");
+
+        await vm.ReopenClosedTabAsync();
+
         Assert.DoesNotContain(vm.Documents, document => document.FilePath is not null);
     });
+
+    // ---- 一括閉じ ----
 
     [Fact]
     public void BulkCloseStopsWhenTheUnsavedPromptIsCancelled() => RunWithFiles(4, async (vm, dialogs, paths) =>
@@ -91,11 +218,22 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
         await vm.CloseTabsBelowAsync(TabOf(vm, paths[0]));
 
         Assert.Equal([paths[0], paths[2], paths[3]], vm.Documents.Select(document => document.FilePath));
+    });
+
+    [Fact]
+    public void BulkCloseAsksOnlyOnceBeforeItIsCancelled() => RunWithFiles(4, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync(paths);
+        TabOf(vm, paths[2]).Text = "edited";
+        dialogs.Decision = UnsavedDocumentDecision.Cancel;
+
+        await vm.CloseTabsBelowAsync(TabOf(vm, paths[0]));
+
         Assert.Equal(1, dialogs.UnsavedPrompts);
     });
 
     [Fact]
-    public void BulkCloseKeepsPinnedTabsAndRecordsTheClosedOnes() => RunWithFiles(4, async (vm, dialogs, paths) =>
+    public void BulkCloseKeepsPinnedTabs() => RunWithFiles(4, async (vm, dialogs, paths) =>
     {
         await vm.OpenPathsAsync(paths);
         TabOf(vm, paths[3]).IsPinned = true;
@@ -103,7 +241,42 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
         await vm.CloseOtherTabsAsync(TabOf(vm, paths[0]));
 
         Assert.Equal([paths[3], paths[0]], vm.Documents.Select(document => document.FilePath));
+    });
+
+    [Fact]
+    public void BulkCloseRecordsTheClosedTabsNewestFirst() => RunWithFiles(4, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync(paths);
+        TabOf(vm, paths[3]).IsPinned = true;
+
+        await vm.CloseOtherTabsAsync(TabOf(vm, paths[0]));
+
         Assert.Equal([paths[2], paths[1]], vm.RecentClosedTabPaths);
+    });
+
+    // ---- ピン・並べ替え ----
+
+    [Fact]
+    public void PinnedTabsMoveToTheFrontOfTheirGroup() => RunWithFiles(4, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync(paths);
+
+        TabOf(vm, paths[2]).IsPinned = true;
+        TabOf(vm, paths[0]).IsPinned = true;
+
+        Assert.Equal([paths[2], paths[0], paths[1], paths[3]], vm.Documents.Select(document => document.FilePath));
+    });
+
+    [Fact]
+    public void UnpinAllUnpinsEveryTab() => RunWithFiles(4, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync(paths);
+        TabOf(vm, paths[2]).IsPinned = true;
+        TabOf(vm, paths[0]).IsPinned = true;
+
+        vm.UnpinAllTabs();
+
+        Assert.All(vm.Tabs, tab => Assert.False(tab.IsPinned));
     });
 
     [Fact]
@@ -112,92 +285,249 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
         await vm.OpenPathsAsync(paths);
         TabOf(vm, paths[2]).IsPinned = true;
         TabOf(vm, paths[0]).IsPinned = true;
-        Assert.Equal([paths[2], paths[0], paths[1], paths[3]], vm.Documents.Select(document => document.FilePath));
 
         vm.UnpinAllTabs();
 
-        Assert.All(vm.Tabs, tab => Assert.False(tab.IsPinned));
         Assert.Equal([paths[2], paths[0], paths[1], paths[3]], vm.Documents.Select(document => document.FilePath));
     });
 
-    [Fact]
-    public void SortAndReverseWorkPerGroupAndKeepTheSelectedTab() => RunWithFiles(["z.txt", "a.txt", "m.txt", "b.txt"], async (vm, dialogs, paths) =>
+    private static readonly string[] SortNames = ["z.txt", "a.txt", "m.txt", "b.txt"];
+
+    /// <summary>m.txt をピン留めし、設定タブを加え、z.txt を選択した状態。</summary>
+    private static async Task PrepareSortAsync(MainWindowViewModel vm, string[] paths)
     {
         await vm.OpenPathsAsync(paths);
         TabOf(vm, paths[2]).IsPinned = true;
         vm.OpenSettingsCommand.Execute(null);
         vm.SelectedTab = TabOf(vm, paths[0]);
+    }
+
+    [Fact]
+    public void SortByNameOrdersEachGroupSeparately() => RunWithFiles(SortNames, async (vm, dialogs, paths) =>
+    {
+        await PrepareSortAsync(vm, paths);
 
         vm.SortTabsByName();
+
         Assert.Equal(["m.txt", "a.txt", "b.txt", "z.txt"], vm.Documents.Select(document => document.DisplayName));
-        Assert.True(vm.Tabs[^1].IsSettingsTab);
-        Assert.Same(TabOf(vm, paths[0]), vm.SelectedTab);
+    });
 
-        vm.ReverseTabOrder();
-        Assert.Equal(["m.txt", "z.txt", "b.txt", "a.txt"], vm.Documents.Select(document => document.DisplayName));
-        Assert.True(vm.Tabs[^1].IsSettingsTab);
-        Assert.Same(TabOf(vm, paths[0]), vm.SelectedTab);
+    [Fact]
+    public void SortByNameKeepsTheSettingsTabLast() => RunWithFiles(SortNames, async (vm, dialogs, paths) =>
+    {
+        await PrepareSortAsync(vm, paths);
 
-        vm.MoveTabToStart(TabOf(vm, paths[1]));
-        Assert.Equal("a.txt", vm.Tabs[1].TabTitle);
-        Assert.False(vm.CanMoveTabToStart(TabOf(vm, paths[2])));
+        vm.SortTabsByName();
+
+        Assert.True(vm.Tabs[^1].IsSettingsTab);
+    });
+
+    [Fact]
+    public void SortByNameKeepsTheSelectedTab() => RunWithFiles(SortNames, async (vm, dialogs, paths) =>
+    {
+        await PrepareSortAsync(vm, paths);
+
+        vm.SortTabsByName();
+
         Assert.Same(TabOf(vm, paths[0]), vm.SelectedTab);
     });
 
     [Fact]
-    public void NewTabBelowOpensRightAfterTheTabButNotAmongPinnedOrAfterSettings() => RunWithFiles(3, async (vm, dialogs, paths) =>
+    public void ReverseOrdersEachGroupSeparately() => RunWithFiles(SortNames, async (vm, dialogs, paths) =>
+    {
+        await PrepareSortAsync(vm, paths);
+        vm.SortTabsByName();
+
+        vm.ReverseTabOrder();
+
+        Assert.Equal(["m.txt", "z.txt", "b.txt", "a.txt"], vm.Documents.Select(document => document.DisplayName));
+    });
+
+    [Fact]
+    public void ReverseKeepsTheSettingsTabLast() => RunWithFiles(SortNames, async (vm, dialogs, paths) =>
+    {
+        await PrepareSortAsync(vm, paths);
+
+        vm.ReverseTabOrder();
+
+        Assert.True(vm.Tabs[^1].IsSettingsTab);
+    });
+
+    [Fact]
+    public void ReverseKeepsTheSelectedTab() => RunWithFiles(SortNames, async (vm, dialogs, paths) =>
+    {
+        await PrepareSortAsync(vm, paths);
+
+        vm.ReverseTabOrder();
+
+        Assert.Same(TabOf(vm, paths[0]), vm.SelectedTab);
+    });
+
+    [Fact]
+    public void MoveToStartPlacesTheTabFirstAmongTheUnpinned() => RunWithFiles(SortNames, async (vm, dialogs, paths) =>
+    {
+        await PrepareSortAsync(vm, paths);
+
+        vm.MoveTabToStart(TabOf(vm, paths[1]));
+
+        Assert.Equal("a.txt", vm.Tabs[1].TabTitle);
+    });
+
+    [Fact]
+    public void ThePinnedTabAtTheStartCannotMoveToTheStart() => RunWithFiles(SortNames, async (vm, dialogs, paths) =>
+    {
+        await PrepareSortAsync(vm, paths);
+
+        Assert.False(vm.CanMoveTabToStart(TabOf(vm, paths[2])));
+    });
+
+    [Fact]
+    public void MoveToStartKeepsTheSelectedTab() => RunWithFiles(SortNames, async (vm, dialogs, paths) =>
+    {
+        await PrepareSortAsync(vm, paths);
+
+        vm.MoveTabToStart(TabOf(vm, paths[1]));
+
+        Assert.Same(TabOf(vm, paths[0]), vm.SelectedTab);
+    });
+
+    // ---- 新しいタブを下に ----
+
+    private static async Task PrepareNewTabBelowAsync(MainWindowViewModel vm, string[] paths)
     {
         await vm.OpenPathsAsync(paths);
         TabOf(vm, paths[2]).IsPinned = true;
         vm.OpenSettingsCommand.Execute(null);
+    }
+
+    [Fact]
+    public void NewTabBelowOpensRightAfterTheTab() => RunWithFiles(3, async (vm, dialogs, paths) =>
+    {
+        await PrepareNewTabBelowAsync(vm, paths);
 
         // [pinned, 0, 1, settings]: 通常群の先頭タブの直後。
         vm.NewTabBelow(TabOf(vm, paths[0]));
+
         Assert.Equal(2, vm.Tabs.IndexOf(vm.SelectedTab!));
-
-        // ピン留めタブの下に作っても、ピン留めの群には入らない。
-        vm.NewTabBelow(TabOf(vm, paths[2]));
-        Assert.Equal(1, vm.Tabs.IndexOf(vm.SelectedTab!));
-        Assert.False(vm.SelectedTab!.IsPinned);
-
-        // 設定タブの下に作っても設定タブより前。
-        vm.NewTabBelow(vm.Tabs[^1]);
-        Assert.Equal(vm.Tabs.Count - 2, vm.Tabs.IndexOf(vm.SelectedTab!));
-        Assert.True(vm.Tabs[^1].IsSettingsTab);
     });
 
     [Fact]
-    public void ReloadStopsWhenTheDiscardPromptIsDeclined() => RunWithFiles(3, async (vm, dialogs, paths) =>
+    public void NewTabBelowAPinnedTabOpensAtTheStartOfTheUnpinnedGroup() => RunWithFiles(3, async (vm, dialogs, paths) =>
+    {
+        await PrepareNewTabBelowAsync(vm, paths);
+
+        vm.NewTabBelow(TabOf(vm, paths[2]));
+
+        Assert.Equal(1, vm.Tabs.IndexOf(vm.SelectedTab!));
+    });
+
+    [Fact]
+    public void NewTabBelowAPinnedTabIsNotPinned() => RunWithFiles(3, async (vm, dialogs, paths) =>
+    {
+        await PrepareNewTabBelowAsync(vm, paths);
+
+        vm.NewTabBelow(TabOf(vm, paths[2]));
+
+        Assert.False(vm.SelectedTab!.IsPinned);
+    });
+
+    [Fact]
+    public void NewTabBelowTheSettingsTabOpensBeforeIt() => RunWithFiles(3, async (vm, dialogs, paths) =>
+    {
+        await PrepareNewTabBelowAsync(vm, paths);
+
+        vm.NewTabBelow(vm.Tabs[^1]);
+
+        Assert.Equal(vm.Tabs.Count - 2, vm.Tabs.IndexOf(vm.SelectedTab!));
+    });
+
+    [Fact]
+    public void NewTabBelowTheSettingsTabKeepsTheSettingsTabLast() => RunWithFiles(3, async (vm, dialogs, paths) =>
+    {
+        await PrepareNewTabBelowAsync(vm, paths);
+
+        vm.NewTabBelow(vm.Tabs[^1]);
+
+        Assert.True(vm.Tabs[^1].IsSettingsTab);
+    });
+
+    // ---- 再読込 ----
+
+    /// <summary>paths[0] はディスクで書き換え済み、paths[1] は未保存の編集あり。確認を断る。</summary>
+    private static async Task PrepareReloadAsync(MainWindowViewModel vm, StubDialogs dialogs, string[] paths)
     {
         await vm.OpenPathsAsync(paths);
         File.WriteAllText(paths[0], "changed on disk");
         TabOf(vm, paths[1]).Text = "edited";
         dialogs.ConfirmResult = false;
+    }
+
+    [Fact]
+    public void ReloadStopsWhenTheDiscardPromptIsDeclined() => RunWithFiles(3, async (vm, dialogs, paths) =>
+    {
+        await PrepareReloadAsync(vm, dialogs, paths);
 
         await vm.ReloadAllTabsAsync();
 
-        Assert.Equal("changed on disk", TabOf(vm, paths[0]).Text);
-        Assert.Equal("edited", TabOf(vm, paths[1]).Text);
-        Assert.Equal("x", TabOf(vm, paths[2]).Text);
-        Assert.Equal(1, dialogs.Confirmations);
+        // 先に並ぶ paths[0] は読み直され、未保存の paths[1] で止まり、後ろの paths[2] は触れない。
+        Assert.Equal(
+            ("changed on disk", "edited", "x"),
+            (TabOf(vm, paths[0]).Text, TabOf(vm, paths[1]).Text, TabOf(vm, paths[2]).Text));
     });
 
     [Fact]
-    public void CopyActionsUseTheTabPaths() => RunWithFiles(2, async (vm, dialogs, paths) =>
+    public void ReloadAsksOnlyOnceWhenTheDiscardPromptIsDeclined() => RunWithFiles(3, async (vm, dialogs, paths) =>
+    {
+        await PrepareReloadAsync(vm, dialogs, paths);
+
+        await vm.ReloadAllTabsAsync();
+
+        Assert.Equal(1, dialogs.Confirmations);
+    });
+
+    // ---- コピー ----
+
+    [Fact]
+    public void CopyTabNameCopiesTheFileName() => RunWithFiles(2, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync(paths);
+        TabOf(vm, paths[0]).Text = "edited"; // 変更印（●）はタブ名のコピーに含めない。
+
+        await vm.CopyTabNameAsync(TabOf(vm, paths[0]));
+
+        Assert.Equal([Path.GetFileName(paths[0])], dialogs.Copied);
+    });
+
+    [Fact]
+    public void CopyTabFileUriCopiesTheFileUriOfAModifiedTab() => RunWithFiles(2, async (vm, dialogs, paths) =>
     {
         await vm.OpenPathsAsync(paths);
         var tab = TabOf(vm, paths[0]);
         tab.Text = "edited";
 
-        await vm.CopyTabNameAsync(tab);
         await vm.CopyTabFileUriAsync(tab);
-        await vm.CopyTabMarkdownLinkAsync(tab);
+
+        Assert.Equal(FileNameRules.ToFileUri(paths[0]), Assert.Single(dialogs.Copied));
+    });
+
+    [Fact]
+    public void CopyTabMarkdownLinkCopiesALinkToTheFile() => RunWithFiles(2, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync(paths);
+
+        await vm.CopyTabMarkdownLinkAsync(TabOf(vm, paths[0]));
+
+        Assert.Equal(FileNameRules.ToMarkdownLink(Path.GetFileName(paths[0]), paths[0]), Assert.Single(dialogs.Copied));
+    });
+
+    [Fact]
+    public void CopyAllTabPathsCopiesEveryPathOnItsOwnLine() => RunWithFiles(2, async (vm, dialogs, paths) =>
+    {
+        await vm.OpenPathsAsync(paths);
+
         await vm.CopyAllTabPathsAsync();
 
-        Assert.Equal(Path.GetFileName(paths[0]), dialogs.Copied[0]);
-        Assert.Equal(FileNameRules.ToFileUri(paths[0]), dialogs.Copied[1]);
-        Assert.Equal(FileNameRules.ToMarkdownLink(Path.GetFileName(paths[0]), paths[0]), dialogs.Copied[2]);
-        Assert.Equal(string.Join(Environment.NewLine, paths), dialogs.Copied[3]);
+        Assert.Equal([string.Join(Environment.NewLine, paths)], dialogs.Copied);
     });
 
     private static DocumentViewModel TabOf(MainWindowViewModel vm, string path)

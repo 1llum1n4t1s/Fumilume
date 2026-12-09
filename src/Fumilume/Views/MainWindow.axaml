@@ -244,6 +244,11 @@
                                     Command="{Binding SidePanel.SelectSidePanelCommand}"
                                     CommandParameter="{x:Static vm:SidePanelKind.Explorer}"
                                     AutomationProperties.Name="エクスプローラー" ToolTip.Tip="エクスプローラー (Ctrl+B)" />
+                            <Button x:Name="FolderTreePanelButton" Classes="panelswitch" Classes.active="{Binding SidePanel.IsFolderTreePanel}"
+                                    Content="&#xF58A;"
+                                    Command="{Binding SidePanel.SelectSidePanelCommand}"
+                                    CommandParameter="{x:Static vm:SidePanelKind.FolderTree}"
+                                    AutomationProperties.Name="フォルダツリー" ToolTip.Tip="フォルダツリー（PC 全体）" />
                         </StackPanel>
                     </Grid>
 
@@ -375,6 +380,63 @@
                             <TextBlock x:Name="FolderPathLabel" Grid.Row="2" Text="{Binding FolderPath}" FontSize="10.5" Margin="8,4"
                                        TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FolderPath}"
                                        Foreground="{DynamicResource TextSecondary}" />
+                        </Grid>
+
+                        <!-- フォルダツリー。「フォルダを開く」の根を持たず、ドライブ（macOS はルート）から辿る PC 全体のツリー。 -->
+                        <Grid x:Name="FolderTreeRoot" RowDefinitions="Auto,*"
+                              IsVisible="{Binding SidePanel.IsFolderTreePanel}">
+                            <Grid Classes="sideheading" ColumnDefinitions="*,Auto">
+                                <TextBlock Classes="sidetitle" Text="フォルダツリー" ToolTip.Tip="フォルダツリー（PC 全体）" />
+                                <Button Grid.Column="1" Classes="command" Content="…" Width="28" Height="28" Padding="0"
+                                        AutomationProperties.Name="フォルダツリーの操作" ToolTip.Tip="フォルダツリーの操作">
+                                    <Button.Flyout>
+                                        <MenuFlyout>
+                                            <MenuItem Header="更新" Command="{Binding RefreshFolderCommand}" />
+                                            <MenuItem Header="すべて折りたたむ" Command="{Binding CollapseFoldersCommand}" />
+                                        </MenuFlyout>
+                                    </Button.Flyout>
+                                </Button>
+                            </Grid>
+                            <TreeView x:Name="ComputerTree" Grid.Row="1" ItemsSource="{Binding ComputerRoots}"
+                                      SelectedItem="{Binding SelectedComputerNode}" Focusable="True"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                      ScrollViewer.AllowAutoHide="False"
+                                      AutomationProperties.Name="フォルダツリー">
+                                <TreeView.Styles>
+                                    <Style Selector="TreeViewItem" x:DataType="vm:FolderTreeNode">
+                                        <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                                        <Setter Property="MinHeight" Value="24" />
+                                    </Style>
+                                    <Style Selector="TreeViewItem /template/ Border#PART_LayoutRoot">
+                                        <Setter Property="Margin" Value="6,1" />
+                                        <Setter Property="CornerRadius" Value="6" />
+                                    </Style>
+                                    <Style Selector="TreeViewItem:selected /template/ Border#PART_LayoutRoot, TreeViewItem:selected:pointerover /template/ Border#PART_LayoutRoot, TreeViewItem:selected:focus /template/ Border#PART_LayoutRoot, TreeViewItem:selected:focus:pointerover /template/ Border#PART_LayoutRoot">
+                                        <Setter Property="Background" Value="{DynamicResource SettingsNavSelected}" />
+                                    </Style>
+                                    <Style Selector="TreeViewItem /template/ ContentPresenter#PART_HeaderPresenter TextBlock.icon">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+                                    </Style>
+                                    <Style Selector="TreeViewItem:selected /template/ ContentPresenter#PART_HeaderPresenter TextBlock.icon">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+                                    </Style>
+                                </TreeView.Styles>
+                                <TreeView.ItemTemplate>
+                                    <TreeDataTemplate x:DataType="vm:FolderTreeNode" ItemsSource="{Binding Children}">
+                                        <StackPanel>
+                                            <Grid ColumnDefinitions="22,*" Background="Transparent" MinHeight="22"
+                                                  PointerPressed="FolderNode_PointerPressed" ToolTip.Tip="{Binding Tooltip}">
+                                                <TextBlock Classes="icon" Text="{Binding Glyph}" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12.5"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" Foreground="{DynamicResource TextPrimary}" />
+                                            </Grid>
+                                            <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding HasError}"
+                                                       FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" />
+                                        </StackPanel>
+                                    </TreeDataTemplate>
+                                </TreeView.ItemTemplate>
+                            </TreeView>
                         </Grid>
                     </Panel>
                 </Grid>

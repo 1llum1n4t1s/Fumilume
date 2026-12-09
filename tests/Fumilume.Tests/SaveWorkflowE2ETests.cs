@@ -1,10 +1,7 @@
-using System.Reflection;
 using System.Text.Json;
-using Avalonia.Threading;
 using Fumilume.Models;
 using Fumilume.Services;
 using Fumilume.ViewModels;
-using Fumilume.Views;
 using static Fumilume.Tests.MainWindowE2ETestHelper;
 
 namespace Fumilume.Tests;
@@ -155,27 +152,25 @@ public sealed class SaveWorkflowE2ETests(HeadlessAppFixture fixture)
         File.WriteAllText(Path.Combine(directory, $"save-workflow-{name}.json"), JsonSerializer.Serialize(value));
     }
 
+    /// <summary>
+    /// ウィンドウを作らず MainWindowViewModel を直接組み立てる（ファイルサービスと対話は差し替え、外部変更の監視は付けない）。
+    /// 保存・取り消し・外部変更の整合は ViewModel と文書モデルの責務で、画面は関係しない。
+    /// 外部通知はテストから実処理へ明示的に渡し、保存ゲートとの競合を防ぐ。
+    /// </summary>
     private sealed class Scope : IDisposable
     {
         private readonly TemporaryStorage _storage = new();
         public string FilePath => Path.Combine(_storage.Path, "document.txt");
-        public MainWindow Window { get; }
         public MainWindowViewModel Model { get; }
         public DelayedFileService Files { get; } = new();
         public Dialogs Dialogs { get; } = new();
 
         public Scope()
         {
-            Window = new MainWindow(new AppSettings { RestoreSession = false, CheckUpdatesOnStartup = false });
-            Model = (MainWindowViewModel)Window.DataContext!;
-            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
-            // 外部通知はテストから実処理へ明示的に渡し、保存ゲートとの競合を防ぐ。
-            ((IDisposable)typeof(MainWindowViewModel).GetField("_fileChangeMonitor", flags)!.GetValue(Model)!).Dispose();
-            typeof(MainWindowViewModel).GetField("_fileChangeMonitor", flags)!.SetValue(Model, null);
-            typeof(MainWindowViewModel).GetField("_files", flags)!.SetValue(Model, Files);
-            typeof(MainWindowViewModel).GetField("_dialogs", flags)!.SetValue(Model, Dialogs);
-            Window.Show();
-            Dispatcher.UIThread.RunJobs();
+            Model = new MainWindowViewModel(
+                Files,
+                Dialogs,
+                new AppSettings { RestoreSession = false, CheckUpdatesOnStartup = false });
         }
 
         public DocumentViewModel Open(string text)
@@ -203,9 +198,6 @@ public sealed class SaveWorkflowE2ETests(HeadlessAppFixture fixture)
         public void Dispose()
         {
             Files.Release.TrySetResult();
-            Model.Options.RestoreSession = false;
-            Window.Close();
-            Dispatcher.UIThread.RunJobs();
             _storage.Dispose();
         }
     }

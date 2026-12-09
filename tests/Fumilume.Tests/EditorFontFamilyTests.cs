@@ -13,6 +13,16 @@ public sealed class EditorFontFamilyTests
     public void VsCodeFontListsAreConvertedToAvaloniaFallbacks(string input, string expected)
         => Assert.Equal(expected, EditorFontFamily.ToAvalonia(input));
 
+    [Theory]
+    [InlineData(null, new string[0])]
+    [InlineData("", new string[0])]
+    [InlineData("A,,B, ,C", new[] { "A", "B", "C" })]
+    [InlineData("'A, B', C", new[] { "A, B", "C" })]
+    [InlineData("\"it's\", C", new[] { "it's", "C" })]
+    [InlineData("'A", new[] { "A" })]
+    public void ParseSplitsOnCommasOutsideQuotes(string? input, string[] expected)
+        => Assert.Equal(expected, EditorFontFamily.Parse(input));
+
     [Fact]
     public void DuplicateFamiliesAreRemovedIgnoringCase()
         => Assert.Equal(

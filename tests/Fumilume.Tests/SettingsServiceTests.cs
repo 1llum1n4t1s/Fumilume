@@ -254,6 +254,67 @@ public sealed class SettingsServiceTests
     }
 
     [Fact]
+    public void ACorruptFileIsReplacedByTheBackupOfTheLastGoodSave()
+    {
+        using var storage = new TemporaryStorage();
+        SettingsService.Save(new AppSettings { ThemeMode = "Dark", FontSize = 20 });
+        SettingsService.Save(new AppSettings { ThemeMode = "Light", FontSize = 22 });
+        File.WriteAllText(Path.Combine(storage.Path, "settings.json"), "{ 壊れている");
+
+        var loaded = SettingsService.Load();
+
+        Assert.Equal("Dark", loaded.ThemeMode);
+        Assert.Equal(20, loaded.FontSize);
+    }
+
+    [Fact]
+    public void ABackupIsNotReadWhileTheMainFileIsGood()
+    {
+        using var storage = new TemporaryStorage();
+        SettingsService.Save(new AppSettings { ThemeMode = "Dark" });
+        SettingsService.Save(new AppSettings { ThemeMode = "Light" });
+
+        var loaded = SettingsService.Load();
+
+        Assert.Equal("Light", loaded.ThemeMode);
+    }
+
+    [Fact]
+    public void AFileThatHoldsJsonNullFallsBackToDefaults()
+    {
+        using var storage = new TemporaryStorage();
+        File.WriteAllText(Path.Combine(storage.Path, "settings.json"), "null");
+
+        var loaded = SettingsService.Load();
+
+        Assert.Equal("System", loaded.ThemeMode);
+        Assert.Equal(15, loaded.FontSize);
+    }
+
+    [Fact]
+    public void SavedFileAlreadyHoldsTheClampedValues()
+    {
+        using var storage = new TemporaryStorage();
+
+        SettingsService.Save(new AppSettings { FontSize = 900, ThemeMode = "Rainbow" });
+
+        var saved = File.ReadAllText(Path.Combine(storage.Path, "settings.json"));
+        Assert.Contains("\"FontSize\": 48", saved);
+        Assert.Contains("\"ThemeMode\": \"System\"", saved);
+    }
+
+    [Fact]
+    public void SavingWhereTheFileCannotBeReplacedDoesNotThrow()
+    {
+        using var storage = new TemporaryStorage();
+        Directory.CreateDirectory(Path.Combine(storage.Path, "settings.json"));
+
+        var exception = Record.Exception(() => SettingsService.Save(new AppSettings()));
+
+        Assert.Null(exception);
+    }
+
+    [Fact]
     public void SavingDoesNotLeaveTemporaryFilesBehind()
     {
         using var storage = new TemporaryStorage();

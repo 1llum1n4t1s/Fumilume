@@ -241,8 +241,24 @@ public sealed class OpopIntegrationTests(HeadlessAppFixture fixture)
         Assert.True(done(), "描画が30秒以内に終わりませんでした。");
     }
 
-    [Fact]
-    public void FormattingFromEditorPreservesChosenNewLineAndUndo() => fixture.Run(() =>
+    /// <summary>
+    /// 整形コマンドをエディタから実行する。改行コードと末尾の改行が文書の設定どおりに保たれ、元に戻せる。
+    /// 1 行が 1 例（改行コード × 末尾の改行 × 形式）。
+    /// </summary>
+    [Theory]
+    [InlineData("\r\n", false, ".json")]
+    [InlineData("\r\n", true, ".json")]
+    [InlineData("\r\n", false, ".xml")]
+    [InlineData("\r\n", true, ".xml")]
+    [InlineData("\n", false, ".json")]
+    [InlineData("\n", true, ".json")]
+    [InlineData("\n", false, ".xml")]
+    [InlineData("\n", true, ".xml")]
+    [InlineData("\r", false, ".json")]
+    [InlineData("\r", true, ".json")]
+    [InlineData("\r", false, ".xml")]
+    [InlineData("\r", true, ".xml")]
+    public void FormattingFromEditorPreservesChosenNewLineAndUndo(string newLine, bool finalNewLine, string extension) => fixture.Run(() =>
     {
         using var storage = new TemporaryStorage();
         var window = new MainWindow(new AppSettings { CheckUpdatesOnStartup = false, RestoreSession = false });
@@ -251,27 +267,23 @@ public sealed class OpopIntegrationTests(HeadlessAppFixture fixture)
         var editor = window.FindControl<TextEditor>("Editor")!;
         try
         {
-            foreach (var newLine in new[] { "\r\n", "\n", "\r" })
-            foreach (var finalNewLine in new[] { false, true })
-            foreach (var extension in new[] { ".json", ".xml" })
-            {
-                var document = vm.Documents.Single();
-                document.MarkSaved(Path.Combine(storage.Path, "format" + extension));
-                document.NewLine = newLine;
-                var source = (extension == ".json" ? "{\r\n\"b\":1,\n\"a\":[2,3]\r}" : "<root>\r\n<a/>\n<b/>\r</root>")
-                    + (finalNewLine ? "\r" : string.Empty);
-                editor.Text = source;
-                vm.RunEditorCommandCommand.Execute(EditorCommandId.FormatDocument);
-                Dispatcher.UIThread.RunJobs();
-                Assert.NotEqual(source, editor.Text);
-                Assert.Equal(editor.Text, DocumentFileService.NormalizeNewLines(editor.Text, newLine));
-                Assert.Equal(finalNewLine, editor.Text.EndsWith(newLine, StringComparison.Ordinal));
-                editor.Undo();
-                Assert.Equal(source, editor.Text);
-            }
+            var document = vm.Documents.Single();
+            document.MarkSaved(Path.Combine(storage.Path, "format" + extension));
+            document.NewLine = newLine;
+            var source = (extension == ".json" ? "{\r\n\"b\":1,\n\"a\":[2,3]\r}" : "<root>\r\n<a/>\n<b/>\r</root>")
+                + (finalNewLine ? "\r" : string.Empty);
+            editor.Text = source;
+            vm.RunEditorCommandCommand.Execute(EditorCommandId.FormatDocument);
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotEqual(source, editor.Text);
+            Assert.Equal(editor.Text, DocumentFileService.NormalizeNewLines(editor.Text, newLine));
+            Assert.Equal(finalNewLine, editor.Text.EndsWith(newLine, StringComparison.Ordinal));
+            editor.Undo();
+            Assert.Equal(source, editor.Text);
+            // 編集文書を汚れたまま閉じると確認ダイアログが発生するため保存済みに戻す。
             editor.Text = string.Empty;
-            vm.Documents.Single().MarkSaved(Path.Combine(storage.Path, "format.xml"));
-            WriteArtifact("formatting.json", new { Cases = 12, NewLineAndFinalSeparatorPreserved = true, UndoRestoresInput = true });
+            document.MarkSaved(Path.Combine(storage.Path, "format" + extension));
+            WriteArtifact("formatting.json", new { newLine, finalNewLine, extension, NewLineAndFinalSeparatorPreserved = true, UndoRestoresInput = true });
         }
         finally
         {

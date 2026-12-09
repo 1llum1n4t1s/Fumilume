@@ -56,6 +56,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SidePanel.OpenChanged += Options.RememberSidePanelOpen;
         _folderTreeVisibleCache = SidePanel.IsExplorerPanel;
         SidePanel.PropertyChanged += OnSidePanelPropertyChanged;
+        if (SidePanel.IsFolderTreePanel) OnComputerTreeKindChanged(true);
         SidePanel.StatusChanged += message => StatusMessage = message;
         NewDocument();
     }
@@ -851,8 +852,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RecordClosedTab(closedPath);
         }
 
+        // 最後の 1 枚（文書・PDF・検索結果）を利用者が閉じたら、アプリも閉じる。空文書の補充は
+        // 終了の確認（ConfirmOnExit）で取り消されたときの受け皿として残す。
+        var wasLastContentTab = IsContentTab(tab)
+            && !Tabs.Any(item => !ReferenceEquals(item, tab) && IsContentTab(item));
         RemoveTabCore(tab);
+        if (wasLastContentTab && !Tabs.Contains(tab))
+        {
+            LastTabClosed?.Invoke();
+        }
     }
+
+    /// <summary>利用者が最後のタブを閉じたとき。ウィンドウが受けてアプリを閉じる。</summary>
+    internal event Action? LastTabClosed;
+
+    private static bool IsContentTab(WorkspaceTabViewModel tab)
+        => tab is DocumentViewModel or PdfDocumentViewModel or GrepResultTabViewModel;
 
     /// <summary>
     /// 確認なしでタブを外す。カーソル位置の控え・購読解除・破棄・選択の移動（隣へ）・
@@ -891,7 +906,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         RefreshMonitoredFiles();
 
         // 表示できるタブが 1 つも無い状態は作らない（設定タブだけになったら空文書を用意する）。
-        if (!Tabs.Any(item => item is DocumentViewModel or PdfDocumentViewModel or GrepResultTabViewModel))
+        if (!Tabs.Any(IsContentTab))
         {
             NewDocument();
             return;

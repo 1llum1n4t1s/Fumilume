@@ -14,52 +14,37 @@ using static Fumilume.Tests.MainWindowE2ETestHelper;
 
 namespace Fumilume.Tests;
 
-/// <summary>実ファイルを実ウィンドウへ読み込み、構文解析の境界とテーマの表示色を検証する。</summary>
+/// <summary>
+/// 実ファイルを実ウィンドウへ読み込み、定義の選択・テーマ変更・強調表示の切替がエディターへ届くことを確かめる。
+/// 構文の境界ケースと役割ごとの色は <see cref="SyntaxHighlightingServiceTests"/> が速く確かめるので、
+/// ここでは配線の確認に要る代表のトークンだけを見る。
+/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class SyntaxHighlightingE2ETests(HeadlessAppFixture fixture)
 {
     private const string Toml = """"
         # first comment
         "quoted.key".bare = "hash # stays string and escaped \" quote"
-        literal = 'literal # value'
         [server."primary"]
         enabled = true
         count = 1_234
-        ratio = -1.25e+2
-        timestamp = 1979-05-27T07:32:00Z
-        localdate = 1979-05-27
-        [[products]]
-        array = [1, false, "array # value"]
-        inline = { name = "inline value", active = false }
         basic = """multiline basic
         # still basic string
-        escaped \" quote inside
         end basic"""
         # after basic
         afterbasic = 42
-        multiline = '''multiline literal
-        # still literal string
-        end literal'''
-        # after literal
-        afterliteral = false
         """";
 
+    /// <summary>テーマ切替を跨いで、役割ごとに 1 つずつ（コメント・プロパティ・文字列・節・真偽・数値）。</summary>
     private static readonly Probe[] TomlProbes =
     [
-        new("# first comment", "Comment"), new("quoted.key", "Property"), new("bare", "Property"),
-        new("hash # stays string", "String"), new("quote\"", "String"), new("literal # value", "String"),
-        new("server", "Section"), new("true", "Bool"), new("1_234", "Number"),
-        new("-1.25e+2", "Number"), new("1979-05-27T07:32:00Z", "Date"), new("1979-05-27", "Date", 1),
-        new("products", "Section"), new("array # value", "String"), new("name", "Property"),
-        new("inline value", "String"), new("false", "Bool"),
-        new("# still basic string", "String"), new(" quote inside", "String"), new("end basic", "String"),
-        new("# after basic", "Comment"), new("afterbasic", "Property"), new("42", "Number"),
-        new("# still literal string", "String"), new("end literal", "String"),
-        new("# after literal", "Comment"), new("afterliteral", "Property"), new("false", "Bool", 2),
+        new("# first comment", "Comment"), new("quoted.key", "Property"),
+        new("hash # stays string", "String"), new("server", "Section"), new("true", "Bool"),
+        new("1_234", "Number"), new("# still basic string", "String"), new("# after basic", "Comment"),
     ];
 
     [Fact]
-    public void TomlTokensRecoverAfterBothMultilineStringsAndThemeChanges() => fixture.Run(() =>
+    public void TomlTokensRecoverAfterThemeChangesAndTheHighlightingSwitch() => fixture.Run(() =>
     {
         using var scope = new Scope();
         var path = scope.Open("settings.toml", Toml);
@@ -86,162 +71,19 @@ public sealed class SyntaxHighlightingE2ETests(HeadlessAppFixture fixture)
         Assert.Equal("TOML", scope.Editor.SyntaxHighlighting?.Name);
         CheckTokens(scope.Editor, TomlProbes, dark: false);
         Assert.False(original.IsModified);
-    });
 
-    [Theory]
-    [InlineData("yaml", "YAML")]
-    [InlineData("yml", "YAML")]
-    [InlineData("ini", "INI")]
-    [InlineData("jsonc", "JSONC")]
-    public void ConfigurationTokensKeepCommentMarkersInsideStrings(string extension, string definition) => fixture.Run(() =>
-    {
-        using var scope = new Scope();
-        var (text, probes) = extension switch
-        {
-            "ini" => ("[server]\nname = \"hash # value\"\nliteral = 'literal # text'\n; real comment\nport = 42\n", new Probe[]
-            {
-                new("server", "Section"), new("name", "Property"), new("hash # value", "String"),
-                new("literal # text", "String"), new("; real comment", "Comment"), new("42", "Number"),
-            }),
-            "jsonc" => ("{\n  \"name\": \"https://host/#value\", // real comment\n  /* block\n     comment */\n  \"after\": true,\n  \"count\": 42\n}\n", new Probe[]
-            {
-                new("name", "Property"), new("https://host/#value", "String"), new("// real comment", "Comment"),
-                new("block", "Comment"), new("comment */", "Comment"), new("after", "Property"),
-                new("true", "Bool"), new("42", "Number"),
-            }),
-            _ => ("name: \"hash # value\"\nliteral: 'literal # text'\n# real comment\nenabled: true\ncount: 42\n", new Probe[]
-            {
-                new("name", "Property"), new("hash # value", "String"), new("literal # text", "String"),
-                new("# real comment", "Comment"), new("true", "Bool"), new("42", "Number"),
-            }),
-        };
-        scope.Open($"config.{extension}", text);
-        Assert.Equal(definition, scope.Editor.SyntaxHighlighting?.Name);
-        foreach (var dark in new[] { false, true })
-        {
-            scope.Window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
-            Layout(scope.Window);
-            Evidence($"{extension}-{(dark ? "dark" : "light")}", scope, CheckTokens(scope.Editor, probes, dark));
-        }
-    });
-
-    [Theory]
-    [InlineData("csx", "C#", "class Example {}")]
-    [InlineData("cxx", "C++", "int count = 42;")]
-    [InlineData("hh", "C++", "int count = 42;")]
-    [InlineData("hxx", "C++", "int count = 42;")]
-    [InlineData("mdown", "MarkDown", "# Heading")]
-    [InlineData("mkd", "MarkDown", "# Heading")]
-    public void AdditionalExtensionsSelectTheirLanguageInTheEditor(string extension, string definition, string text) => fixture.Run(() =>
-    {
-        using var scope = new Scope();
-        scope.Open($"sample.{extension}", text);
-        Assert.Equal(definition, scope.Editor.SyntaxHighlighting?.Name);
-        using var highlighter = new DocumentHighlighter(scope.Editor.Document, scope.Editor.SyntaxHighlighting);
-        Assert.NotEmpty(highlighter.HighlightLine(1).Sections);
-        Assert.Equal(text, scope.Editor.Text);
-    });
-
-    [Fact]
-    public void EmptyAndUnknownFilesRemainEditable() => fixture.Run(() =>
-    {
-        using var scope = new Scope();
-        scope.Open("empty.toml", "");
-        Assert.Equal("TOML", scope.Editor.SyntaxHighlighting?.Name);
-        using (var highlighter = new DocumentHighlighter(scope.Editor.Document, scope.Editor.SyntaxHighlighting))
-            Assert.Empty(highlighter.HighlightLine(1).Sections);
+        // 定義の無い形式へ切り替えると、強調表示が外れても編集は続けられる。
         scope.Open("plain.unlisted-syntax", "name = \"value # text\"");
         Assert.Null(scope.Editor.SyntaxHighlighting);
         scope.Editor.Document.Insert(scope.Editor.Document.TextLength, "\neditable");
         Assert.EndsWith("\neditable", scope.Model.SelectedDocument!.Text);
     });
 
+    /// <summary>長い 1 行を実際に開いて描くところまでの時間。強調表示だけの時間はサービス側が見る。</summary>
     [Fact]
-    public void TomlNestedArraysAndQuotedBracketInTableNameKeepTheirRoles() => fixture.Run(() =>
+    public void ALongPartialLineDoesNotBlockFileOpeningAndLayout() => fixture.Run(() =>
     {
-        using var scope = new Scope();
-        scope.Open("nested.toml", "matrix = [\n [1, 2],\n [3, \"nested # string\"],\n]\n[servers.\"east]west\"]\nport = 42\n");
-        Evidence("toml-nested-boundaries", scope, CheckTokens(scope.Editor,
-        [
-            new("matrix", "Property"), new("1", "Number"), new("2", "Number"), new("3", "Number"),
-            new("nested # string", "String"), new("east]west", "Section"), new("port", "Property"),
-            new("42", "Number"),
-        ], dark: false));
-    });
-
-    [Fact]
-    public void YamlBlockScalarsEndAtMappingAndSequenceSiblings() => fixture.Run(() =>
-    {
-        var cases = new (string Name, string Source, Probe[] Probes)[]
-        {
-            ("root", "|+\n  # root scalar\n---\nnext: 42\n",
-                [new("# root scalar", "String"), new("next", "Property"), new("42", "Number")]),
-            ("mapping", "body: |\n  # mapping scalar\nnext: 42\n",
-                [new("body", "Property"), new("# mapping scalar", "String"), new("next", "Property"), new("42", "Number")]),
-            ("nested-mapping", "outer:\n  body: >-\n    # nested scalar\n  next: 42\n",
-                [new("body", "Property"), new("# nested scalar", "String"), new("next", "Property"), new("42", "Number")]),
-            ("sequence-mapping", "- body: |\n    # sequence mapping scalar\n  next: 42\n- other: true\n",
-                [new("body", "Property"), new("# sequence mapping scalar", "String"), new("next", "Property"), new("42", "Number"), new("other", "Property"), new("true", "Bool")]),
-            ("sequence", "- |\n  # direct scalar\n- 42\n",
-                [new("# direct scalar", "String"), new("42", "Number")]),
-        };
-        foreach (var item in cases)
-        {
-            using var scope = new Scope();
-            scope.Open($"{item.Name}.yaml", item.Source);
-            Evidence($"yaml-block-{item.Name}", scope, CheckTokens(scope.Editor, item.Probes, dark: false));
-        }
-    });
-
-    [Fact]
-    public void YamlExplicitBlockIndentAndHeaderCommentHaveSeparateColors() => fixture.Run(() =>
-    {
-        using var scope = new Scope();
-        scope.Open("explicit.yaml", "body: |2- # header comment\n  # explicit scalar\nnext: 42\n");
-        Evidence("yaml-block-explicit", scope, CheckTokens(scope.Editor,
-        [
-            new("body", "Property"), new("# header comment", "Comment"), new("# explicit scalar", "String"),
-            new("next", "Property"), new("42", "Number"),
-        ], dark: false));
-    });
-
-    [Fact]
-    public void YamlQuotesInsidePlainScalarsDoNotStartMultilineStrings() => fixture.Run(() =>
-    {
-        var plainValues = new[] { "it's fine", "foo\"bar", "a 'quote in plain" };
-        for (var index = 0; index < plainValues.Length; index++)
-        {
-            using var scope = new Scope();
-            scope.Open($"plain-quote-{index}.yaml", $"message: {plainValues[index]}\nnext: true\n");
-            var observations = CheckTokens(scope.Editor,
-                [new("message", "Property"), new("next", "Property"), new("true", "Bool")], dark: false);
-            var quoteOffset = scope.Editor.Text.IndexOfAny(['\'', '"']);
-            Assert.True(quoteOffset >= 0);
-            using var highlighter = new DocumentHighlighter(scope.Editor.Document, scope.Editor.SyntaxHighlighting!);
-            var line = scope.Editor.Document.GetLineByOffset(quoteOffset);
-            Assert.DoesNotContain(highlighter.HighlightLine(line.LineNumber).Sections, section =>
-                section.Color.Name == "String" && section.Offset <= quoteOffset
-                && section.Offset + section.Length > quoteOffset);
-            Evidence($"yaml-plain-quote-{index}", scope, observations);
-        }
-
-        foreach (var delimiter in new[] { '\'', '"' })
-        {
-            using var scope = new Scope();
-            scope.Open($"quoted-{(delimiter == '\'' ? "single" : "double")}.yaml",
-                $"message: {delimiter}quoted # scalar{delimiter}\nnext: true\n");
-            Evidence($"yaml-quoted-{(delimiter == '\'' ? "single" : "double")}", scope, CheckTokens(scope.Editor,
-                [new("quoted # scalar", "String"), new("next", "Property"), new("true", "Bool")], dark: false));
-        }
-    });
-
-    [Theory]
-    [InlineData("toml")]
-    [InlineData("yaml")]
-    [InlineData("ini")]
-    [InlineData("jsonc")]
-    public void LongPartialInputDoesNotBlockFileOpeningAndHighlighting(string extension) => fixture.Run(() =>
-    {
+        const string extension = "toml";
         using var scope = new Scope();
         var source = new string('a', 16_384);
         var watch = Stopwatch.StartNew();

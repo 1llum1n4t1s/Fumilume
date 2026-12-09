@@ -94,6 +94,7 @@ public static class EditorCommandCatalog
         new("ToggleSidePanel", "表示", "サイドパネルを開く / 閉じる", "Ctrl+Shift+B"),
         new("ShowOutline", "表示", "アウトラインを表示"),
         new("ShowBookmarks", "表示", "ブックマーク一覧を表示"),
+        new("ShowFolderTree", "表示", "フォルダツリー（PC 全体）を表示"),
         new("RefreshFolder", "表示", "エクスプローラーを更新"),
         new("CollapseFolders", "表示", "エクスプローラーをすべて折りたたむ"),
         new("RevealFileInFolder", "表示", "現在のファイルをエクスプローラーに表示"),

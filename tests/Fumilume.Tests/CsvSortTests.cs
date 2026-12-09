@@ -5,85 +5,89 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-[Collection(HeadlessAppCollection.Name)]
-public sealed class CsvSortTests(HeadlessAppFixture fixture)
+/// <summary>CsvTableEditingService.TrySort（cccc 42）。入力はCSV全文、期待値は並べ替え後の全文。</summary>
+public sealed class TrySortTests
 {
     [Fact]
-    public void SortUsesNumericValuesBeforeTextAndKeepsEqualRowsStable()
-    {
-        const string source = "10,first-ten\n2,two\n1e1,second-ten\napple,text";
-
-        Assert.Equal(
+    public void NumbersComeBeforeTextAndEqualNumbersKeepTheirOrder()
+        => Assert.Equal(
             "2,two\n10,first-ten\n1e1,second-ten\napple,text",
-            Sort(source, descending: false));
-        Assert.Equal(
+            Sort("10,first-ten\n2,two\n1e1,second-ten\napple,text", descending: false));
+
+    [Fact]
+    public void DescendingPutsTextFirstAndEqualNumbersKeepTheirOrder()
+        => Assert.Equal(
             "apple,text\n10,first-ten\n1e1,second-ten\n2,two",
-            Sort(source, descending: true));
-    }
+            Sort("10,first-ten\n2,two\n1e1,second-ten\napple,text", descending: true));
 
     [Fact]
-    public void SortKeepsEmptyAndMissingKeysLastInBothDirections()
-    {
-        const string source = "b,2\nmissing\nempty,\na,1";
-
-        Assert.Equal("a,1\nb,2\nmissing\nempty,", Sort(source, column: 1, descending: false));
-        Assert.Equal("b,2\na,1\nmissing\nempty,", Sort(source, column: 1, descending: true));
-    }
+    public void NegativeAndDecimalNumbersAreOrderedByValue()
+        => Assert.Equal("-10\n-1\n0.5", Sort("0.5\n-10\n-1", descending: false));
 
     [Fact]
-    public void SortCanPinTheFirstRecordAsAHeader()
-    {
-        const string source = "name,score\nb,2\na,1";
+    public void TextIsOrderedIgnoringCase()
+        => Assert.Equal("A\nb\nC", Sort("b\nC\nA", descending: false));
 
-        Assert.Equal(
+    [Fact]
+    public void EmptyAndMissingKeysComeLastWhenAscending()
+        => Assert.Equal(
+            "a,1\nb,2\nmissing\nempty,",
+            Sort("b,2\nmissing\nempty,\na,1", column: 1, descending: false));
+
+    [Fact]
+    public void EmptyAndMissingKeysComeLastWhenDescending()
+        => Assert.Equal(
+            "b,2\na,1\nmissing\nempty,",
+            Sort("b,2\nmissing\nempty,\na,1", column: 1, descending: true));
+
+    [Fact]
+    public void TheFirstRecordStaysOnTopWhenItIsKeptAsAHeader()
+        => Assert.Equal(
             "name,score\na,1\nb,2",
-            Sort(source, column: 1, descending: false, keepFirstRow: true));
-        Assert.Equal(
+            Sort("name,score\nb,2\na,1", column: 1, descending: false, keepFirstRow: true));
+
+    [Fact]
+    public void TheFirstRecordIsSortedLikeAnyOtherWhenItIsNotKept()
+        => Assert.Equal(
             "a,1\nb,2\nname,score",
-            Sort(source, column: 1, descending: false, keepFirstRow: false));
-    }
+            Sort("name,score\nb,2\na,1", column: 1, descending: false, keepFirstRow: false));
 
     [Fact]
-    public void SortPreservesRawRecordsAndUsesTargetPositionDelimiters()
-    {
-        const string source = "z,\"2\"\r\n\"a,raw\",\"10\"\n\"m\nline\",1";
-
-        Assert.Equal(
+    public void RawRecordsMoveWithTheDelimiterOfTheirTargetPosition()
+        => Assert.Equal(
             "\"m\nline\",1\r\nz,\"2\"\n\"a,raw\",\"10\"",
-            Sort(source, column: 1, descending: false));
-    }
+            Sort("z,\"2\"\r\n\"a,raw\",\"10\"\n\"m\nline\",1", column: 1, descending: false));
 
     [Fact]
-    public void SortMaterializesARawEmptyRecordMovedToEndOfFile()
-    {
-        const string source = "z\n\na";
-
-        Assert.Equal("a\nz\n\"\"", Sort(source, descending: false));
-        var parsed = CsvDocumentParser.ParseSource(
-            Sort(source, descending: false),
-            TestContext.Current.CancellationToken);
-        Assert.NotNull(parsed);
-        Assert.Equal(3, parsed.Rows.Count);
-        Assert.Empty(parsed.Rows[^1].Values[0]);
-    }
+    public void ARawEmptyRecordMovedToTheEndOfTheFileIsWrittenAsEmptyQuotes()
+        => Assert.Equal("a\nz\n\"\"", Sort("z\n\na", descending: false));
 
     [Fact]
-    public void SortMaterializesEmptyRecordsWhereSeparateCrAndLfWouldMerge()
+    public void ARawEmptyRecordMovedToTheEndOfTheFileStaysARecord()
     {
-        const string source = "\nz\r\rq\nb\n";
-
-        var sorted = Sort(source, descending: false);
-
-        Assert.Equal("b\nq\rz\r\"\"\n\n", sorted);
         var parsed = Assert.IsType<CsvSourceDocument>(CsvDocumentParser.ParseSource(
-            sorted,
+            Sort("z\n\na", descending: false),
             TestContext.Current.CancellationToken));
-        Assert.Equal(5, parsed.Rows.Count);
+
+        Assert.Equal(["a", "z", ""], parsed.Rows.Select(row => row.Values[0]));
+    }
+
+    [Fact]
+    public void EmptyRecordsWhereSeparateCrAndLfWouldMergeAreWrittenAsEmptyQuotes()
+        => Assert.Equal("b\nq\rz\r\"\"\n\n", Sort("\nz\r\rq\nb\n", descending: false));
+
+    [Fact]
+    public void EmptyRecordsWhereSeparateCrAndLfWouldMergeStayFiveRecords()
+    {
+        var parsed = Assert.IsType<CsvSourceDocument>(CsvDocumentParser.ParseSource(
+            Sort("\nz\r\rq\nb\n", descending: false),
+            TestContext.Current.CancellationToken));
+
         Assert.Equal(["b", "q", "z", "", ""], parsed.Rows.Select(row => row.Values[0]));
     }
 
     [Fact]
-    public void SortIncludesRowsBeyondThePreviewLimit()
+    public void RowsBeyondThePreviewLimitAreSorted()
     {
         var source = string.Join(
             '\n',
@@ -91,74 +95,205 @@ public sealed class CsvSortTests(HeadlessAppFixture fixture)
                 .Reverse()
                 .Select(row => $"{row},value-{row}"));
 
-        var sorted = Sort(source, descending: false);
         var parsed = Assert.IsType<CsvSourceDocument>(CsvDocumentParser.ParseSource(
-            sorted,
+            Sort(source, descending: false),
             TestContext.Current.CancellationToken));
 
-        Assert.Equal(CsvDocumentParser.MaxPreviewRows + 2, parsed.Rows.Count);
-        Assert.Equal("0", parsed.Rows[0].Values[0]);
-        Assert.Equal("1001", parsed.Rows[^1].Values[0]);
+        Assert.Equal(
+            Enumerable.Range(0, CsvDocumentParser.MaxPreviewRows + 2).Select(row => row.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            parsed.Rows.Select(row => row.Values[0]));
     }
 
     [Fact]
-    public void SortRejectsSourceAndResultLimitsAndUnterminatedQuotes()
+    public void OnlyTheChangedSpanOfRecordsIsReplaced()
+    {
+        const string source = "a\nc\nb\nd";
+
+        var edits = Edits(source, descending: false);
+
+        Assert.Equal([new CsvSourceEdit(2, 3, "b\nc")], edits);
+    }
+
+    [Fact]
+    public void TheReportedEditTurnsTheSourceIntoTheSortedText()
+    {
+        const string source = "b\na\nz";
+
+        var edits = Edits(source, descending: false);
+
+        var edit = Assert.Single(edits);
+        Assert.Equal(
+            Sort(source, descending: false),
+            source.Remove(edit.Offset, edit.Length).Insert(edit.Offset, edit.Replacement));
+    }
+
+    [Fact]
+    public void AnAlreadySortedSourceIsAcceptedWithoutAnEdit()
+    {
+        const string source = "a\nb\nc";
+
+        var accepted = CsvTableEditingService.TrySort(
+            source, 0, descending: false, keepFirstRow: false,
+            out var edited, out var edits, TestContext.Current.CancellationToken);
+
+        Assert.True(accepted);
+        Assert.Same(source, edited);
+        Assert.Empty(edits);
+    }
+
+    [Fact]
+    public void ASingleRecordIsAcceptedWithoutAnEdit()
+    {
+        const string source = "only";
+
+        var accepted = CsvTableEditingService.TrySort(
+            source, 0, descending: false, keepFirstRow: false,
+            out var edited, out var edits, TestContext.Current.CancellationToken);
+
+        Assert.True(accepted);
+        Assert.Same(source, edited);
+        Assert.Empty(edits);
+    }
+
+    [Fact]
+    public void AHeaderPlusOneRecordIsAcceptedWithoutAnEdit()
+    {
+        const string source = "name\nb";
+
+        var accepted = CsvTableEditingService.TrySort(
+            source, 0, descending: false, keepFirstRow: true,
+            out var edited, out var edits, TestContext.Current.CancellationToken);
+
+        Assert.True(accepted);
+        Assert.Same(source, edited);
+        Assert.Empty(edits);
+    }
+
+    [Fact]
+    public void ACsvOverTheSourceLimitIsRejectedAsItIs()
     {
         var oversized = new string('x', CsvTableEditingService.MaximumSourceLength + 1);
-        Assert.False(CsvTableEditingService.TrySort(
-            oversized,
-            0,
-            descending: false,
-            keepFirstRow: false,
-            out var oversizedResult,
-            out var oversizedEdits,
-            TestContext.Current.CancellationToken));
-        Assert.Same(oversized, oversizedResult);
-        Assert.Empty(oversizedEdits);
 
-        const string malformed = "b\n\"unterminated";
-        Assert.False(CsvTableEditingService.TrySort(
-            malformed,
-            0,
-            descending: false,
-            keepFirstRow: false,
-            out var malformedResult,
-            out var malformedEdits,
-            TestContext.Current.CancellationToken));
-        Assert.Same(malformed, malformedResult);
-        Assert.Empty(malformedEdits);
+        var accepted = CsvTableEditingService.TrySort(
+            oversized, 0, descending: false, keepFirstRow: false,
+            out var edited, out var edits, TestContext.Current.CancellationToken);
 
-        var maximumSource = new string('x', CsvTableEditingService.MaximumSourceLength - 3) + "\n\nz";
-        Assert.False(CsvTableEditingService.TrySort(
-            maximumSource,
-            0,
-            descending: false,
-            keepFirstRow: false,
-            out var maximumResult,
-            out var maximumEdits,
-            TestContext.Current.CancellationToken));
-        Assert.Same(maximumSource, maximumResult);
-        Assert.Empty(maximumEdits);
+        Assert.False(accepted);
+        Assert.Same(oversized, edited);
+        Assert.Empty(edits);
     }
 
     [Fact]
-    public void SortPropagatesCancellation()
+    public void AnUnterminatedQuoteIsRejectedAsItIs()
+    {
+        const string malformed = "b\n\"unterminated";
+
+        var accepted = CsvTableEditingService.TrySort(
+            malformed, 0, descending: false, keepFirstRow: false,
+            out var edited, out var edits, TestContext.Current.CancellationToken);
+
+        Assert.False(accepted);
+        Assert.Same(malformed, edited);
+        Assert.Empty(edits);
+    }
+
+    [Fact]
+    public void AResultBeyondTheResultLimitIsRejectedAsItIs()
+    {
+        // 空レコードが末尾へ移ると、空文字を明示する2文字が増えて、並べ替え後の全文が上限を超える。
+        var source = new string('x', CsvTableEditingService.MaximumSourceLength - 3) + "\n\nz";
+
+        var accepted = CsvTableEditingService.TrySort(
+            source, 0, descending: false, keepFirstRow: false,
+            out var edited, out var edits, TestContext.Current.CancellationToken);
+
+        Assert.False(accepted);
+        Assert.Same(source, edited);
+        Assert.Empty(edits);
+    }
+
+    [Fact]
+    public void AColumnBeyondTheLastColumnIsRejectedAsItIs()
+    {
+        const string source = "b,2\na,1";
+
+        var accepted = CsvTableEditingService.TrySort(
+            source, 2, descending: false, keepFirstRow: false,
+            out var edited, out var edits, TestContext.Current.CancellationToken);
+
+        Assert.False(accepted);
+        Assert.Same(source, edited);
+        Assert.Empty(edits);
+    }
+
+    [Fact]
+    public void ANegativeColumnIsRejectedAsItIs()
+    {
+        const string source = "b,2\na,1";
+
+        var accepted = CsvTableEditingService.TrySort(
+            source, -1, descending: false, keepFirstRow: false,
+            out var edited, out var edits, TestContext.Current.CancellationToken);
+
+        Assert.False(accepted);
+        Assert.Same(source, edited);
+        Assert.Empty(edits);
+    }
+
+    [Fact]
+    public void ANullSourceIsRefused()
+        => Assert.Throws<ArgumentNullException>(() => CsvTableEditingService.TrySort(
+            null!, 0, descending: false, keepFirstRow: false,
+            out _, out _, TestContext.Current.CancellationToken));
+
+    [Fact]
+    public void ACanceledTokenStopsTheSort()
     {
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
         Assert.Throws<OperationCanceledException>(() => CsvTableEditingService.TrySort(
-            "b\na",
-            0,
-            descending: false,
-            keepFirstRow: false,
-            out _,
-            out _,
-            cancellation.Token));
+            "b\na", 0, descending: false, keepFirstRow: false,
+            out _, out _, cancellation.Token));
     }
 
+    private static string Sort(
+        string source,
+        int column = 0,
+        bool descending = false,
+        bool keepFirstRow = false)
+    {
+        Assert.True(CsvTableEditingService.TrySort(
+            source,
+            column,
+            descending,
+            keepFirstRow,
+            out var edited,
+            out _,
+            TestContext.Current.CancellationToken));
+        return edited;
+    }
+
+    private static IReadOnlyList<CsvSourceEdit> Edits(string source, bool descending)
+    {
+        Assert.True(CsvTableEditingService.TrySort(
+            source,
+            0,
+            descending,
+            keepFirstRow: false,
+            out _,
+            out var edits,
+            TestContext.Current.CancellationToken));
+        return edits;
+    }
+}
+
+/// <summary>DocumentViewModel.PrepareCsvSortAsync。背景の準備、古い文書の拒否、ブックマークと元に戻す操作。</summary>
+[Collection(HeadlessAppCollection.Name)]
+public sealed class PrepareCsvSortTests(HeadlessAppFixture fixture)
+{
     [Fact]
-    public void PreparedSortRejectsAStaleDocument() => fixture.Run(() =>
+    public void AStaleDocumentIsRejectedWhenApplyingThePreparedSort() => fixture.Run(() =>
         SingleThreadedAsync.Run(async () =>
     {
         const string source = "b\na";
@@ -178,7 +313,7 @@ public sealed class CsvSortTests(HeadlessAppFixture fixture)
     }));
 
     [Fact]
-    public void PinnedHeaderBookmarkSurvivesSortAndUndo() => fixture.Run(() =>
+    public void ABookmarkOnThePinnedHeaderSurvivesTheSort() => fixture.Run(() =>
         SingleThreadedAsync.Run(async () =>
     {
         const string source = "name,score\nb,2\na,1";
@@ -197,14 +332,32 @@ public sealed class CsvSortTests(HeadlessAppFixture fixture)
         Assert.True(document.TryApplyPreparedCsvEdit(edit!));
         Assert.Equal("name,score\na,1\nb,2", document.Text);
         Assert.Equal([1], document.Bookmarks.Lines);
+    }));
+
+    [Fact]
+    public void ABookmarkOnThePinnedHeaderSurvivesUndoOfTheSort() => fixture.Run(() =>
+        SingleThreadedAsync.Run(async () =>
+    {
+        const string source = "name,score\nb,2\na,1";
+        var document = LoadCsv(source);
+        document.CaretIndex = document.GetLineStartOffset(1);
+        Assert.True(document.ToggleBookmark());
+        var edit = await document.PrepareCsvSortAsync(
+            source,
+            1,
+            descending: false,
+            keepFirstRow: true,
+            TestContext.Current.CancellationToken);
+        Assert.True(document.TryApplyPreparedCsvEdit(edit!));
 
         document.EditorDocument.UndoStack.Undo();
+
         Assert.Equal(source, document.Text);
         Assert.Equal([1], document.Bookmarks.Lines);
     }));
 
     [Fact]
-    public void MixedDelimiterEmptyRecordSortIsUndoableWithoutLosingARow() => fixture.Run(() =>
+    public void AMixedDelimiterEmptyRecordSortKeepsEveryRow() => fixture.Run(() =>
         SingleThreadedAsync.Run(async () =>
     {
         const string source = "\nz\ra\n";
@@ -223,13 +376,30 @@ public sealed class CsvSortTests(HeadlessAppFixture fixture)
             document.Text,
             TestContext.Current.CancellationToken));
         Assert.Equal(3, parsed.Rows.Count);
-
-        document.EditorDocument.UndoStack.Undo();
-        Assert.Equal(source, document.Text);
     }));
 
     [Fact]
-    public void LargePreparedSortRunsInTheBackgroundAndAppliesAsOneUndo() => fixture.Run(() =>
+    public void AMixedDelimiterEmptyRecordSortIsUndoable() => fixture.Run(() =>
+        SingleThreadedAsync.Run(async () =>
+    {
+        const string source = "\nz\ra\n";
+        var document = LoadCsv(source);
+        var edit = await document.PrepareCsvSortAsync(
+            source,
+            0,
+            descending: false,
+            keepFirstRow: false,
+            TestContext.Current.CancellationToken);
+        Assert.True(document.TryApplyPreparedCsvEdit(edit!));
+
+        document.EditorDocument.UndoStack.Undo();
+
+        Assert.Equal(source, document.Text);
+    }));
+
+    // 件数を増やすのは意図的。準備が背景で動き、完了前に制御が返ること（IsCompleted が偽）を確かめるのに、数万行の処理量が要る。
+    [Fact]
+    public void ALargeSortIsPreparedInTheBackgroundAndAppliesAsOneUndo() => fixture.Run(() =>
         SingleThreadedAsync.Run(async () =>
     {
         var builder = new StringBuilder();
@@ -265,23 +435,6 @@ public sealed class CsvSortTests(HeadlessAppFixture fixture)
         Assert.Equal(source, document.Text);
         Assert.False(document.CanUndo);
     }));
-
-    private static string Sort(
-        string source,
-        int column = 0,
-        bool descending = false,
-        bool keepFirstRow = false)
-    {
-        Assert.True(CsvTableEditingService.TrySort(
-            source,
-            column,
-            descending,
-            keepFirstRow,
-            out var edited,
-            out _,
-            TestContext.Current.CancellationToken));
-        return edited;
-    }
 
     private static DocumentViewModel LoadCsv(string source)
     {

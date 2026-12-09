@@ -98,7 +98,10 @@ public sealed partial class MainWindowViewModel
         foreach (var definition in EditorCommandCatalog.WorkspaceCommands)
         {
             if (!HasFolder && definition.Id is not
-                ("OpenFolder" or "ToggleFolderTree" or "ToggleSidePanel" or "ShowOutline" or "ShowBookmarks"))
+                ("OpenFolder" or "ToggleFolderTree" or "ToggleSidePanel" or "ShowOutline" or "ShowBookmarks"
+                    or "ShowFolderTree")
+                // フォルダを開いていなくても、フォルダツリー面では更新・折りたたみが使える。
+                && !(SidePanel.IsFolderTreePanel && definition.Id is "RefreshFolder" or "CollapseFolders"))
             {
                 continue;
             }
@@ -110,6 +113,7 @@ public sealed partial class MainWindowViewModel
                 "ToggleSidePanel" => SidePanel.ToggleSidePanelCommand,
                 "ShowOutline" => SidePanel.ShowOutlineCommand,
                 "ShowBookmarks" => SidePanel.ShowBookmarksCommand,
+                "ShowFolderTree" => SidePanel.ShowFolderTreeCommand,
                 "RefreshFolder" => RefreshFolderCommand,
                 "CollapseFolders" => CollapseFoldersCommand,
                 _ => RevealFileInFolderCommand,

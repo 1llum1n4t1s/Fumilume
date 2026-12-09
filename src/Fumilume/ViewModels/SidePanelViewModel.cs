@@ -15,8 +15,11 @@ public enum SidePanelKind
     /// <summary>印を付けた行。</summary>
     Bookmarks,
 
-    /// <summary>フォルダのツリー。</summary>
+    /// <summary>開いたフォルダを根にしたツリー。</summary>
     Explorer,
+
+    /// <summary>ドライブ（macOS はルート）から辿る PC 全体のフォルダツリー。</summary>
+    FolderTree,
 }
 
 /// <summary>ブックマーク一覧の 1 行。</summary>
@@ -69,6 +72,9 @@ public sealed partial class SidePanelViewModel : ObservableObject
     [RelayCommand]
     private void ShowBookmarks() => Show(SidePanelKind.Bookmarks);
 
+    [RelayCommand]
+    private void ShowFolderTree() => Show(SidePanelKind.FolderTree);
+
     private void Show(SidePanelKind kind)
     {
         Kind = kind;
@@ -89,6 +95,7 @@ public sealed partial class SidePanelViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsOutlinePanel))]
     [NotifyPropertyChangedFor(nameof(IsBookmarksPanel))]
     [NotifyPropertyChangedFor(nameof(IsExplorerPanel))]
+    [NotifyPropertyChangedFor(nameof(IsFolderTreePanel))]
     private SidePanelKind _kind;
 
     public bool IsOutlinePanel => Kind is SidePanelKind.Outline;
@@ -96,6 +103,8 @@ public sealed partial class SidePanelViewModel : ObservableObject
     public bool IsBookmarksPanel => Kind is SidePanelKind.Bookmarks;
 
     public bool IsExplorerPanel => Kind is SidePanelKind.Explorer;
+
+    public bool IsFolderTreePanel => Kind is SidePanelKind.FolderTree;
 
     /// <summary>本文から拾った見出し。</summary>
     public ObservableCollection<OutlineItem> Outline { get; } = [];

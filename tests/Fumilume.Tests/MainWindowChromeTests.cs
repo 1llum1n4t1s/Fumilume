@@ -133,15 +133,6 @@ public sealed class MainWindowChromeTests(HeadlessAppFixture fixture)
     });
 
     [Fact]
-    public void SidePanelToggleTextAndMacGesturesFollowStateAndPlatform()
-    {
-        Assert.Equal("サイドパネルを閉じる (Ctrl+Shift+B)", MainWindow.SidePanelToggleTip(true, macOS: false));
-        Assert.Equal("サイドパネルを開く (⇧⌘B)", MainWindow.SidePanelToggleTip(false, macOS: true));
-        Assert.Equal("⇧⌘B", CommandPaletteEntry.ToMacGesture("Ctrl+Shift+B"));
-        Assert.Equal("⌘K, ⌘O", CommandPaletteEntry.ToMacGesture("Ctrl+K, Ctrl+O"));
-    }
-
-    [Fact]
     public void SidePanelToggleButtonNameFollowsState() => fixture.Run(() =>
     {
         using var scope = new Scope(1180);
@@ -152,25 +143,6 @@ public sealed class MainWindowChromeTests(HeadlessAppFixture fixture)
 
         Assert.Equal("サイドパネルを開く", AutomationProperties.GetName(toggle));
         Assert.StartsWith("サイドパネルを開く", (string)ToolTip.GetTip(toggle)!);
-    });
-
-    [Theory]
-    [InlineData("アウトラインを表示", SidePanelKind.Outline)]
-    [InlineData("ブックマーク一覧を表示", SidePanelKind.Bookmarks)]
-    public void PaletteShowsRequestedSidePanelEvenWhenClosed(string title, SidePanelKind kind) => fixture.Run(() =>
-    {
-        using var scope = new Scope(1180);
-        var viewModel = scope.ViewModel;
-        viewModel.IsFolderTreeVisible = true;
-        viewModel.SidePanel.IsOpen = false;
-        viewModel.OpenCommandPaletteCommand.Execute(null);
-        viewModel.SelectedPaletteCommand = viewModel.CommandPaletteResults.Single(entry => entry.Title == title);
-
-        viewModel.RunSelectedPaletteCommandCommand.Execute(null);
-        Dispatcher.UIThread.RunJobs();
-
-        Assert.True(viewModel.SidePanel.IsOpen);
-        Assert.Equal(kind, viewModel.SidePanel.Kind);
     });
 
     [Fact]

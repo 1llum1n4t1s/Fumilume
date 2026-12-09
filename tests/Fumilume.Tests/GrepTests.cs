@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Fumilume.Models;
 using Fumilume.Services;
 using Fumilume.ViewModels;
@@ -180,6 +181,156 @@ public sealed class GrepTests
         Assert.Empty(result.Matches);
     }
 
+    [Fact]
+    public async Task AnEmptyPatternYieldsNothing()
+    {
+        using var storage = new TemporaryStorage();
+        Write(storage, "note.txt", "内容");
+
+        var result = await Search(storage, string.Empty);
+
+        Assert.Equal((0, 0, 0, false), (result.Matches.Count, result.SearchedFiles, result.SkippedFiles, result.ReachedLimit));
+    }
+
+    [Fact]
+    public async Task AnInvalidRegularExpressionIsRejected()
+    {
+        using var storage = new TemporaryStorage();
+        Write(storage, "note.txt", "内容");
+
+        await Assert.ThrowsAsync<RegexParseException>(() => Search(storage, "[", useRegex: true));
+    }
+
+    [Fact]
+    public async Task HiddenFilesAreNotSearched()
+    {
+        using var storage = new TemporaryStorage();
+        Write(storage, "visible.txt", "対象");
+        Write(storage, "hidden.txt", "対象");
+        File.SetAttributes(Path.Combine(storage.Path, "hidden.txt"), FileAttributes.Hidden);
+
+        var match = Assert.Single((await Search(storage, "対象")).Matches);
+
+        Assert.Equal(Path.Combine(storage.Path, "visible.txt"), match.FilePath);
+    }
+
+    [Fact]
+    public async Task AFileMatchingTwoMasksIsReadOnce()
+    {
+        using var storage = new TemporaryStorage();
+        Write(storage, "note.txt", "対象");
+
+        var result = await Search(storage, "対象", mask: "*.txt;note.*");
+
+        Assert.Equal((1, 1), (result.Matches.Count, result.SearchedFiles));
+    }
+
+    [Fact]
+    public async Task AFileOverTheSizeLimitIsSkipped()
+    {
+        using var storage = new TemporaryStorage();
+        await using (var stream = new FileStream(
+            Path.Combine(storage.Path, "huge.txt"), FileMode.Create, FileAccess.Write))
+        {
+            // 疎なファイルとして長さだけを上限の 1 バイト超へ伸ばす（中身は書かない）。
+            stream.SetLength(GrepService.MaximumFileBytes + 1);
+        }
+
+        var result = await Search(storage, "A");
+
+        Assert.Equal((0, 0, 1), (result.Matches.Count, result.SearchedFiles, result.SkippedFiles));
+    }
+
+    [Theory]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(UnauthorizedAccessException))]
+    [InlineData(typeof(InvalidDataException))]
+    [InlineData(typeof(NotSupportedException))]
+    public async Task AFileThatCannotBeReadIsCountedAndTheRestOfTheSearchContinues(Type failure)
+    {
+        using var storage = new TemporaryStorage();
+        Write(storage, "a-broken.txt", "対象");
+        Write(storage, "b-fine.txt", "対象");
+        var files = new FailingDocumentFileService(failure, "a-broken.txt");
+
+        var result = await new GrepService(files).SearchAsync(
+            Query(storage, "対象"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            (Path.Combine(storage.Path, "b-fine.txt"), 1, 1),
+            (Assert.Single(result.Matches).FilePath, result.SearchedFiles, result.SkippedFiles));
+    }
+
+    [Fact]
+    public async Task AFailureOutsideTheReadableKindsEndsTheSearch()
+    {
+        using var storage = new TemporaryStorage();
+        Write(storage, "note.txt", "対象");
+        var files = new FailingDocumentFileService(typeof(InvalidOperationException), "note.txt");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new GrepService(files).SearchAsync(
+            Query(storage, "対象"), TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>上限に達したら、そこまでの一致を返して打ち切る。</summary>
+    [Fact]
+    public async Task TheSearchStopsAtTheMatchLimit()
+    {
+        using var storage = new TemporaryStorage();
+        Write(storage, "short-lines.txt", string.Concat(Enumerable.Repeat("needle\n", GrepService.MaximumMatches + 1)));
+
+        var result = await Search(storage, "needle");
+
+        Assert.Equal(
+            (GrepService.MaximumMatches, true, new GrepMatch(Path.Combine(storage.Path, "short-lines.txt"), 1, 1, "needle")),
+            (result.Matches.Count, result.ReachedLimit, result.Matches[0]));
+        Assert.Equal(
+            new GrepMatch(Path.Combine(storage.Path, "short-lines.txt"), GrepService.MaximumMatches, 1, "needle"),
+            result.Matches[^1]);
+    }
+
+    [Fact]
+    public async Task EveryMatchBeforeTheLimitKeepsItsColumnAndLine()
+    {
+        using var storage = new TemporaryStorage();
+        Write(storage, "short-lines.txt", string.Concat(Enumerable.Repeat("needle\n", GrepService.MaximumMatches + 1)));
+
+        var result = await Search(storage, "needle");
+
+        Assert.All(result.Matches, match => Assert.Equal((1, "needle"), (match.Column, match.LineText)));
+    }
+
+    [Fact]
+    public async Task ExactlyTheMatchLimitIsReportedAsReachingIt()
+    {
+        using var storage = new TemporaryStorage();
+        Write(storage, "short-lines.txt", string.Concat(Enumerable.Repeat("needle\n", GrepService.MaximumMatches)));
+
+        var result = await Search(storage, "needle");
+
+        Assert.Equal((GrepService.MaximumMatches, true), (result.Matches.Count, result.ReachedLimit));
+    }
+
+    /// <summary>末尾の改行の後ろにも空の行が 1 本あり、行頭の一致はそこにも出る。</summary>
+    [Fact]
+    public async Task ALineStartPatternMatchesEveryLineIncludingTheEmptyOneAfterTheLastNewLine()
+    {
+        using var storage = new TemporaryStorage();
+        Write(storage, "mixed.txt", "needle\r\n xneedle\rneedle\n");
+        var path = Path.Combine(storage.Path, "mixed.txt");
+
+        var result = await Search(storage, "^", mask: "mixed.txt", useRegex: true);
+
+        Assert.Equal(
+            [
+                new GrepMatch(path, 1, 1, "needle"),
+                new GrepMatch(path, 2, 1, " xneedle"),
+                new GrepMatch(path, 3, 1, "needle"),
+                new GrepMatch(path, 4, 1, string.Empty),
+            ],
+            result.Matches);
+    }
+
     [Theory]
     [InlineData("*.txt;*.md", 2)]
     [InlineData("*.txt, *.md", 2)]
@@ -291,6 +442,27 @@ public sealed class GrepTests
         => new GrepService(new DocumentFileService()).SearchAsync(
             Query(storage, pattern, mask, recursive, matchCase, useRegex),
             TestContext.Current.CancellationToken);
+
+    /// <summary>指定した名前のファイルだけ、指定した種類の例外で読めなくする（ほかは実ファイルを読む）。</summary>
+    private sealed class FailingDocumentFileService(Type failure, string fileName) : IDocumentFileService
+    {
+        public Task<TextDocumentContent> ReadAsync(string path, CancellationToken cancellationToken = default)
+        {
+            if (Path.GetFileName(path) == fileName)
+            {
+                throw (Exception)Activator.CreateInstance(failure)!;
+            }
+
+            return Task.FromResult(new TextDocumentContent(File.ReadAllText(path), DocumentEncoding.Utf8, "\n"));
+        }
+
+        public Task WriteAsync(
+            string path,
+            TextDocumentContent content,
+            bool createBackup = false,
+            CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+    }
 
     private sealed class StubDialogService : IEditorDialogService
     {

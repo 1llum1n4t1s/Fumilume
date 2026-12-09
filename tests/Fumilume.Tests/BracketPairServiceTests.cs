@@ -94,6 +94,59 @@ public sealed class BracketPairServiceTests
         Assert.Equal(5, token.Offset + pair.Offset);
     }
 
+    private static string Characters(BracketAnalysis analysis)
+        => new(analysis.Tokens.Select(token => token.Character).ToArray());
+
+    [Theory]
+    [InlineData("M(@\"a\"\"[b\"); N();")]
+    [InlineData("M(\"\"\"[ \" ( \"\"\"); N();")]
+    [InlineData("M(\"\"\"\"[\"\"\"\"); N();")]
+    [InlineData("M(\"a\\\"[\"); N();")]
+    [InlineData("M('\\''); N();")]
+    [InlineData("M(/* ( */); N(); // [")]
+    public void CSharpVerbatimRawEscapedAndCommentContentsAreSkipped(string code)
+    {
+        var analysis = BracketPairService.Analyze(code, BracketLanguage.CSharp);
+
+        Assert.Equal("()()", Characters(analysis));
+        Assert.All(analysis.Tokens, token => Assert.True(token.PairOffset >= 0));
+    }
+
+    [Theory]
+    [InlineData("// [\n{}", "{}")]
+    [InlineData("/* ( */ [1]", "[]")]
+    [InlineData("{\"a\": \"// [\"}", "{}")]
+    public void JsonWithCommentsSkipsCommentsAndStrings(string text, string expected)
+        => Assert.Equal(expected, Characters(BracketPairService.Analyze(text, BracketLanguage.JsonWithComments)));
+
+    [Fact]
+    public void PlainJsonDoesNotTreatSlashesAsComments()
+        => Assert.Equal("[]", Characters(BracketPairService.Analyze("// [\n]", BracketLanguage.Json)));
+
+    [Theory]
+    [InlineData("(()", new[] { -1, 2, 1 })]
+    [InlineData("())", new[] { 1, 0, -1 })]
+    [InlineData("(]", new[] { -1, -1 })]
+    [InlineData("]", new[] { -1 })]
+    public void UnmatchedAndMismatchedBracketsHaveNoPair(string text, int[] pairs)
+    {
+        var analysis = BracketPairService.Analyze(text, BracketLanguage.CSharp);
+
+        Assert.Equal(pairs, analysis.Tokens.Select(token => token.PairOffset));
+    }
+
+    [Theory]
+    [InlineData("{test}", 3)]
+    [InlineData("(", 0)]
+    [InlineData("(]", 1)]
+    [InlineData("", 0)]
+    public void NoPairIsReportedAwayFromOrWithoutAMatchingBracket(string text, int caretOffset)
+    {
+        var analysis = BracketPairService.Analyze(text, BracketLanguage.CSharp);
+
+        Assert.False(analysis.TryGetPairBesideCaret(caretOffset, out _, out _));
+    }
+
     [Fact]
     public void PlainTextProducesNoBracketTokens()
         => Assert.Empty(BracketPairService.Analyze("{text}", BracketLanguage.None).Tokens);

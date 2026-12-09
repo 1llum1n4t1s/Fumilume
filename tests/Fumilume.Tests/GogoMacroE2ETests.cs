@@ -8,69 +8,13 @@ using static Fumilume.Tests.MainWindowE2ETestHelper;
 
 namespace Fumilume.Tests;
 
-/// <summary>保存ファイルから実ウィンドウのパレット表示・再生まで、不正なマクロを隔離する。</summary>
+/// <summary>
+/// 保存したマクロが実ウィンドウのパレットに表示され再生できること。壊れた保存の読み込みは
+/// <see cref="MacroStoreTests"/>・<see cref="MacroPaletteTests"/> へ移した。
+/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class GogoMacroE2ETests(HeadlessAppFixture fixture)
 {
-    [Theory]
-    [InlineData("root-null", "null")]
-    [InlineData("collection-null", "{\"Macros\":null}")]
-    [InlineData("element-null", "{\"Macros\":[null]}")]
-    [InlineData("steps-null", "{\"Macros\":[{\"Name\":\"破損\",\"Steps\":null}]}")]
-    [InlineData("step-null", "{\"Macros\":[{\"Name\":\"破損\",\"Steps\":[null]}]}")]
-    [InlineData("insert-text-null", "{\"Macros\":[{\"Name\":\"破損\",\"Steps\":[{\"Kind\":\"InsertText\",\"Text\":null}]}]}")]
-    [InlineData("mixed-invalid", "{\"Macros\":[{\"Name\":\"途中まで有効\",\"Steps\":[{\"Kind\":\"InsertText\",\"Text\":\"混入\"}]},{\"Name\":\"破損\",\"Steps\":[null]}]}")]
-    [InlineData("collection-type", "{\"Macros\":{}}")]
-    [InlineData("steps-type", "{\"Macros\":[{\"Name\":\"破損\",\"Steps\":{}}]}")]
-    public void InvalidLibraryLeavesPaletteAndEditingUsable(string scenario, string json) => fixture.Run(() =>
-    {
-        using var storage = new TemporaryStorage();
-        File.WriteAllText(Path.Combine(storage.Path, "settings.json"),
-            "{\"CheckUpdatesOnStartup\":false,\"RestoreSession\":false}");
-        File.WriteAllText(Path.Combine(storage.Path, "macros.json"), json);
-        MainWindow? window = null;
-        var passed = false;
-        string? failure = null;
-        try
-        {
-            window = new MainWindow(SettingsService.Load());
-            var vm = (MainWindowViewModel)window.DataContext!;
-            window.Show();
-            OpenPalette(window, vm);
-            // 現行コードでは一覧を通過しても、nullの手や本文が再生時に例外になる。
-            foreach (var macro in vm.SavedMacros.ToArray())
-            {
-                vm.SelectedPaletteCommand = vm.CommandPaletteResults.Single(entry => entry.Title == $"{macro.Name}（{macro.Summary}）");
-                Pump(vm.RunSelectedPaletteCommandCommand.ExecuteAsync(null));
-                OpenPalette(window, vm);
-            }
-            Assert.Empty(vm.SavedMacros);
-            vm.CloseCommandPaletteCommand.Execute(null);
-            Assert.False(vm.IsCommandPaletteOpen);
-            OpenPalette(window, vm);
-            var document = vm.Documents.Single();
-            document.Text = "abc";
-            document.SelectionStart = 0;
-            document.SelectionLength = 3;
-            vm.SelectedPaletteCommand = vm.CommandPaletteResults.Single(entry => entry.Title == "大文字");
-            Pump(vm.RunSelectedPaletteCommandCommand.ExecuteAsync(null));
-            Assert.False(vm.IsCommandPaletteOpen);
-            Assert.Equal("ABC", document.Text);
-            Assert.Equal(json, File.ReadAllText(Path.Combine(storage.Path, "macros.json")));
-            passed = true;
-        }
-        catch (Exception ex)
-        {
-            failure = ex.ToString();
-            throw;
-        }
-        finally
-        {
-            CloseWindow(window, storage.Path);
-            WriteArtifact(scenario, new { Scenario = scenario, Input = json, Passed = passed, Failure = failure });
-        }
-    });
-
     [Fact]
     public void ValidLibraryRetainsFilteringAndRunsAfterPaletteReopens() => fixture.Run(() =>
     {

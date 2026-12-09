@@ -11,7 +11,7 @@
 
 ## タブを閉じる
 
-閉じる処理は2つに分けます。`CloseTabCoreAsync(tab, recordClosed)` は未保存文書の保存・破棄・取消の確認を出し、確認が通ると `RemoveTabCore(tab)` を呼びます。`RemoveTabCore` は確認を出さず、選択の移動、空文書の補充、PDF・検索結果の破棄だけを行い、`_openPathsGate` の内側から呼べます。閉じた履歴には残しません。一時タブの差し替えと、ファイル操作に伴う閉じは `RemoveTabCore` か `recordClosed=false` を使います。
+閉じる処理は2つに分けます。`CloseTabCoreAsync(tab, recordClosed)` は未保存文書の保存・破棄・取消の確認を出し、確認が通ると `RemoveTabCore(tab)` を呼びます。`RemoveTabCore` は確認を出さず、選択の移動、空文書の補充、PDF・検索結果の破棄だけを行い、`_openPathsGate` の内側から呼べます。閉じた履歴には残しません。利用者が最後の文書・PDF・検索結果タブを `CloseTabCoreAsync` で閉じたときだけ `LastTabClosed` を発火し、ウィンドウが通常の閉じる経路（終了の確認とセッション保存を含む）でアプリを閉じます。設定タブは数えず、`RemoveTabCore` 直接の除去（一時タブの差し替え、ファイル操作に伴う閉じ、セッション復元）では発火しません。終了の確認で取り消されたときの受け皿として、空文書の補充は残します。一時タブの差し替えと、ファイル操作に伴う閉じは `RemoveTabCore` か `recordClosed=false` を使います。
 
 ## 閉じた履歴
 

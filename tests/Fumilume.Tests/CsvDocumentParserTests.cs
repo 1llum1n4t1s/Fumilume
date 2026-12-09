@@ -85,11 +85,12 @@ public sealed class CsvDocumentParserTests
     }
 
     [Fact]
-    public void NullAndEmptyInputsProduceAnEmptyDocument()
-    {
-        Assert.Empty(CsvDocumentParser.Parse(null, TestContext.Current.CancellationToken).Rows);
-        Assert.Empty(CsvDocumentParser.Parse(string.Empty, TestContext.Current.CancellationToken).Rows);
-    }
+    public void ANullInputProducesAnEmptyDocument()
+        => Assert.Empty(CsvDocumentParser.Parse(null, TestContext.Current.CancellationToken).Rows);
+
+    [Fact]
+    public void AnEmptyInputProducesAnEmptyDocument()
+        => Assert.Empty(CsvDocumentParser.Parse(string.Empty, TestContext.Current.CancellationToken).Rows);
 
     [Fact]
     public void PreviewLimitsStoredRowsAndColumnsButReportsTheFullShape()
@@ -239,13 +240,21 @@ public sealed class CsvDocumentParserTests
     }
 
     [Fact]
-    public void FullSourceParsersObserveCancellation()
+    public void ParseSourceObservesCancellation()
     {
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
         Assert.Throws<OperationCanceledException>(
             () => CsvDocumentParser.ParseSource("value", cancellation.Token));
+    }
+
+    [Fact]
+    public void ParseTsvSourceObservesCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
         Assert.Throws<OperationCanceledException>(
             () => CsvDocumentParser.ParseTsvSource("value", cancellation.Token));
     }

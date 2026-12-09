@@ -10,16 +10,21 @@ using Fumilume.Views;
 
 namespace Fumilume.Tests;
 
-/// <summary>実ウィンドウでフォルダの更新・選択と設定のAutomation名を確認する。</summary>
+/// <summary>
+/// 実ウィンドウでだけ確かめられること。フォルダー更新後も TreeView が選択を保つこと、
+/// 設定のスライダーが画面読み上げ用の名前を持つこと。更新のノード差分そのものは FolderRefreshMergeTests が持つ。
+/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class ReviewExplorerSettingsE2ETests(HeadlessAppFixture fixture)
 {
+    private const int FileCount = 8;
+
     [Fact]
-    public void RefreshPreservesSelectionAndSettingsExposeDistinctNames() => fixture.Run(() =>
+    public void TheTreeViewKeepsItsSelectionWhileTheFolderIsRefreshed() => fixture.Run(() =>
     {
         using var storage = new TemporaryStorage();
         var folder = Directory.CreateDirectory(Path.Combine(storage.Path, "workspace")).FullName;
-        for (var index = 0; index < 512; index++)
+        for (var index = 0; index < FileCount; index++)
             File.WriteAllText(Path.Combine(folder, $"file-{index:D4}.txt"), $"本文{index}");
         var window = new MainWindow(new AppSettings { CheckUpdatesOnStartup = false, RestoreSession = true });
         var viewModel = (MainWindowViewModel)window.DataContext!;
@@ -27,38 +32,47 @@ public sealed class ReviewExplorerSettingsE2ETests(HeadlessAppFixture fixture)
         try
         {
             Complete(viewModel.OpenFolderPathAsync(folder));
-            var root = viewModel.FolderRoots.Single();
-            var original = root.Children.ToArray();
-            var selected = original[256];
+            var selected = viewModel.FolderRoots.Single().Children[FileCount / 2];
             Complete(viewModel.OpenFolderNodeAsync(selected, false));
             var tree = window.FindControl<TreeView>("FolderTree")!;
             Assert.Same(selected, tree.SelectedItem);
-            var notifications = 0;
-            root.Children.CollectionChanged += (_, _) => notifications++;
-            var elapsed = Stopwatch.StartNew();
+
             Complete(viewModel.RefreshFolderCommand.ExecuteAsync(null));
-            elapsed.Stop();
-            Assert.Equal(0, notifications);
-            Assert.Equal(original.Length, root.Children.Count);
-            for (var index = 0; index < original.Length; index++)
-                Assert.Same(original[index], root.Children[index]);
             Assert.Same(selected, tree.SelectedItem);
 
             // 一覧の先頭に追加・削除があっても、既存の選択とノードを維持する。
             var inserted = Path.Combine(folder, "aaa.txt");
             File.WriteAllText(inserted, "追加");
             Complete(viewModel.RefreshFolderCommand.ExecuteAsync(null));
-            Assert.Equal("aaa.txt", root.Children[0].Name);
             Assert.Same(selected, tree.SelectedItem);
-            Assert.All(original, node => Assert.Contains(node, root.Children));
             File.Delete(inserted);
             Complete(viewModel.RefreshFolderCommand.ExecuteAsync(null));
-            Assert.DoesNotContain(root.Children, node => node.FullPath == inserted);
             Assert.Same(selected, tree.SelectedItem);
+        }
+        finally
+        {
+            window.Close();
+            Until(() => !window.IsVisible);
+        }
+    });
 
-            viewModel.OpenSettingsCommand.Execute(null);
-            Dispatcher.UIThread.RunJobs();
-            var settings = window.GetVisualDescendants().OfType<SettingsView>().Single();
+    [Fact]
+    public void EverySettingsSliderExposesADistinctAutomationName() => fixture.Run(() =>
+    {
+        using var storage = new TemporaryStorage();
+        var settings = new SettingsView
+        {
+            DataContext = new SettingsTabViewModel(
+                new AppOptionsViewModel(new AppSettings()),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => { }),
+                (_, _) => Task.CompletedTask,
+                _ => Task.CompletedTask),
+        };
+        var window = new Window { Content = settings, Width = 1000, Height = 700 };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
             var tabs = settings.FindControl<TabControl>("SettingsTabs")!;
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (var tab in tabs.Items.OfType<TabItem>())
@@ -74,30 +88,31 @@ public sealed class ReviewExplorerSettingsE2ETests(HeadlessAppFixture fixture)
                     names.Add(name);
                 }
             }
+
             Assert.Equal(new[] { "UIフォントサイズ", "エディタフォントサイズ", "大容量ファイルの警告閾値", "行の高さ", "縦線の桁位置" }
                 .Order(StringComparer.Ordinal), names.Order(StringComparer.Ordinal));
-
-            if (Environment.GetEnvironmentVariable("FUMILUME_REVIEW_ARTIFACTS") is { Length: > 0 } artifacts)
-            {
-                Directory.CreateDirectory(artifacts);
-                File.WriteAllText(Path.Combine(artifacts, "explorer-settings.json"), JsonSerializer.Serialize(new
-                {
-                    Environment = "Avalonia headless control tree / actual MainWindow",
-                    FileCount = original.Length,
-                    UnchangedRefreshMilliseconds = elapsed.Elapsed.TotalMilliseconds,
-                    UnchangedCollectionNotifications = 0,
-                    SelectionPreservedAfterInsertAndDelete = true,
-                    AutomationNames = names.Order(StringComparer.Ordinal).ToArray(),
-                    Passed = true,
-                }, new JsonSerializerOptions { WriteIndented = true }));
-            }
+            WriteArtifact(names);
         }
         finally
         {
             window.Close();
-            Until(() => !window.IsVisible);
         }
     });
+
+    private static void WriteArtifact(IEnumerable<string> automationNames)
+    {
+        if (Environment.GetEnvironmentVariable("FUMILUME_REVIEW_ARTIFACTS") is not { Length: > 0 } artifacts)
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(artifacts);
+        File.WriteAllText(Path.Combine(artifacts, "settings-automation-names.json"), JsonSerializer.Serialize(new
+        {
+            Environment = "Avalonia headless control tree / SettingsView",
+            AutomationNames = automationNames.Order(StringComparer.Ordinal).ToArray(),
+        }, new JsonSerializerOptions { WriteIndented = true }));
+    }
 
     private static void Complete(Task task)
     {

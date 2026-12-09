@@ -86,6 +86,46 @@ public sealed class DocumentFormattingServiceTests
             result.Text);
     }
 
+    private static DocumentFormatResult FormatCSharp(string source)
+        => DocumentFormattingService.Format(@"C:\tmp\Sample.cs", source, DocumentNewLines.Lf,
+            DocumentEncoding.Utf8, indentationSize: 4, convertTabsToSpaces: true);
+
+    [Theory]
+    [InlineData("class A\n{\nvar a = @\"{\n\";\nvar b = 1;\n}", "class A\n{\n    var a = @\"{\n\";\n    var b = 1;\n}")]
+    [InlineData("class A\n{\nvar a = '{';\nvar b = 1;\n}", "class A\n{\n    var a = '{';\n    var b = 1;\n}")]
+    [InlineData("class A\n{\nvar a = '\\'';\nvar b = \"}\";\n}", "class A\n{\n    var a = '\\'';\n    var b = \"}\";\n}")]
+    [InlineData("class A\n{\nvar a = \"\"\"\n{\n\"\"\";\nvar b = 1;\n}", "class A\n{\n    var a = \"\"\"\n{\n\"\"\";\n    var b = 1;\n}")]
+    [InlineData("class A\n{\n/* {\n*/\nvar b = 1;\n}", "class A\n{\n    /* {\n    */\n    var b = 1;\n}")]
+    public void BracesInsideVerbatimRawCharAndBlockCommentLiteralsDoNotChangeTheIndentDepth(string source, string expected)
+    {
+        var result = FormatCSharp(source);
+
+        Assert.Equal(DocumentFormatOutcome.Success, result.Outcome);
+        Assert.Equal(expected, result.Text);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("{\"a\":")]
+    [InlineData("not json")]
+    public void InvalidJsonDoesNotReturnReplacementText(string source)
+    {
+        var result = DocumentFormattingService.Format(@"C:\tmp\a.json", source, DocumentNewLines.Lf,
+            DocumentEncoding.Utf8, indentationSize: 2, convertTabsToSpaces: true);
+
+        Assert.Equal(DocumentFormatOutcome.Invalid, result.Outcome);
+        Assert.Null(result.Text);
+    }
+
+    [Fact]
+    public void BraceLanguageUsesTabsWhenSpacesAreNotRequested()
+    {
+        var result = DocumentFormattingService.Format(@"C:\tmp\Sample.cs", "class A\n{\nint b;\n}",
+            DocumentNewLines.Lf, DocumentEncoding.Utf8, indentationSize: 4, convertTabsToSpaces: false);
+
+        Assert.Equal("class A\n{\n\tint b;\n}", result.Text);
+    }
+
     [Fact]
     public void InvalidSyntaxDoesNotReturnReplacementText()
     {

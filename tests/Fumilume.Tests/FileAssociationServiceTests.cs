@@ -37,6 +37,67 @@ public sealed class FileAssociationServiceTests : IDisposable
     }
 
     [Fact]
+    public void AssociateFileType_NormalizesTheExtensionToLowerCaseWithADot()
+    {
+        FileAssociationService.AssociateFileType(
+            Registry.CurrentUser,
+            _testRootPath,
+            "TXT",
+            _applicationPath);
+
+        using var classesKey = Registry.CurrentUser.OpenSubKey(_testRootPath);
+        Assert.Equal([".txt", "Fumilume.txt"], classesKey!.GetSubKeyNames().Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void AssociateFileType_Twice_LeavesOneRegistration()
+    {
+        FileAssociationService.AssociateFileType(Registry.CurrentUser, _testRootPath, ".txt", _applicationPath);
+        FileAssociationService.AssociateFileType(Registry.CurrentUser, _testRootPath, ".txt", _applicationPath);
+
+        using var openWithKey = Registry.CurrentUser.OpenSubKey($@"{_testRootPath}\.txt\OpenWithProgids");
+        Assert.Equal(["Fumilume.txt"], openWithKey!.GetValueNames());
+    }
+
+    [Fact]
+    public void AssociateFileType_AfterTheApplicationMoved_PointsTheCommandAtTheNewPath()
+    {
+        var movedPath = Path.Combine(Path.GetTempPath(), "Fumilume-moved", "Fumilume.exe");
+        FileAssociationService.AssociateFileType(Registry.CurrentUser, _testRootPath, ".txt", _applicationPath);
+
+        FileAssociationService.AssociateFileType(Registry.CurrentUser, _testRootPath, ".txt", movedPath);
+
+        using var commandKey = Registry.CurrentUser.OpenSubKey($@"{_testRootPath}\Fumilume.txt\shell\open\command");
+        Assert.Equal($"\"{movedPath}\" \"%1\"", commandKey!.GetValue(""));
+    }
+
+    [Fact]
+    public void IsFileTypeAssociated_ForTheOldApplicationPath_IsFalse()
+    {
+        FileAssociationService.AssociateFileType(Registry.CurrentUser, _testRootPath, ".txt", _applicationPath);
+
+        Assert.False(FileAssociationService.IsFileTypeAssociated(
+            Registry.CurrentUser,
+            _testRootPath,
+            ".txt",
+            Path.Combine(Path.GetTempPath(), "Fumilume-moved", "Fumilume.exe")));
+    }
+
+    [Fact]
+    public void DisassociateFileType_Twice_StaysQuiet()
+    {
+        FileAssociationService.AssociateFileType(Registry.CurrentUser, _testRootPath, ".txt", _applicationPath);
+        FileAssociationService.DisassociateFileType(Registry.CurrentUser, _testRootPath, ".txt");
+
+        var exception = Record.Exception(() => FileAssociationService.DisassociateFileType(
+            Registry.CurrentUser,
+            _testRootPath,
+            ".txt"));
+
+        Assert.Null(exception);
+    }
+
+    [Fact]
     public void DisassociateFileType_PreservesSharedExtensionData()
     {
         var extensionPath = $@"{_testRootPath}\.md";

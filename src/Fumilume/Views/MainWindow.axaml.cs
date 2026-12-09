@@ -119,6 +119,8 @@ public sealed partial class MainWindow : Window
         RestoreWindowBounds(settings);
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        // 最後のタブを閉じたらアプリも閉じる。終了の確認・セッション保存は通常の閉じる経路（OnClosing）に任せる。
+        _viewModel.LastTabClosed += () => Close();
         UpdateSettingsView();
         _options.PropertyChanged += OnOptionsPropertyChanged;
         _editor.TextArea.Caret.PositionChanged += OnEditorCaretPositionChanged;

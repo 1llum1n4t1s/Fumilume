@@ -47,8 +47,11 @@ public sealed partial class MainWindow
         {
             if (args.Property == BoundsProperty) ApplySidebarLayout();
         };
-        this.FindControl<TreeView>("FolderTree")?.AddHandler(KeyDownEvent,
-            FolderTree_KeyDown, RoutingStrategies.Tunnel);
+        foreach (var name in new[] { "FolderTree", "ComputerTree" })
+        {
+            this.FindControl<TreeView>(name)?.AddHandler(KeyDownEvent,
+                FolderTree_KeyDown, RoutingStrategies.Tunnel);
+        }
     }
 
     /// <summary>左ペインは 1 面だけを全高で使うので、残すのは幅の上限だけ。</summary>
@@ -122,7 +125,7 @@ public sealed partial class MainWindow
             || !args.GetCurrentPoint(this).Properties.IsLeftButtonPressed
             || node.IsPlaceholder) return;
         args.Handled = true;
-        _viewModel.SelectedFolderNode = node;
+        _viewModel.SelectedTreeNode = node;
         control.FindAncestorOfType<TreeViewItem>()?.Focus();
         if (node.IsDirectory && args.ClickCount > 1) return;
         await OpenFolderNodeFromViewAsync(node, args.ClickCount > 1);
@@ -130,7 +133,7 @@ public sealed partial class MainWindow
 
     private async void FolderTree_KeyDown(object? sender, KeyEventArgs args)
     {
-        if (args.Key != Key.Enter || _viewModel.SelectedFolderNode is not { } node) return;
+        if (args.Key != Key.Enter || _viewModel.SelectedTreeNode is not { } node) return;
         args.Handled = true;
         await OpenFolderNodeFromViewAsync(node, permanent: true);
     }

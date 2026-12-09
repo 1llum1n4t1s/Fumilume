@@ -37,9 +37,12 @@ public sealed partial class MainWindow
             tabStrip.ContextRequested += TabStrip_ContextRequested;
         }
 
-        if (this.FindControl<TreeView>("FolderTree") is { } folderTree)
+        foreach (var name in new[] { "FolderTree", "ComputerTree" })
         {
-            folderTree.ContextRequested += FolderTree_ContextRequested;
+            if (this.FindControl<TreeView>(name) is { } folderTree)
+            {
+                folderTree.ContextRequested += FolderTree_ContextRequested;
+            }
         }
     }
 
@@ -73,12 +76,12 @@ public sealed partial class MainWindow
         args.Handled = true;
         var keyboard = !args.TryGetPosition(folderTree, out _);
         var node = keyboard
-            ? _viewModel.SelectedFolderNode
+            ? _viewModel.SelectedTreeNode
             : (args.Source as Visual)?.FindAncestorOfType<TreeViewItem>(includeSelf: true)?.DataContext as FolderTreeNode;
         if (node is { IsPlaceholder: false })
         {
             // 選ぶだけで、ファイルは開かない（開くのは左クリック・Enter だけ）。
-            _viewModel.SelectedFolderNode = node;
+            _viewModel.SelectedTreeNode = node;
         }
 
         var anchor = keyboard && node is not null ? folderTree.ContainerFromItem(node) as Control ?? folderTree : folderTree;

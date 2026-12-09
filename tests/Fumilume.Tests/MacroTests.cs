@@ -128,6 +128,51 @@ public sealed class MacroTests
         Assert.Equal("    a\n    b", document.Text);
     }
 
+    /// <summary>縦移動と選択削除は、サロゲートペアの途中や CRLF の間へ落ちず、文字の境目で止まる。</summary>
+    [Theory]
+    [InlineData("a\n😀z", 1, MacroMotion.LineDown, false, "a\nX😀z")]
+    [InlineData("😀z\na", 5, MacroMotion.LineUp, false, "X😀z\na")]
+    [InlineData("a\n😀z", 1, MacroMotion.LineDown, true, "aX😀z")]
+    [InlineData("😀z\nab", 5, MacroMotion.LineUp, true, "Xb")]
+    [InlineData("ab\ncd", 1, MacroMotion.LineDown, false, "ab\ncXd")]
+    [InlineData("abc\nx", 3, MacroMotion.LineDown, false, "abc\nxX")]
+    [InlineData("a\r\n😀z", 1, MacroMotion.LineDown, false, "a\r\nX😀z")]
+    [InlineData("a\néz", 1, MacroMotion.LineDown, false, "a\nXéz")] // 結合文字（e + U+0301）の手前
+    public async Task MacroVerticalEditingKeepsCharacterBoundaries(
+        string text,
+        int caret,
+        MacroMotion motion,
+        bool select,
+        string expected)
+    {
+        var viewModel = CreateViewModel();
+        var document = viewModel.Documents.Single();
+        document.Load(
+            @"C:\tmp\macro.txt",
+            new TextDocumentContent(text, DocumentEncoding.Utf8, text.Contains("\r\n") ? "\r\n" : "\n"));
+        document.CaretIndex = caret;
+        document.SelectionStart = caret;
+        document.SelectionLength = 0;
+        var steps = new List<MacroStep>
+        {
+            new() { Kind = MacroStepKind.MoveCaret, Motion = motion, ExtendSelection = select },
+        };
+        if (select)
+        {
+            steps.Add(new MacroStep { Kind = MacroStepKind.DeleteForward });
+        }
+
+        steps.Add(new MacroStep { Kind = MacroStepKind.InsertText, Text = "X" });
+
+        await viewModel.RunSavedMacroCommand.ExecuteAsync(new KeyboardMacro { Name = "vertical", Steps = steps });
+
+        Assert.Equal(expected, document.EditorDocument.Text);
+        document.EditorDocument.UndoStack.Undo();
+        Assert.Equal(text, document.EditorDocument.Text);
+        document.EditorDocument.UndoStack.Redo();
+        Assert.Equal(expected, document.EditorDocument.Text);
+    }
+
     [Fact]
     public async Task CsvAppendCommandsReplayWithoutDependingOnThePreview()
     {

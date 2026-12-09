@@ -4,8 +4,17 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-public sealed class DocumentFileServiceTests
+/// <summary>DocumentFileService の読み書き。一時フォルダーの実ファイルを使う（本物のファイルシステムの挙動が対象）。</summary>
+public sealed class DocumentFileServiceTests : IDisposable
 {
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"Fumilume-docfile-{Guid.NewGuid():N}");
+
+    public DocumentFileServiceTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private string PathOf(string name) => Path.Combine(_root, name);
+
     [Theory]
     [InlineData(DocumentEncoding.Utf8, "")]
     [InlineData(DocumentEncoding.Utf8, "ログ一行目\r\n")]
@@ -20,43 +29,51 @@ public sealed class DocumentFileServiceTests
     public async Task ReadWhileWriterIsOpenPreservesContentAndAllowsFurtherWrites(
         DocumentEncoding encoding, string text)
     {
-        var path = Path.Combine(Path.GetTempPath(), $"Fumilume-{Guid.NewGuid():N}.log");
-        try
-        {
-            var service = new DocumentFileService();
-            await service.WriteAsync(path, new TextDocumentContent(text, encoding, "\r\n"),
-                cancellationToken: TestContext.Current.CancellationToken);
-            await using var writer = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read);
-            writer.Seek(0, SeekOrigin.End);
+        var path = PathOf("log.log");
+        var service = new DocumentFileService();
+        await service.WriteAsync(path, new TextDocumentContent(text, encoding, "\r\n"),
+            cancellationToken: TestContext.Current.CancellationToken);
+        await using var writer = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read);
+        writer.Seek(0, SeekOrigin.End);
 
-            var loaded = await service.ReadAsync(path, TestContext.Current.CancellationToken);
+        var loaded = await service.ReadAsync(path, TestContext.Current.CancellationToken);
 
-            Assert.Equal(text, loaded.Text);
-            Assert.Equal(encoding, loaded.Encoding);
-            Assert.Equal(text.Length == 0 ? Environment.NewLine : "\r\n", loaded.NewLine);
-            await writer.WriteAsync(new byte[] { 0x0A }, TestContext.Current.CancellationToken);
-            await writer.FlushAsync(TestContext.Current.CancellationToken);
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        Assert.Equal(text, loaded.Text);
+        Assert.Equal(encoding, loaded.Encoding);
+        Assert.Equal(text.Length == 0 ? Environment.NewLine : "\r\n", loaded.NewLine);
+        await writer.WriteAsync(new byte[] { 0x0A }, TestContext.Current.CancellationToken);
+        await writer.FlushAsync(TestContext.Current.CancellationToken);
     }
 
     [Fact]
     public async Task ReadRejectsExclusivelyLockedFile()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"Fumilume-{Guid.NewGuid():N}.log");
-        try
-        {
-            await using var writer = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            await Assert.ThrowsAsync<IOException>(() =>
-                new DocumentFileService().ReadAsync(path, TestContext.Current.CancellationToken));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        var path = PathOf("locked.log");
+        await using var writer = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+
+        await Assert.ThrowsAsync<IOException>(() =>
+            new DocumentFileService().ReadAsync(path, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ReadRejectsAMissingFile()
+    {
+        var path = PathOf("missing.txt");
+
+        await Assert.ThrowsAsync<FileNotFoundException>(() =>
+            new DocumentFileService().ReadAsync(path, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ReadStopsWhenTheTokenIsAlreadyCanceled()
+    {
+        var path = PathOf("canceled.txt");
+        await File.WriteAllTextAsync(path, "text", TestContext.Current.CancellationToken);
+        using var canceled = new CancellationTokenSource();
+        await canceled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new DocumentFileService().ReadAsync(path, canceled.Token));
     }
 
     [Theory]
@@ -71,43 +88,28 @@ public sealed class DocumentFileServiceTests
     [InlineData(DocumentEncoding.Iso2022Jp, false)]
     public async Task WriteThenReadPreservesEncodingAndNewLines(DocumentEncoding encoding, bool hasPreamble)
     {
-        var path = Path.Combine(Path.GetTempPath(), $"Fumilume-{Guid.NewGuid():N}.txt");
-        try
-        {
-            var service = new DocumentFileService();
-            var content = new TextDocumentContent("一行目\n二行目\r\n三行目", encoding, "\r\n");
+        var path = PathOf("round-trip.txt");
+        var service = new DocumentFileService();
+        var content = new TextDocumentContent("一行目\n二行目\r\n三行目", encoding, "\r\n");
 
-            await service.WriteAsync(path, content, cancellationToken: TestContext.Current.CancellationToken);
-            var loaded = await service.ReadAsync(path, TestContext.Current.CancellationToken);
-            var bytes = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        await service.WriteAsync(path, content, cancellationToken: TestContext.Current.CancellationToken);
+        var loaded = await service.ReadAsync(path, TestContext.Current.CancellationToken);
+        var bytes = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
 
-            Assert.Equal(encoding, loaded.Encoding);
-            Assert.Equal("\r\n", loaded.NewLine);
-            Assert.Equal("一行目\r\n二行目\r\n三行目", loaded.Text);
-            Assert.Equal(hasPreamble, HasPreamble(bytes, encoding));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        Assert.Equal(encoding, loaded.Encoding);
+        Assert.Equal("\r\n", loaded.NewLine);
+        Assert.Equal("一行目\r\n二行目\r\n三行目", loaded.Text);
+        Assert.Equal(hasPreamble, HasPreamble(bytes, encoding));
     }
 
     [Fact]
     public async Task ReadRejectsBytesInvalidAsSupportedEncodings()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"Fumilume-{Guid.NewGuid():N}.txt");
-        try
-        {
-            await File.WriteAllBytesAsync(path, [0x81, 0x20], TestContext.Current.CancellationToken);
-            var service = new DocumentFileService();
+        var path = PathOf("invalid.txt");
+        await File.WriteAllBytesAsync(path, [0x81, 0x20], TestContext.Current.CancellationToken);
 
-            await Assert.ThrowsAsync<InvalidDataException>(() =>
-                service.ReadAsync(path, TestContext.Current.CancellationToken));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new DocumentFileService().ReadAsync(path, TestContext.Current.CancellationToken));
     }
 
     [Theory]
@@ -117,111 +119,231 @@ public sealed class DocumentFileServiceTests
     [InlineData(DocumentEncoding.Utf32BigEndianNoBom)]
     public async Task ReadDetectsBomlessUnicodeWhenNullLayoutIsUnambiguous(DocumentEncoding encoding)
     {
-        var path = Path.Combine(Path.GetTempPath(), $"Fumilume-{Guid.NewGuid():N}.txt");
-        try
+        var path = PathOf("bomless.txt");
+        Encoding encoder = encoding switch
         {
-            Encoding encoder = encoding switch
-            {
-                DocumentEncoding.Utf16LittleEndianNoBom => new UnicodeEncoding(false, false, true),
-                DocumentEncoding.Utf16BigEndianNoBom => new UnicodeEncoding(true, false, true),
-                DocumentEncoding.Utf32LittleEndianNoBom => new UTF32Encoding(false, false, true),
-                DocumentEncoding.Utf32BigEndianNoBom => new UTF32Encoding(true, false, true),
-                _ => throw new ArgumentOutOfRangeException(nameof(encoding)),
-            };
-            await File.WriteAllBytesAsync(
-                path,
-                encoder.GetBytes("plain text\r\nsecond line"),
-                TestContext.Current.CancellationToken);
+            DocumentEncoding.Utf16LittleEndianNoBom => new UnicodeEncoding(false, false, true),
+            DocumentEncoding.Utf16BigEndianNoBom => new UnicodeEncoding(true, false, true),
+            DocumentEncoding.Utf32LittleEndianNoBom => new UTF32Encoding(false, false, true),
+            DocumentEncoding.Utf32BigEndianNoBom => new UTF32Encoding(true, false, true),
+            _ => throw new ArgumentOutOfRangeException(nameof(encoding)),
+        };
+        await File.WriteAllBytesAsync(
+            path,
+            encoder.GetBytes("plain text\r\nsecond line"),
+            TestContext.Current.CancellationToken);
 
-            var loaded = await new DocumentFileService().ReadAsync(path, TestContext.Current.CancellationToken);
+        var loaded = await new DocumentFileService().ReadAsync(path, TestContext.Current.CancellationToken);
 
-            Assert.Equal(encoding, loaded.Encoding);
-            Assert.Equal("plain text\r\nsecond line", loaded.Text);
+        Assert.Equal(encoding, loaded.Encoding);
+        Assert.Equal("plain text\r\nsecond line", loaded.Text);
 
-            await new DocumentFileService().WriteAsync(path, loaded,
-                cancellationToken: TestContext.Current.CancellationToken);
-            var saved = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
-            var bom = encoding switch
-            {
-                DocumentEncoding.Utf16LittleEndianNoBom => new UnicodeEncoding(false, true).GetPreamble(),
-                DocumentEncoding.Utf16BigEndianNoBom => new UnicodeEncoding(true, true).GetPreamble(),
-                DocumentEncoding.Utf32LittleEndianNoBom => new UTF32Encoding(false, true).GetPreamble(),
-                DocumentEncoding.Utf32BigEndianNoBom => new UTF32Encoding(true, true).GetPreamble(),
-                _ => throw new ArgumentOutOfRangeException(nameof(encoding)),
-            };
-            Assert.False(saved.AsSpan().StartsWith(bom));
-        }
-        finally
+        await new DocumentFileService().WriteAsync(path, loaded,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var saved = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        var bom = encoding switch
         {
-            File.Delete(path);
-        }
+            DocumentEncoding.Utf16LittleEndianNoBom => new UnicodeEncoding(false, true).GetPreamble(),
+            DocumentEncoding.Utf16BigEndianNoBom => new UnicodeEncoding(true, true).GetPreamble(),
+            DocumentEncoding.Utf32LittleEndianNoBom => new UTF32Encoding(false, true).GetPreamble(),
+            DocumentEncoding.Utf32BigEndianNoBom => new UTF32Encoding(true, true).GetPreamble(),
+            _ => throw new ArgumentOutOfRangeException(nameof(encoding)),
+        };
+        Assert.False(saved.AsSpan().StartsWith(bom));
     }
 
+    /// <summary>
+    /// 追記中のログを読む再判定の経路。「読み始めた後に続きが書き足される」順序そのものが検証対象なので、
+    /// 読み出しの開始後に実時間を少し置いてから書き足す（本体の再判定待ちは 40 ms で、その内に追記が入る）。
+    /// </summary>
     [Fact]
     public async Task ReadRetriesWhenAUtf8CharacterIsCompletedDuringTheRead()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"Fumilume-{Guid.NewGuid():N}.txt");
-        try
+        var path = PathOf("growing.txt");
+        await File.WriteAllBytesAsync(path, [0xE3, 0x81], TestContext.Current.CancellationToken);
+        var read = new DocumentFileService().ReadAsync(path, TestContext.Current.CancellationToken);
+        await Task.Delay(10, TestContext.Current.CancellationToken);
+        await using (var writer = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
         {
-            await File.WriteAllBytesAsync(path, [0xE3, 0x81], TestContext.Current.CancellationToken);
-            var read = new DocumentFileService().ReadAsync(path, TestContext.Current.CancellationToken);
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-            await using (var writer = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
-            {
-                await writer.WriteAsync(new byte[] { 0x82 }, TestContext.Current.CancellationToken);
-                await writer.FlushAsync(TestContext.Current.CancellationToken);
-            }
-
-            var loaded = await read;
-
-            Assert.Equal(DocumentEncoding.Utf8, loaded.Encoding);
-            Assert.Equal("あ", loaded.Text);
+            await writer.WriteAsync(new byte[] { 0x82 }, TestContext.Current.CancellationToken);
+            await writer.FlushAsync(TestContext.Current.CancellationToken);
         }
-        finally
-        {
-            File.Delete(path);
-        }
+
+        var loaded = await read;
+
+        Assert.Equal(DocumentEncoding.Utf8, loaded.Encoding);
+        Assert.Equal("あ", loaded.Text);
     }
 
     [Fact]
     public async Task WriteDoesNotReplaceTheOriginalWhenTextCannotBeEncoded()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"Fumilume-{Guid.NewGuid():N}.txt");
-        try
-        {
-            await File.WriteAllTextAsync(path, "original", TestContext.Current.CancellationToken);
-            var content = new TextDocumentContent("emoji 😀", DocumentEncoding.ShiftJis, DocumentNewLines.Lf);
+        var path = PathOf("original.txt");
+        await File.WriteAllTextAsync(path, "original", TestContext.Current.CancellationToken);
+        var content = new TextDocumentContent("emoji 😀", DocumentEncoding.ShiftJis, DocumentNewLines.Lf);
 
-            await Assert.ThrowsAsync<EncoderFallbackException>(() =>
-                new DocumentFileService().WriteAsync(
-                    path,
-                    content,
-                    cancellationToken: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<EncoderFallbackException>(() =>
+            new DocumentFileService().WriteAsync(
+                path,
+                content,
+                cancellationToken: TestContext.Current.CancellationToken));
 
-            Assert.Equal("original", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        Assert.Equal("original", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task WriteCreatesTheMissingFolders()
+    {
+        var path = Path.Combine(_root, "new", "deeper", "file.txt");
+
+        await new DocumentFileService().WriteAsync(
+            path,
+            new TextDocumentContent("body", DocumentEncoding.Utf8, DocumentNewLines.Lf),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("body", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task WriteReplacesTheWholeContentOfAnExistingFile()
+    {
+        var path = PathOf("existing.txt");
+        await File.WriteAllTextAsync(path, "a much longer previous body", TestContext.Current.CancellationToken);
+
+        await new DocumentFileService().WriteAsync(
+            path,
+            new TextDocumentContent("new", DocumentEncoding.Utf8, DocumentNewLines.Lf),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("new", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task WritingTheSameContentTwiceLeavesOnlyTheFile()
+    {
+        var path = PathOf("twice.txt");
+        var service = new DocumentFileService();
+        var content = new TextDocumentContent("same", DocumentEncoding.Utf8, DocumentNewLines.Lf);
+
+        await service.WriteAsync(path, content, cancellationToken: TestContext.Current.CancellationToken);
+        await service.WriteAsync(path, content, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal([path], Directory.GetFileSystemEntries(_root));
+        Assert.Equal("same", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task AFailedWriteLeavesNoTemporaryFileBehind()
+    {
+        var path = PathOf("failed.txt");
+        var content = new TextDocumentContent("emoji 😀", DocumentEncoding.ShiftJis, DocumentNewLines.Lf);
+
+        await Assert.ThrowsAsync<EncoderFallbackException>(() =>
+            new DocumentFileService().WriteAsync(
+                path,
+                content,
+                cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Empty(Directory.GetFileSystemEntries(_root));
+    }
+
+    [Fact]
+    public async Task WriteWithBackupKeepsThePreviousContentInABakFile()
+    {
+        var path = PathOf("backed-up.txt");
+        await File.WriteAllTextAsync(path, "previous", TestContext.Current.CancellationToken);
+
+        await new DocumentFileService().WriteAsync(
+            path,
+            new TextDocumentContent("next", DocumentEncoding.Utf8, DocumentNewLines.Lf),
+            createBackup: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("previous", await File.ReadAllTextAsync(path + ".bak", TestContext.Current.CancellationToken));
+        Assert.Equal("next", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task WriteWithBackupOverwritesTheOlderBackup()
+    {
+        var path = PathOf("rebacked-up.txt");
+        await File.WriteAllTextAsync(path, "previous", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(path + ".bak", "older backup", TestContext.Current.CancellationToken);
+
+        await new DocumentFileService().WriteAsync(
+            path,
+            new TextDocumentContent("next", DocumentEncoding.Utf8, DocumentNewLines.Lf),
+            createBackup: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("previous", await File.ReadAllTextAsync(path + ".bak", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task WriteWithoutBackupLeavesNoBakFile()
+    {
+        var path = PathOf("plain.txt");
+        await File.WriteAllTextAsync(path, "previous", TestContext.Current.CancellationToken);
+
+        await new DocumentFileService().WriteAsync(
+            path,
+            new TextDocumentContent("next", DocumentEncoding.Utf8, DocumentNewLines.Lf),
+            createBackup: false,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal([path], Directory.GetFileSystemEntries(_root));
+    }
+
+    [Fact]
+    public async Task WriteWithBackupOfANewFileHasNothingToBackUp()
+    {
+        var path = PathOf("fresh.txt");
+
+        await new DocumentFileService().WriteAsync(
+            path,
+            new TextDocumentContent("first", DocumentEncoding.Utf8, DocumentNewLines.Lf),
+            createBackup: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal([path], Directory.GetFileSystemEntries(_root));
+    }
+
+    [Fact]
+    public async Task WriteStillSavesWhenTheBackupCannotBeMade()
+    {
+        var path = PathOf("unbackable.txt");
+        await File.WriteAllTextAsync(path, "previous", TestContext.Current.CancellationToken);
+        Directory.CreateDirectory(path + ".bak");
+
+        await new DocumentFileService().WriteAsync(
+            path,
+            new TextDocumentContent("next", DocumentEncoding.Utf8, DocumentNewLines.Lf),
+            createBackup: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("next", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
     }
 
     [Fact]
     public void TemporaryFileCleanupDoesNotThrowWhenTheFileIsLocked()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"Fumilume-{Guid.NewGuid():N}.tmp");
-        try
-        {
-            using var locked = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        var path = PathOf("locked.tmp");
+        using var locked = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
 
-            DocumentFileService.TryDeleteTemporaryFile(path);
+        DocumentFileService.TryDeleteTemporaryFile(path);
 
-            Assert.True(File.Exists(path));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        Assert.True(File.Exists(path));
+    }
+
+    [Fact]
+    public void TemporaryFileCleanupRemovesAnUnlockedFile()
+    {
+        var path = PathOf("unlocked.tmp");
+        File.WriteAllText(path, "x");
+
+        DocumentFileService.TryDeleteTemporaryFile(path);
+
+        Assert.False(File.Exists(path));
     }
 
     private static bool HasPreamble(byte[] bytes, DocumentEncoding encoding)

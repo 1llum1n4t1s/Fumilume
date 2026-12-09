@@ -61,6 +61,7 @@ public sealed partial class MainWindowViewModel
     private bool CanModifyNode(FolderTreeNode node)
         => !node.IsPlaceholder
             && !FolderRoots.Contains(node)
+            && !ComputerRoots.Contains(node)
             && !FileNameRules.IsFileSystemRoot(node.FullPath);
 
     // ===== タブ・ノード向けの薄い窓口 =====
@@ -293,13 +294,15 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        if (FindLoadedFolderNode(parent) is { } parentNode)
+        // 見えている面のツリーに親があれば、開いて作成物を選ぶ。
+        var visibleRoots = SidePanel.IsFolderTreePanel ? ComputerRoots : FolderRoots;
+        if (FindLoadedNode(visibleRoots, parent) is { } parentNode)
         {
             parentNode.IsExpanded = true;
             await RefreshFolderAsync();
-            if (FindLoadedFolderNode(target) is { } created)
+            if (FindLoadedNode(visibleRoots, target) is { } created)
             {
-                SelectedFolderNode = created;
+                SelectedTreeNode = created;
             }
         }
 

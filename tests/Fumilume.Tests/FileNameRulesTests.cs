@@ -8,6 +8,8 @@ namespace Fumilume.Tests;
 /// </summary>
 public sealed class FileNameRulesTests
 {
+    private const string EmptyMessage = "ファイル名またはフォルダ名を入力してください。";
+
     [Theory]
     [InlineData("memo.txt")]
     [InlineData("日本語 の名前.md")]
@@ -20,60 +22,63 @@ public sealed class FileNameRulesTests
         => Assert.Null(FileNameRules.Validate(name, windowsRules: true));
 
     [Theory]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData(".")]
-    [InlineData("..")]
-    [InlineData("a/b")]
-    [InlineData("a\\b")]
-    [InlineData("a:b")]
-    [InlineData("a*b")]
-    [InlineData("a?b")]
-    [InlineData("a\"b")]
-    [InlineData("a<b")]
-    [InlineData("a>b")]
-    [InlineData("a|b")]
-    [InlineData("a\tb")]
-    [InlineData("name.")]
-    [InlineData("name. ")]
-    [InlineData("CON")]
-    [InlineData("con")]
-    [InlineData("Nul.txt")]
-    [InlineData("COM1.log")]
-    [InlineData("LPT9")]
-    [InlineData("AUX .txt")]
-    public void WindowsRulesRejectInvalidNames(string name)
-    {
-        var message = FileNameRules.Validate(name, windowsRules: true);
+    [InlineData("", EmptyMessage)]
+    [InlineData("   ", EmptyMessage)]
+    public void WindowsRulesAskForAnEmptyName(string name, string expected)
+        => Assert.Equal(expected, FileNameRules.Validate(name, windowsRules: true));
 
-        Assert.False(string.IsNullOrEmpty(message));
-    }
+    [Theory]
+    [InlineData(".", ".")]
+    [InlineData("..", "..")]
+    [InlineData("a/b", "a/b")]
+    [InlineData("a\\b", "a\\b")]
+    [InlineData("a:b", "a:b")]
+    [InlineData("a*b", "a*b")]
+    [InlineData("a?b", "a?b")]
+    [InlineData("a\"b", "a\"b")]
+    [InlineData("a<b", "a<b")]
+    [InlineData("a>b", "a>b")]
+    [InlineData("a|b", "a|b")]
+    [InlineData("a\tb", "a\tb")]
+    [InlineData("a\0b", "a\0b")]
+    [InlineData("name.", "name.")]
+    [InlineData("name. ", "name.")]
+    [InlineData("CON", "CON")]
+    [InlineData("con", "con")]
+    [InlineData("Nul.txt", "Nul.txt")]
+    [InlineData("COM1.log", "COM1.log")]
+    [InlineData("LPT9", "LPT9")]
+    [InlineData("AUX .txt", "AUX .txt")]
+    [InlineData("  CON  ", "CON")]
+    public void WindowsRulesRejectInvalidNames(string name, string nameInMessage)
+        => Assert.Equal(
+            $"「{nameInMessage}」はファイル名またはフォルダ名として使えません。別の名前を指定してください。",
+            FileNameRules.Validate(name, windowsRules: true));
 
     [Theory]
     [InlineData("a*b?.txt")]
     [InlineData("CON")]
     [InlineData("name.")]
     [InlineData("a|b")]
+    [InlineData("a\\b")]
     public void MacRulesOnlyRejectWhatTheOsRejects(string name)
         => Assert.Null(FileNameRules.Validate(name, windowsRules: false));
 
     [Theory]
-    [InlineData("")]
-    [InlineData(".")]
-    [InlineData("..")]
-    [InlineData("a/b")]
-    [InlineData("a:b")]
-    public void MacRulesRejectSlashColonAndEmpty(string name)
-        => Assert.NotNull(FileNameRules.Validate(name, windowsRules: false));
+    [InlineData("", EmptyMessage)]
+    [InlineData(".", "「.」はファイル名またはフォルダ名として使えません。別の名前を指定してください。")]
+    [InlineData("..", "「..」はファイル名またはフォルダ名として使えません。別の名前を指定してください。")]
+    [InlineData("a/b", "「a/b」はファイル名またはフォルダ名として使えません。別の名前を指定してください。")]
+    [InlineData("a:b", "「a:b」はファイル名またはフォルダ名として使えません。別の名前を指定してください。")]
+    [InlineData("a\0b", "「a\0b」はファイル名またはフォルダ名として使えません。別の名前を指定してください。")]
+    public void MacRulesRejectSlashColonControlCharactersAndEmpty(string name, string expected)
+        => Assert.Equal(expected, FileNameRules.Validate(name, windowsRules: false));
 
     [Fact]
-    public void ErrorMessagesUseFolderWording()
-    {
-        Assert.Contains("フォルダ", FileNameRules.Validate("", windowsRules: true));
-        Assert.Contains("フォルダ", FileNameRules.Validate("a?b", windowsRules: true));
-        Assert.Contains("a?b", FileNameRules.Validate("a?b", windowsRules: true));
-        Assert.Contains("フォルダ", FileNameRules.ExistsMessage("x"));
-    }
+    public void TheExistsMessageNamesTheTakenItem()
+        => Assert.Equal(
+            "「x」というファイルまたはフォルダは、この場所に既にあります。別の名前を指定してください。",
+            FileNameRules.ExistsMessage("x"));
 
     [Fact]
     public void ToFileUriEscapesSpecialCharactersInLocalPaths()
@@ -85,6 +90,12 @@ public sealed class FileNameRulesTests
     public void ToFileUriEscapesNonAsciiAsUtf8()
     {
         Assert.Equal("file:///C:/%E6%97%A5%E6%9C%AC/%E3%83%A1%E3%83%A2.txt", FileNameRules.ToFileUri(@"C:\日本\メモ.txt"));
+    }
+
+    [Fact]
+    public void ToFileUriEscapesACharacterOutsideTheBasicPlaneAsOneFourByteSequence()
+    {
+        Assert.Equal("file:///C:/%F0%9F%98%80.txt", FileNameRules.ToFileUri("C:\\\U0001F600.txt"));
     }
 
     [Fact]
