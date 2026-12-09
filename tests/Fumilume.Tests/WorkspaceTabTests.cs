@@ -393,6 +393,35 @@ public sealed class WorkspaceTabTests
     }
 
     [Fact]
+    public async Task TheEmptyDocumentLeftByClosingTheLastTabIsNotKeptInTheSession()
+    {
+        // 控えると、次回起動でダブルクリックしたファイルの隣に空の「無題」が必ず出てしまう。
+        var viewModel = CreateViewModel();
+
+        await viewModel.Documents.Single().CloseTabCommand.ExecuteAsync(null);
+
+        Assert.Empty(viewModel.CaptureSession().Tabs);
+    }
+
+    [Fact]
+    public void AnUntouchedEmptyDocumentAloneIsNotKeptInTheSession()
+    {
+        var viewModel = CreateViewModel();
+
+        Assert.Empty(viewModel.CaptureSession().Tabs);
+    }
+
+    [Fact]
+    public void AnEmptyDocumentNextToAnotherTabIsStillKeptInTheSession()
+    {
+        var viewModel = CreateViewModel();
+        viewModel.NewDocumentCommand.Execute(null);
+        viewModel.Documents.Last().EditorDocument.Text = "書きかけ";
+
+        Assert.Equal(2, viewModel.CaptureSession().Tabs.Count);
+    }
+
+    [Fact]
     public async Task ClosingOneOfSeveralTabsDoesNotRequestToCloseTheApp()
     {
         var viewModel = CreateViewModel();

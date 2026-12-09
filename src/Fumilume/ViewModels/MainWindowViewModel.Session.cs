@@ -294,8 +294,20 @@ public sealed partial class MainWindowViewModel
         var selectedTabCaptured = false;
         var restoredSelectionIndex = -1;
 
+        // 触られていない空文書しか無い状態（最後のタブを閉じて補充された空文書を含む）は、控えない。
+        // 控えると次回起動で空の「無題」が復元され、ダブルクリックで開いたファイルの隣に必ず出てしまう。
+        // 控えが空でも、起動時の空文書は開いたファイルに押し出されるので、何も開かなければ空文書が 1 枚出る。
+        var loneBlankDocument = Tabs.Count(IsContentTab) == 1
+            ? Tabs.OfType<DocumentViewModel>().FirstOrDefault(IsPristine)
+            : null;
+
         foreach (var tab in Tabs)
         {
+            if (loneBlankDocument is not null && ReferenceEquals(tab, loneBlankDocument))
+            {
+                continue;
+            }
+
             // 復元が全部失敗したときにコンストラクタが残した空文書は、前回タブの代用品にすぎない。
             // 失敗したタブと一緒に保存すると次回起動で空タブが増えるため、控えからは外す。
             if ((_pendingSessionTabs.Count > 0 || _unrestoredSessionTabs.Count > 0) &&
