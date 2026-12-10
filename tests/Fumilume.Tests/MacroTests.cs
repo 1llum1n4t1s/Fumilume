@@ -92,7 +92,7 @@ public sealed class MacroTests
         viewModel.ToggleMacroRecordingCommand.Execute(null);
         viewModel.RecordMacroStep(new MacroStep { Kind = MacroStepKind.InsertTab });
         viewModel.ToggleMacroRecordingCommand.Execute(null);
-        Assert.Equal("TAB", viewModel.RecordedSteps.Single().Describe());
+        Assert.Equal(MacroStepKind.InsertTab, viewModel.RecordedSteps.Single().Kind);
 
         viewModel.Options.ConvertTabsToSpaces = true;
         viewModel.Options.IndentationSize = 2;

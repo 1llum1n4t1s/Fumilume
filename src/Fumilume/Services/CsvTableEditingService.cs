@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -673,14 +674,15 @@ public static class CsvTableEditingService
             return false;
         }
 
-        if (!TryApplyCellValues(
+        // 貼り付け先の全文は最後に 1 回だけ作る。セル数の検証は上で済んでいる。
+        if (!TryBuildCellValueEdits(
             source,
             document,
             values,
             columnEnd,
             materializeEmptyCells: true,
             writeEmptyAsBlank: false,
-            out _,
+            validateResultCellCount: false,
             out var existingEdits,
             cancellationToken))
         {
@@ -1077,15 +1079,51 @@ public static class CsvTableEditingService
         out IReadOnlyList<CsvSourceEdit> sourceEdits,
         CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         editedSource = source;
+        if (!TryBuildCellValueEdits(
+                source,
+                document,
+                values,
+                ensureColumnCount,
+                materializeEmptyCells,
+                writeEmptyAsBlank,
+                validateResultCellCount: true,
+                out sourceEdits,
+                cancellationToken))
+        {
+            return false;
+        }
+
+        if (!TryApplyEdits(source, sourceEdits, out editedSource, cancellationToken))
+        {
+            sourceEdits = [];
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>値の検証と編集一覧の生成だけを行い、編集後の全文は作らない。</summary>
+    private static bool TryBuildCellValueEdits(
+        string source,
+        CsvSourceDocument document,
+        IReadOnlyDictionary<int, Dictionary<int, string>> values,
+        int ensureColumnCount,
+        bool materializeEmptyCells,
+        bool writeEmptyAsBlank,
+        bool validateResultCellCount,
+        out IReadOnlyList<CsvSourceEdit> sourceEdits,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         sourceEdits = [];
         if (ensureColumnCount < 0 || ensureColumnCount > MaximumCellCount)
         {
             return false;
         }
 
-        if (!TryGetResultCellCount(
+        if (validateResultCellCount
+            && !TryGetResultCellCount(
                 document,
                 values,
                 ensureColumnCount,
@@ -1219,11 +1257,6 @@ public static class CsvTableEditingService
             }
 
             edits.Add(new CsvSourceEdit(row.Offset + row.ContentLength, 0, suffix.ToString()));
-        }
-
-        if (!TryApplyEdits(source, edits, out editedSource, cancellationToken))
-        {
-            return false;
         }
 
         sourceEdits = edits;
@@ -1360,9 +1393,13 @@ public static class CsvTableEditingService
         => columnIndex < row.Values.Count ? row.Values[columnIndex] : string.Empty;
 
     internal static string EncodeCsvField(string value)
-        => value.Length == 0 || value.IndexOfAny([',', '"', '\r', '\n']) >= 0
+        => value.Length == 0 || value.AsSpan().IndexOfAny(CsvQuotingCharacters) >= 0
             ? $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\""
             : value;
+
+    // 引用符で囲む必要がある文字。出力側と長さ計算側で同じ集合を参照する。
+    private static readonly SearchValues<char> CsvQuotingCharacters = SearchValues.Create(",\"\r\n");
+    private static readonly SearchValues<char> TsvQuotingCharacters = SearchValues.Create("\t\"\r\n");
 
     private static int GetCsvFieldLength(
         string value,
@@ -1384,7 +1421,7 @@ public static class CsvTableEditingService
             }
 
             var character = value[index];
-            requiresQuotes |= character is ',' or '"' or '\r' or '\n';
+            requiresQuotes |= CsvQuotingCharacters.Contains(character);
             if (character == '"')
             {
                 quoteCount++;
@@ -1424,7 +1461,7 @@ public static class CsvTableEditingService
             }
 
             var character = value[index];
-            requiresQuotes |= character is '\t' or '\r' or '\n' or '"';
+            requiresQuotes |= TsvQuotingCharacters.Contains(character);
             if (character == '"')
             {
                 quoteCount++;
@@ -1587,7 +1624,7 @@ public static class CsvTableEditingService
 
     private static void AppendTsvField(StringBuilder output, string value)
     {
-        if (value.Length > 0 && value.IndexOfAny(['\t', '\r', '\n', '"']) < 0)
+        if (value.Length > 0 && value.AsSpan().IndexOfAny(TsvQuotingCharacters) < 0)
         {
             output.Append(value);
             return;

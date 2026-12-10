@@ -214,11 +214,20 @@ internal static class DocumentEncodingService
 
     private static bool ContainsIso2022JpEscape(ReadOnlySpan<byte> bytes)
     {
-        for (var index = 0; index + 2 < bytes.Length; index++)
+        var offset = 0;
+        while (offset + 2 < bytes.Length)
         {
-            if (bytes[index] != 0x1B)
+            var relative = bytes[offset..].IndexOf((byte)0x1B);
+            if (relative < 0)
             {
-                continue;
+                return false;
+            }
+
+            var index = offset + relative;
+            offset = index + 1;
+            if (index + 2 >= bytes.Length)
+            {
+                return false;
             }
 
             var second = bytes[index + 1];
@@ -285,20 +294,18 @@ internal static class DocumentEncodingService
 
     private static string DetectNewLine(string text)
     {
-        var crlf = text.IndexOf("\r\n", StringComparison.Ordinal);
-        var lf = text.IndexOf('\n');
-        var cr = text.IndexOf('\r');
-
-        if (crlf >= 0 && crlf <= (lf < 0 ? int.MaxValue : lf) && crlf <= (cr < 0 ? int.MaxValue : cr))
+        // 最初に現れる改行文字だけで決まる。CR の直後が LF なら CRLF、単独の CR なら CR。
+        var first = text.AsSpan().IndexOfAny('\r', '\n');
+        if (first < 0)
         {
-            return "\r\n";
+            return Environment.NewLine;
         }
 
-        if (lf >= 0 && (cr < 0 || lf < cr))
+        if (text[first] == '\n')
         {
             return "\n";
         }
 
-        return cr >= 0 ? "\r" : Environment.NewLine;
+        return first + 1 < text.Length && text[first + 1] == '\n' ? "\r\n" : "\r";
     }
 }

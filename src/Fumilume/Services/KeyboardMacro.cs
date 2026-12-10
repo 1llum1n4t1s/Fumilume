@@ -76,45 +76,6 @@ public sealed class MacroStep
     public bool MatchCase { get; set; }
 
     public bool UseRegex { get; set; }
-
-    /// <summary>一覧やツールチップに出す説明。</summary>
-    public string Describe() => Kind switch
-    {
-        MacroStepKind.Command => EditorCommandCatalog.All
-            .FirstOrDefault(command => command.Id == Command)?.Title ?? Command.ToString(),
-        MacroStepKind.InsertText => $"入力 {DescribeText()}",
-        MacroStepKind.InsertNewLine => "改行",
-        MacroStepKind.InsertTab => "TAB",
-        MacroStepKind.Indent => "字下げ",
-        MacroStepKind.Unindent => "字下げを戻す",
-        MacroStepKind.MoveCaret => ExtendSelection ? $"{DescribeMotion()}へ選択" : $"{DescribeMotion()}へ移動",
-        MacroStepKind.DeleteBack => "前を削除",
-        MacroStepKind.DeleteForward => "後ろを削除",
-        MacroStepKind.FindNext => $"次を検索 {DescribeText()}",
-        _ => Kind.ToString(),
-    };
-
-    private string DescribeText()
-    {
-        var shown = Text.Replace("\n", "⏎", StringComparison.Ordinal)
-            .Replace("\t", "⇥", StringComparison.Ordinal);
-        return shown.Length > 20 ? $"「{shown[..20]}…」" : $"「{shown}」";
-    }
-
-    private string DescribeMotion() => Motion switch
-    {
-        MacroMotion.CharacterLeft => "左",
-        MacroMotion.CharacterRight => "右",
-        MacroMotion.WordLeft => "前の単語",
-        MacroMotion.WordRight => "次の単語",
-        MacroMotion.LineUp => "上の行",
-        MacroMotion.LineDown => "下の行",
-        MacroMotion.LineStart => "行頭",
-        MacroMotion.LineEnd => "行末",
-        MacroMotion.DocumentStart => "文書の先頭",
-        MacroMotion.DocumentEnd => "文書の末尾",
-        _ => Motion.ToString(),
-    };
 }
 
 /// <summary>名前を付けて保存したマクロ 1 本。</summary>

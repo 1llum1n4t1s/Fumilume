@@ -11,7 +11,7 @@ public sealed class DocumentFileService : IDocumentFileService
         string path,
         CancellationToken cancellationToken = default)
     {
-        var bytes = await ReadSharedBytesWithRetryAsync(path, cancellationToken);
+        var bytes = await ReadSharedBytesWithRetryAsync(path, cancellationToken).ConfigureAwait(false);
         try
         {
             var content = DocumentEncodingService.Decode(bytes);
@@ -20,8 +20,8 @@ public sealed class DocumentFileService : IDocumentFileService
             {
                 // 末尾が「未完のUTF-8」と「成立する旧来形式」の両方に見える場合は、短時間だけ
                 // 書込みの続きを待つ。変化がなければ最初の判定を採用する。
-                await Task.Delay(DecodeRetryDelayMilliseconds, cancellationToken);
-                var retriedBytes = await ReadSharedBytesWithRetryAsync(path, cancellationToken);
+                await Task.Delay(DecodeRetryDelayMilliseconds, cancellationToken).ConfigureAwait(false);
+                var retriedBytes = await ReadSharedBytesWithRetryAsync(path, cancellationToken).ConfigureAwait(false);
                 return bytes.AsSpan().SequenceEqual(retriedBytes)
                     ? content
                     : DocumentEncodingService.Decode(retriedBytes);
@@ -33,8 +33,8 @@ public sealed class DocumentFileService : IDocumentFileService
         {
             // 追記中のログはマルチバイト文字の途中まで見える瞬間がある。短時間後に内容が
             // 変わった場合だけ再判定し、安定している不正データを無限に読み直さない。
-            await Task.Delay(DecodeRetryDelayMilliseconds, cancellationToken);
-            var retriedBytes = await ReadSharedBytesWithRetryAsync(path, cancellationToken);
+            await Task.Delay(DecodeRetryDelayMilliseconds, cancellationToken).ConfigureAwait(false);
+            var retriedBytes = await ReadSharedBytesWithRetryAsync(path, cancellationToken).ConfigureAwait(false);
             if (bytes.AsSpan().SequenceEqual(retriedBytes))
             {
                 throw;
@@ -52,11 +52,11 @@ public sealed class DocumentFileService : IDocumentFileService
         {
             try
             {
-                return await ReadSharedBytesAsync(path, cancellationToken);
+                return await ReadSharedBytesAsync(path, cancellationToken).ConfigureAwait(false);
             }
             catch (IOException ex) when (attempt < ReadRetryCount && IsSharingViolation(ex))
             {
-                await Task.Delay(20 * (attempt + 1), cancellationToken);
+                await Task.Delay(20 * (attempt + 1), cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -68,9 +68,10 @@ public sealed class DocumentFileService : IDocumentFileService
     {
         cancellationToken.ThrowIfCancellationRequested();
         // 書き込み中のログを読み、ログローテーションによる削除・置換も妨げない。
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete, bufferSize: 4096,
             options: FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using var streamScope = stream.ConfigureAwait(false);
         var length = stream.Length;
         if (length > Array.MaxLength)
         {
@@ -80,7 +81,7 @@ public sealed class DocumentFileService : IDocumentFileService
         // 読み込み開始時の長さまでに限定し、追記が続いても読み終えられるようにする。
         var bytes = new byte[(int)length];
         var count = await stream.ReadAtLeastAsync(bytes, bytes.Length,
-            throwOnEndOfStream: false, cancellationToken);
+            throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);
         if (count < bytes.Length)
         {
             // 読み込み中に切り詰められた場合は、実際に読めた部分だけをデコードする。
@@ -120,9 +121,9 @@ public sealed class DocumentFileService : IDocumentFileService
             {
                 if (preamble.Length > 0)
                 {
-                    await stream.WriteAsync(preamble, cancellationToken);
+                    await stream.WriteAsync(preamble, cancellationToken).ConfigureAwait(false);
                 }
-                await stream.WriteAsync(body, cancellationToken);
+                await stream.WriteAsync(body, cancellationToken).ConfigureAwait(false);
 
                 // 置き換え前にディスクまで送る（電源断で「置き換えは済んだが中身は空」を避ける）。
                 // 設定ファイルと同じ扱いにする。失われて困る度合いは本文のほうが大きい。

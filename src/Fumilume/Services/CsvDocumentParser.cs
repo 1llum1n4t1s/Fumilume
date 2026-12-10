@@ -301,8 +301,9 @@ public static class CsvDocumentParser
 
             if (storeAll || totalRows < MaxPreviewRows)
             {
-                row = [];
-                rowSourceRanges = [];
+                // 行は ToArray で複製済みなので、リストは使い回す。
+                row!.Clear();
+                rowSourceRanges!.Clear();
             }
             else
             {

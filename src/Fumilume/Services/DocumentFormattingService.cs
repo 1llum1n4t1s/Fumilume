@@ -109,7 +109,7 @@ public static class DocumentFormattingService
                 document.RootElement.WriteTo(writer);
             }
 
-            var formatted = Encoding.UTF8.GetString(stream.ToArray());
+            var formatted = Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
             return new(DocumentFormatOutcome.Success, PreserveFinalNewLine(formatted, text, newLine));
         }
         catch (JsonException)
