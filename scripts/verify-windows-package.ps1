@@ -11,26 +11,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# 出力先の安全検査は他のリリーススクリプトと共通の Assert-ReleasePath を使う。
 # Root を空にすると「配下にあること」の判定を省略する（最上位の WorkRoot / RecordRoot 用）。
-# 作業先は呼出元が場所を決め（既定は OS の一時フォルダー）、ここでは特定ドライブへ固定しない。
-# artifacts 名の禁止とリンク拒否は場所と無関係に常に行う。
-function Assert-SafePath([string]$Path, [string]$Root = '') {
-    if (-not [IO.Path]::IsPathFullyQualified($Path)) { throw "絶対パスが必要です: $Path" }
-    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
-    if ($Root) {
-        $boundary = [IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
-        if (-not $full.StartsWith($boundary, [StringComparison]::OrdinalIgnoreCase)) { throw "保存先の範囲外です: $full" }
-    }
-    if (@($full -split '[\\/]' | Where-Object { $_ -ieq 'artifacts' }).Count) { throw "禁止されたフォルダー名です: $full" }
-    $cursor = $full
-    while ($cursor) {
-        if ((Test-Path -LiteralPath $cursor) -and ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw "リンク経由のパスは使用できません: $cursor"
-        }
-        $cursor = Split-Path -Parent $cursor
-    }
-    return $full
-}
+# リポジトリ・.codex 配下の禁止、artifacts 名の禁止、リンク拒否は場所と無関係に常に行う。
+. (Join-Path $PSScriptRoot 'ReleasePath.Common.ps1')
+function Assert-SafePath([string]$Path, [string]$Root = '') { return Assert-ReleasePath $Path $Root }
 
 function Get-FileEvidence([string]$Path) {
     $item = Get-Item -LiteralPath $Path

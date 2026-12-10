@@ -6,8 +6,10 @@ Apple Silicon Mac のログイン済みデスクトップセッションで、�
 
 ```sh
 dotnet restore tests/Fumilume.MacE2E/Fumilume.MacE2E.csproj -p:FumilumeTargetMac=true --locked-mode
-dotnet run --project tests/Fumilume.MacE2E/Fumilume.MacE2E.csproj -c Release -p:FumilumeTargetMac=true --no-restore -- "$PWD/mac-e2e-artifacts"
+dotnet run --project tests/Fumilume.MacE2E/Fumilume.MacE2E.csproj -c Release -p:FumilumeTargetMac=true --no-restore -- "<WORK_ROOT>/mac-e2e"
 ```
+
+`<WORK_ROOT>` はリポジトリ外の作業先（`release-process.md` の `-WorkRoot` と同じ。リポジトリ内に置くと `release-all.ps1` の未追跡検査で配信が止まる）。
 
 Headless を使わず、製品の App、MainWindow、保存コマンド、セッション復元、DocumentFileService、MacPdfRenderer、別プロセスとの single instance 通信を実行する。PDF は通常/90度回転ページのサイズ・色・非対称図形の画面位置を確認する。実 TextArea に KeyDown を流し、Option/Command 付き削除の無操作、Control 付き単語削除（記号/日本語/改行/選択範囲）の実編集とマクロ再生を比較する。物理キー入力やファイル選択ダイアログの操作は含まない。実アプリの Native AOT パッケージ起動は別の配布 smoke 検証で行う。
 
@@ -22,7 +24,7 @@ Headless を使わず、製品の App、MainWindow、保存コマンド、セッ
 署名・パッケージ生成後に、実 Velopack SDK の `SimpleFileSource` から Mac ARM64 チャネルを選び、`CheckForUpdatesAsync` と `DownloadUpdatesAsync` を実行する。
 
 ```sh
-dotnet run --project tests/Fumilume.MacE2E/Fumilume.MacE2E.csproj -c Release -p:FumilumeTargetMac=true --no-restore -- --verify-updates "$PWD/local-release/macos/artifacts" "$PWD/update-e2e-artifacts"
+dotnet run --project tests/Fumilume.MacE2E/Fumilume.MacE2E.csproj -c Release -p:FumilumeTargetMac=true --no-restore -- --verify-updates "<WORK_ROOT>/packages" "<WORK_ROOT>/update-e2e"
 ```
 
 `TestVelopackLocator` で隔離した旧版 1.0.0 のインストール状態を与え、実フィードが選ぶ版・アプリ ID・チャネル・ダウンロードサイズ・SHA256 を生成物と照合する。JSON とダウンロード済み nupkg を成果物へ残す。これは認証やデスクトップを要求せず、Windows でも managed DLL から実行可能。

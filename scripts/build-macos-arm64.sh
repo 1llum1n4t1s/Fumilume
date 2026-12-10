@@ -187,9 +187,10 @@ done < <(find "$bundle" -type f -print0)
 bash scripts/macos/verify-native-launch.sh "$bundle" "$verification/native-launch"
 if [[ "${CI:-}" == true ]]; then
   # CI Mac では実インストール後のアプリも起動して確認する。
-  # この Mac は常設のセルフホスト runner なので、検証で /Applications へ入れたものを残したままにすると
-  # 次回のリリースが「既存のインストールがある」安全確認で止まる（2026-11-14 の v1.0.28 リリース）。
-  # そのため検証後に必ず外す。ただし利用者が自分で入れた Fumilume を誤って消さないよう、
+  # 以前は常設のセルフホスト runner だったため、検証で /Applications へ入れたものを残したままにすると
+  # 次回のリリースが「既存のインストールがある」安全確認で止まった（2026-11-14 の v1.0.28 リリース）。
+  # 現在は GitHub 提供の macos-latest（実行ごとの使い捨て環境）だが、同じ手順をローカルの Mac 実行でも
+  # 使うため、検証後に必ず外す。ただし利用者が自分で入れた Fumilume を誤って消さないよう、
   # 外してよいのは「この CI が入れたと記録したもの」だけにする。記録は PKG のレシート
   # （pkgutil のインストール時刻）と一緒に残し、現在のレシートと一致するときに限り削除する。
   ci_install_marker="${FUMILUME_CI_INSTALL_MARKER:-$HOME/CodexBuild/github-actions/state/fumilume-installed.txt}"
@@ -251,7 +252,7 @@ if [[ "${CI:-}" == true ]]; then
     fi
   fi
   bash scripts/macos/verify-native-launch.sh /Applications/Fumilume.app "$verification/installed-launch"
-  # 検証が済んだら、この CI が入れたインストールを外して常設 Mac を元の状態に戻す。
+  # 検証が済んだら、この CI が入れたインストールを外して Mac を元の状態に戻す。
   remove_ci_installation
 fi
 bash scripts/macos/verify-update-apply.sh "$bundle" "$artifacts" "$verification/update-apply"

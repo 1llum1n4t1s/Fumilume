@@ -4,6 +4,7 @@
 - 外部状態を変えない事前確認は `pwsh -NoProfile -File scripts/release-local.ps1 -PreflightOnly`。署名付きローカル成果物までの確認には `-SkipUpload` を使う。事前確認と本実行には同じ外部の `-WorkRoot` と `-RecordRoot` を明示し、再開も同じ値を使う。
 - 通常の公開は、main の commit に付けた軽量タグ `v<版>` の push で起動する `.github/workflows/release.yml`（Environment `release`、承認待ちなし。`guard` ジョブがタグ・commit・版を検査する）が `scripts/release-all.ps1` を実行して行う。手元から重ねて配信しない。GitHub Release は作らない。
 - `release-all.ps1` は同じHEADのMac CIの成功を確認し、Windows x64/ARM64の署名・検証・アップロードと Mac arm64 の配信を完走させる。`/vava` が監視するのは `release.yml` だけで、`macos-release.yml` は `release-all.ps1` が同じタグを `--ref` にして内部で起動・待機する。
+- CI のランナーは windows-2025。署名用アカウントはローカルが資格情報マネージャー、CI が Environment の Secrets で、Cloudflare 認証情報とともにリポジトリ外に置く。
 - Windows の署名は Sigilune（`scripts/Sigilune.Common.ps1`）で、CI は `SIGILUNE_EMAIL` / `SIGILUNE_TOTP_URI` / `CLOUDFLARE_API_TOKEN` を Environment の Secrets から受け取る。Mac は `macos-latest` で Native AOT・署名・公証・E2E を行い、証明書は Secrets から一時キーチェーンへ取り込む。
 - Windowsのpack・署名後は `release-local.ps1` が `scripts/verify-windows-package.ps1` を自動実行する（`-SkipUpload` でも同じ）。失敗時は公開へ進めない。検証対象と記録は DESIGN.md の「更新と配布」を参照し、静的検証の成功を配布物の起動・画面操作の確認として扱わない。
 - 出荷判定は、Windowsが `release-local.ps1` の署名・配布物検証、Macが `macos-release.yml` のNative AOT・署名・公証・E2E成功とR2アップロード成功。
@@ -21,6 +22,7 @@ R2 配布は PowerShell 7.2 以降と同梱の `scripts/R2Distribution.Common.ps
 - ローカルの検証・再開は事前確認（Sigilune のクラウドログインを含む）を行い、失敗時は「リリースの事前確認に失敗しました。Sigilune の登録（sigilune status）、ネットワーク、Cloudflare 認証の状態を確認してください」と案内し、ログインを自動再試行しない。
 
 ```powershell
-pwsh -NoProfile -File scripts/release-local.ps1 -PreflightOnly
-if ($LASTEXITCODE -eq 0) { pwsh -NoProfile -File scripts/release-local.ps1 -SkipUpload } else { throw 'リリースの事前確認に失敗しました。Sigilune の登録（sigilune status）、ネットワーク、Cloudflare 認証の状態を確認してください' }
+$work = '<外部の WorkRoot>'; $record = '<外部の RecordRoot>'
+pwsh -NoProfile -File scripts/release-local.ps1 -PreflightOnly -WorkRoot $work -RecordRoot $record
+if ($LASTEXITCODE -eq 0) { pwsh -NoProfile -File scripts/release-local.ps1 -SkipUpload -WorkRoot $work -RecordRoot $record } else { throw 'リリースの事前確認に失敗しました。Sigilune の登録（sigilune status）、ネットワーク、Cloudflare 認証の状態を確認してください' }
 ```

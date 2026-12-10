@@ -14,7 +14,7 @@ macOS の通常終了では、Cocoa が管理コードの `finally` より先に
 
 ## Windows配布
 
-`scripts/release-local.ps1` が x64 / ARM64 を順番にNative AOT発行し、コード署名、Velopackパッケージ化、R2アップロード、固定URLのキャッシュパージを行います。署名は Sigilune（Certum SimplySign のクラウド鍵を signtool `/dlib` で使う CLI）で行い、SimplySign Desktop は使いません。通常の公開は `.github/workflows/release.yml`（main の commit に付けた軽量タグ `v<版>` の push で起動、`guard` ジョブがタグ・commit・版を検査、windows-2025、Environment `release`、承認待ちなし）が `scripts/release-all.ps1` を実行し、Secrets は Environment の `SIGILUNE_EMAIL` / `SIGILUNE_TOTP_URI` / `CLOUDFLARE_API_TOKEN` だけを環境変数で渡します。ローカル実行は検証と再開に使います。署名用アカウント（ローカルは資格情報マネージャー、CIはEnvironmentのSecrets）とCloudflare認証情報はリポジトリ外に置きます。
+`scripts/release-local.ps1` が x64 / ARM64 を順番にNative AOT発行し、コード署名、Velopackパッケージ化、R2アップロード、固定URLのキャッシュパージを行います。署名は Sigilune（Certum SimplySign のクラウド鍵を signtool `/dlib` で使う CLI）で行い、SimplySign Desktop は使いません。通常の公開は軽量タグ `v<版>` の push で起動する `.github/workflows/release.yml` が `scripts/release-all.ps1` を実行して行い、ローカル実行は検証と再開に使います。署名用アカウントとCloudflare認証情報はリポジトリ外に置きます。起動条件・`guard`・Environment・Secrets の運用は [リリース手順](../agents/release-process.md) を正本とします。
 
 ## 配布物検証
 
@@ -32,4 +32,4 @@ macOS の通常終了では、Cocoa が管理コードの `finally` より先に
 
 ## 通常のCI
 
-`.github/workflows/dependency-validation.yml` は main への push・全 PR・Dependabot・手動で、GitHub提供ランナー上のWindows単体テストとmacOS向けE2Eプロジェクトのビルドを行います。NuGetパッケージは lockfile・csproj・`global.json` 等のハッシュをキーにキャッシュし、保存は main のときだけ、タグと `release/` ブランチでは復元しません。同時実行の取消は PR 単位だけで、main への push の実行は後続の push で取り消しません。
+`.github/workflows/dependency-validation.yml` が GitHub提供ランナー上でWindows単体テストとmacOS向けE2Eプロジェクトのビルドを行います。トリガー・キャッシュ・同時実行の取消の規則は [CI と Dependabot](../agents/ci-workflows.md) を正本とします。

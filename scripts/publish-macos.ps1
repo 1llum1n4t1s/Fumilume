@@ -3,23 +3,13 @@ param([Parameter(Mandatory)][string]$ArtifactsPath, [string]$WorkRoot, [string]$
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'R2Distribution.Common.ps1')
-$repoRoot = Split-Path -Parent $PSScriptRoot
-# 出力先の安全検査（Assert-ReleasePath）は 3 つのリリーススクリプトで共通の実装を使う。
+# 出力先の安全検査（Assert-ReleasePath）は 配布スクリプト共通の実装を使う。
 . (Join-Path $PSScriptRoot 'ReleasePath.Common.ps1')
-$releaseTaskId = 'release-' + [Guid]::NewGuid().ToString('N')
-# 既定の作業先・記録先は OS の一時フォルダー（[IO.Path]::GetTempPath()）配下に置く。
-# C ドライブになっても構わない。明示指定の -WorkRoot / -RecordRoot は場所を問わず、
-# Assert-ReleasePath の場所に依存しない安全検査（リポジトリ外・リンク拒否など）だけを通す。
-$tempReleaseRoot = Join-Path ([IO.Path]::GetTempPath()) 'Fumilume'
-$recordReleaseRoot = Join-Path ([IO.Path]::GetTempPath()) 'TaskArtifacts\Fumilume'
-if (-not $WorkRoot) { $WorkRoot = Join-Path $tempReleaseRoot $releaseTaskId }
-if (-not $RecordRoot) { $RecordRoot = Join-Path $recordReleaseRoot $releaseTaskId }
-$WorkRoot = Assert-ReleasePath $WorkRoot
-$RecordRoot = Assert-ReleasePath $RecordRoot
-Write-Host "作業先: $WorkRoot"
-Write-Host "再開・清掃記録: $RecordRoot (再開時も同じ -WorkRoot / -RecordRoot を指定)"
+$roots = Resolve-ReleaseRoots $WorkRoot $RecordRoot
+$WorkRoot = $roots.WorkRoot
+$RecordRoot = $roots.RecordRoot
 $artifacts = Assert-ReleasePath ((Resolve-Path -LiteralPath $ArtifactsPath).Path) $WorkRoot
-$version = ([xml](Get-Content (Join-Path $repoRoot 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
+$version = Get-ReleaseVersion
 $baseUrl = 'https://fumilume.kagayoi.com'
 $bucket = 'fumilume-updates'
 $manifestName = 'releases.osx-arm64.json'

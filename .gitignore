@@ -7,4 +7,3 @@ local-macos-build/
 .vs/
 *.user
 *.suo
-.wrangler/

@@ -11,7 +11,7 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <AssemblyTitle>Fumilume</AssemblyTitle>
-    <AssemblyDescription>垂直タブ型テキストエディタ</AssemblyDescription>
+    <AssemblyDescription>横タブで文書を行き来できるテキストエディタ</AssemblyDescription>
     <Company>Kagayoi</Company>
     <AssemblyProduct>Fumilume</AssemblyProduct>
     <Copyright>Copyright © 2026 Kagayoi</Copyright>
