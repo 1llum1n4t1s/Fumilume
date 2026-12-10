@@ -119,6 +119,36 @@ public sealed class HeadlessAppCollection : ICollectionFixture<HeadlessAppFixtur
     public const string Name = "avalonia-headless";
 }
 
+/// <summary>
+/// テストプロセス全体の既定の置き場。個別に <see cref="TemporaryStorage"/> を使わないテストや、
+/// 隔離を外したあとに遅れて走る保存（ウィンドウを閉じたときの位置保存など）が、
+/// 実ユーザーの settings.json（「起動時に更新を確認する」など）を上書きしないための安全網。
+/// </summary>
+internal static class DefaultTestStorage
+{
+    internal static string Path { get; } = System.IO.Path.Combine(
+        System.IO.Path.GetTempPath(),
+        $"fumilume-tests-default-{Guid.NewGuid():N}");
+
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Isolate()
+    {
+        System.IO.Directory.CreateDirectory(Path);
+        AppStoragePaths.OverrideDirectory(Path);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try
+            {
+                System.IO.Directory.Delete(Path, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 終了時の後始末の失敗は無視する。
+            }
+        };
+    }
+}
+
 /// <summary>設定の読み書きを一時ディレクトリへ隔離する。実ユーザーの settings.json を壊さないため。</summary>
 public sealed class TemporaryStorage : IDisposable
 {
@@ -136,7 +166,8 @@ public sealed class TemporaryStorage : IDisposable
 
     public void Dispose()
     {
-        AppStoragePaths.OverrideDirectory(null);
+        // null（実ユーザーの置き場）へ戻さず、プロセス既定の隔離先へ戻す。
+        AppStoragePaths.OverrideDirectory(DefaultTestStorage.Path);
         try
         {
             System.IO.Directory.Delete(Path, recursive: true);
