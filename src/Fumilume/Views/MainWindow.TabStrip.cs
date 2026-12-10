@@ -239,9 +239,22 @@ public sealed partial class MainWindow
         {
             ApplyTabClasses(tabList, item, e.Index);
             _tabMotion?.OnContainerPrepared(item, tabList.Items[e.Index]);
-            Dispatcher.UIThread.Post(UpdateTabEdgeCut, DispatcherPriority.Background);
+            if (_tabEdgeCutPending)
+            {
+                return;
+            }
+
+            // タブを何枚も一度に用意しても、全タブを走査する更新は 1 回にまとめる。
+            _tabEdgeCutPending = true;
+            Dispatcher.UIThread.Post(() =>
+            {
+                _tabEdgeCutPending = false;
+                UpdateTabEdgeCut();
+            }, DispatcherPriority.Background);
         }
     }
+
+    private bool _tabEdgeCutPending;
 
     private void TabList_ContainerIndexChanged(object? sender, ContainerIndexChangedEventArgs e)
     {

@@ -2,7 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ae="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
         xmlns:aer="clr-namespace:AvaloniaEdit.Rendering;assembly=AvaloniaEdit"
-        xmlns:v="using:Fumilume.Views">
+        xmlns:v="using:Fumilume.Views"
+        xmlns:vm="using:Fumilume.ViewModels">
     <!-- メインウィンドウの見た目。MainWindow.axaml には構造だけを残し、体裁はここへ集約する。 -->
 
     <Styles.Resources>
@@ -129,8 +130,6 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
-        <Setter Property="HorizontalContentAlignment" Value="Center" />
-        <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="Template">
             <ControlTemplate>
                 <Panel Background="Transparent">
@@ -224,8 +223,6 @@
         <Setter Property="FontFamily" Value="fonts:Fumilume#FluentSystemIcons-Regular" />
         <Setter Property="FontSize" Value="16" />
         <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
-        <Setter Property="HorizontalContentAlignment" Value="Center" />
-        <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
     <Style Selector="Button.panelswitch:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource HoverBg}" />
@@ -294,8 +291,6 @@
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="CornerRadius" Value="9" />
         <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
-        <Setter Property="HorizontalContentAlignment" Value="Center" />
-        <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
     <Style Selector="Button.tabclose:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.tabclose:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource TabCloseHoverBg}" />
@@ -411,5 +406,25 @@
     <Style Selector="aer|TextView">
         <Setter Property="LinkTextForegroundBrush" Value="{DynamicResource EditorLinkForeground}" />
         <Setter Property="LinkTextUnderline" Value="True" />
+    </Style>
+
+    <!-- エクスプローラーとフォルダツリーの TreeView（Classes="foldertree"）。ノードのテンプレートは
+         MainWindow.axaml の FolderNodeTemplate。選択行は一覧の左右端へ張り付かせず、他の面と同じ角丸の面にする。 -->
+    <Style Selector="TreeView.foldertree TreeViewItem" x:DataType="vm:FolderTreeNode">
+        <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+        <Setter Property="MinHeight" Value="24" />
+    </Style>
+    <Style Selector="TreeView.foldertree TreeViewItem /template/ Border#PART_LayoutRoot">
+        <Setter Property="Margin" Value="6,1" />
+        <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="TreeView.foldertree TreeViewItem:selected /template/ Border#PART_LayoutRoot, TreeView.foldertree TreeViewItem:selected:pointerover /template/ Border#PART_LayoutRoot, TreeView.foldertree TreeViewItem:selected:focus /template/ Border#PART_LayoutRoot, TreeView.foldertree TreeViewItem:selected:focus:pointerover /template/ Border#PART_LayoutRoot">
+        <Setter Property="Background" Value="{DynamicResource SettingsNavSelected}" />
+    </Style>
+    <Style Selector="TreeView.foldertree TreeViewItem /template/ ContentPresenter#PART_HeaderPresenter TextBlock.icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+    </Style>
+    <Style Selector="TreeView.foldertree TreeViewItem:selected /template/ ContentPresenter#PART_HeaderPresenter TextBlock.icon">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
 </Styles>

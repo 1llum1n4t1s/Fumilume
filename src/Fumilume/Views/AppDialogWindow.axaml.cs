@@ -32,9 +32,7 @@ public sealed partial class AppDialogWindow : Window
 
         ConfigurePlatformWindowChrome();
         RoundedClip.Attach(this.FindControl<Border>("DialogSurface"));
-        TransparencyLevelHint = useAcrylic
-            ? [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.None]
-            : [WindowTransparencyLevel.None];
+        WindowBackdrop.SetTransparencyHint(this, useAcrylic);
         UpdateBackdropLayers();
     }
 
@@ -89,17 +87,7 @@ public sealed partial class AppDialogWindow : Window
         }
     }
 
-    private void UpdateBackdropLayers()
-    {
-        var acrylicActive = _useAcrylic
-            && ActualTransparencyLevel == WindowTransparencyLevel.AcrylicBlur;
-        var acrylic = this.FindControl<ExperimentalAcrylicBorder>("AcrylicLayer");
-        var scrim = this.FindControl<Border>("AcrylicScrim");
-        var fallback = this.FindControl<Border>("FallbackLayer");
-        if (acrylic is not null) acrylic.IsVisible = acrylicActive;
-        if (scrim is not null) scrim.IsVisible = acrylicActive;
-        if (fallback is not null) fallback.IsVisible = !acrylicActive;
-    }
+    private void UpdateBackdropLayers() => WindowBackdrop.UpdateLayers(this, _useAcrylic);
 
     private void TitleBar_PointerPressed(object? sender, PointerPressedEventArgs args)
     {

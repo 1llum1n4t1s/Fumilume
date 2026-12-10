@@ -7,6 +7,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
@@ -1641,6 +1642,11 @@ public sealed class CsvPreview : UserControl
             _cellContentStale = false;
         }
 
+        // メニューの項目は選択状態に依存しないため、セル・見出しで共有し画面に出るたびに作り直さない。
+        private ContextMenu? _cellMenu;
+        private ContextMenu? _columnHeaderMenu;
+        private ContextMenu? _rowHeaderMenu;
+
         private Border CreateCell(int selectedRow, int selectedColumn)
         {
             var text = new SelectableTextBlock
@@ -1654,7 +1660,7 @@ public sealed class CsvPreview : UserControl
             {
                 Background = Brushes.Transparent, Focusable = true,
                 Padding = new Thickness(6, 4, 6, 0), Child = text,
-                ContextMenu = CreateCellMenu(),
+                ContextMenu = _cellMenu ??= CreateCellMenu(),
             };
             AutomationProperties.SetName(cell, $"{GetColumnName(selectedColumn)}{selectedRow + 1}");
             cell.AddHandler(PointerPressedEvent,
@@ -1695,7 +1701,9 @@ public sealed class CsvPreview : UserControl
             {
                 Background = Brushes.Transparent,
                 Focusable = true,
-                ContextMenu = CreateHeaderMenu(kind),
+                ContextMenu = kind == CsvSelectionKind.Columns
+                    ? _columnHeaderMenu ??= CreateHeaderMenu(kind)
+                    : _rowHeaderMenu ??= CreateHeaderMenu(kind),
             };
             AutomationProperties.SetName(header, kind == CsvSelectionKind.Columns
                 ? $"CsvColumnHeader:{GetColumnName(index)}"
@@ -2007,9 +2015,22 @@ public sealed class CsvPreview : UserControl
             if (_drawingSurface.TryFindResource(key, ActualThemeVariant, out var value))
             {
                 if (value is IBrush brush) return brush;
-                if (value is Color color) return new SolidColorBrush(color, 0.35);
+                if (value is Color color) return SolidBrushFor(color, 0.35);
             }
-            return new SolidColorBrush(fallback);
+            return SolidBrushFor(fallback, 1);
+        }
+
+        // 描画のたびに作り直さないよう、色と不透明度ごとに不変ブラシを再利用する。テーマ切替で色が変われば別の鍵で引く。
+        private readonly Dictionary<(Color Color, double Opacity), IBrush> _solidBrushes = [];
+
+        private IBrush SolidBrushFor(Color color, double opacity)
+        {
+            if (!_solidBrushes.TryGetValue((color, opacity), out var brush))
+            {
+                brush = new ImmutableSolidColorBrush(color, opacity);
+                _solidBrushes.Add((color, opacity), brush);
+            }
+            return brush;
         }
 
         private (int FirstColumn, int LastColumn, int FirstRow, int LastRow) GetVisibleRange()

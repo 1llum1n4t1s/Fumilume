@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
@@ -30,6 +31,10 @@ internal sealed class BracketHighlighter
         Color.Parse("#0184BC"),
         Color.Parse("#50A14F"),
     ];
+
+    private static readonly IBrush[] DarkBrushes = CreateBrushes(DarkColors);
+
+    private static readonly IBrush[] LightBrushes = CreateBrushes(LightColors);
 
     private readonly TextEditor _editor;
     private readonly BracketColorizer _colorizer;
@@ -101,6 +106,12 @@ internal sealed class BracketHighlighter
     private BracketAnalysis AnalysisFor(TextDocument document)
     {
         var language = _enabled ? BracketPairService.LanguageFor(_filePath) : BracketLanguage.None;
+        if (language == BracketLanguage.None)
+        {
+            // Analyze は言語なしなら空を返す。全文文字列を作らずに同じ結果を返す。
+            return BracketAnalysis.Empty;
+        }
+
         var version = document.Version;
         if (ReferenceEquals(document, _cachedDocument)
             && ReferenceEquals(version, _cachedVersion)
@@ -116,12 +127,15 @@ internal sealed class BracketHighlighter
         return _cachedAnalysis;
     }
 
+    private static IBrush[] CreateBrushes(Color[] colors)
+        => [.. colors.Select(color => (IBrush)new ImmutableSolidColorBrush(color))];
+
     private IBrush BrushForDepth(int depth)
     {
-        var colors = _editor.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark
-            ? DarkColors
-            : LightColors;
-        return new SolidColorBrush(colors[depth % colors.Length]);
+        var brushes = _editor.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark
+            ? DarkBrushes
+            : LightBrushes;
+        return brushes[depth % brushes.Length];
     }
 
     private sealed class BracketColorizer(BracketHighlighter owner) : DocumentColorizingTransformer

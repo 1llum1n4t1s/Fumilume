@@ -22,8 +22,6 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
-        <Setter Property="HorizontalContentAlignment" Value="Center" />
-        <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
     <!-- Fluent の既定テンプレートはホバー面を Button 本体ではなく ContentPresenter へ直接塗るため、
          ホバー色はテンプレート内を狙って上書きする。 -->
