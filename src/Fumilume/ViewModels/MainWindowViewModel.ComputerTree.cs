@@ -68,40 +68,14 @@ public sealed partial class MainWindowViewModel
         catch (OperationCanceledException) { }
     }
 
-    private async Task LoadComputerNodeAsync(FolderTreeNode node, long generation, bool refresh = false)
-    {
-        if (node.LoadingTask is { IsCompleted: false } loading)
-        {
-            await loading;
-            if (!refresh) return;
-        }
-        if (!node.CanExpand || (node.IsLoaded && !refresh) || _folderDisposed
-            || generation != _computerGeneration) return;
-        var task = LoadComputerNodeCoreAsync(node, generation, refresh);
-        node.LoadingTask = task;
-        await task;
-    }
+    private TreeLoader? _computerLoader;
 
-    private async Task LoadComputerNodeCoreAsync(FolderTreeNode node, long generation, bool refresh)
-    {
-        node.IsLoading = true;
-        var version = ++node.LoadVersion;
-        try
-        {
-            var listing = await _folderTreeService.ListAsync(node.FullPath, _computerLifetime.Token, hideSystem: true);
-            if (generation != _computerGeneration || version != node.LoadVersion || _folderDisposed) return;
-            var next = MergeNodes(node.Children, listing.Entries, CreateComputerNode);
-            node.ErrorMessage = listing.ErrorMessage;
-            node.IsLoaded = true;
-            if (refresh)
-            {
-                foreach (var child in next.Where(child => child.IsLoaded || child.IsExpanded))
-                    await LoadComputerNodeAsync(child, generation, refresh: true);
-            }
-        }
-        catch (OperationCanceledException) { }
-        finally { if (version == node.LoadVersion) node.IsLoading = false; }
-    }
+    /// <summary>PC 全体のツリー。システム項目を隠し、一覧エラーはノードにだけ持たせる（ステータスへは出さない）。</summary>
+    private TreeLoader ComputerLoader => _computerLoader ??= new(
+        () => _computerGeneration, () => _computerLifetime.Token, HideSystem: true, ReportListError: false, CreateComputerNode);
+
+    private Task LoadComputerNodeAsync(FolderTreeNode node, long generation, bool refresh = false)
+        => LoadTreeNodeAsync(ComputerLoader, node, generation, refresh);
 
     private Task RefreshComputerTreeAsync()
     {
@@ -154,16 +128,9 @@ public sealed partial class MainWindowViewModel
             if (node is null) return;
             var segments = Path.GetRelativePath(rootPath, fullPath)
                 .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
-            foreach (var segment in segments)
-            {
-                await LoadComputerNodeAsync(node, generation);
-                if (generation != _computerGeneration || revealGeneration != _computerRevealGeneration || _folderDisposed) return;
-                var child = node.Children.FirstOrDefault(item => string.Equals(item.Name, segment, StringComparison.OrdinalIgnoreCase));
-                if (child is null) return;
-                node.IsExpanded = true;
-                node = child;
-            }
-            SelectedComputerNode = node;
+            var target = await WalkToNodeAsync(ComputerLoader, node, segments, generation,
+                () => generation != _computerGeneration || revealGeneration != _computerRevealGeneration || _folderDisposed);
+            if (target is not null) SelectedComputerNode = target;
         }
         catch (Exception ex) when (FolderTreeService.IsFileSystemError(ex)) { }
     }

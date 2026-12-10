@@ -337,12 +337,14 @@ public sealed class AppOptionsViewModel : ObservableObject
         _settings.GrepIncludeSubfolders = query.IncludeSubfolders;
 
         // 大文字小文字と正規表現は 1 ファイル内の検索と同じ設定を使う（別々に覚えると食い違う）。
-        SearchMatchCase = query.MatchCase;
-        SearchUseRegex = query.UseRegex;
+        // 保存は最後に 1 回だけ行う（設定 1 件ごとの保存は fsync を伴う）。
+        SetOption(_settings.SearchMatchCase, query.MatchCase, v => _settings.SearchMatchCase = v,
+            persist: false, propertyName: nameof(SearchMatchCase));
+        SetOption(_settings.SearchUseRegex, query.UseRegex, v => _settings.SearchUseRegex = v,
+            persist: false, propertyName: nameof(SearchUseRegex));
         Persist();
     }
 
-    /// <summary>ビュー側（ウィンドウ位置の保存など）が設定を直接書き換えたあとの保存経路。</summary>
     // ===== 左サイドのパネル =====
 
     /// <summary>前回開いていた左パネル。設定タブには出さず、操作した結果だけを覚える。</summary>
@@ -378,9 +380,15 @@ public sealed class AppOptionsViewModel : ObservableObject
         Persist();
     }
 
+    /// <summary>ビュー側（ウィンドウ位置の保存など）が設定を直接書き換えたあとの保存経路。</summary>
     public void Persist() => SettingsService.Save(_settings);
 
-    private bool SetOption<T>(T current, T value, Action<T> assign, [System.Runtime.CompilerServices.CallerMemberName] string? propertyName = null)
+    private bool SetOption<T>(
+        T current,
+        T value,
+        Action<T> assign,
+        bool persist = true,
+        [System.Runtime.CompilerServices.CallerMemberName] string? propertyName = null)
     {
         if (EqualityComparer<T>.Default.Equals(current, value))
         {
@@ -389,7 +397,11 @@ public sealed class AppOptionsViewModel : ObservableObject
 
         assign(value);
         OnPropertyChanged(propertyName);
-        Persist();
+        if (persist)
+        {
+            Persist();
+        }
+
         return true;
     }
 

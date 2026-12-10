@@ -118,10 +118,7 @@ public sealed partial class MainWindowViewModel
                 "CollapseFolders" => CollapseFoldersCommand,
                 _ => RevealFileInFolderCommand,
             };
-            var gesture = OperatingSystem.IsMacOS()
-                ? CommandPaletteEntry.ToMacGesture(definition.Gesture)
-                : definition.Gesture;
-            yield return Entry(definition.Category, definition.Title, gesture, async () =>
+            yield return Entry(definition.Category, definition.Title, PlatformGesture(definition.Gesture), async () =>
             {
                 if (command is IAsyncRelayCommand asyncCommand) await asyncCommand.ExecuteAsync(null);
                 else command.Execute(null);
@@ -188,10 +185,7 @@ public sealed partial class MainWindowViewModel
                 if (definition.Id == "CopyPdfSelection"
                         ? !pdf.HasTextSelection
                         : pdf.CurrentTextPage is not { Characters.Count: > 0 }) continue;
-                var gesture = OperatingSystem.IsMacOS()
-                    ? CommandPaletteEntry.ToMacGesture(definition.Gesture)
-                    : definition.Gesture;
-                yield return Entry(definition.Category, definition.Title, gesture,
+                yield return Entry(definition.Category, definition.Title, PlatformGesture(definition.Gesture),
                     () =>
                     {
                         if (definition.Id == "CopyPdfSelection") return CopyPdfSelectionAsync();
@@ -244,6 +238,10 @@ public sealed partial class MainWindowViewModel
 
     private static CommandPaletteEntry Entry(string category, string title, string? gesture, Func<Task> run)
         => new(category, title, gesture, run);
+
+    /// <summary>カタログの Windows 表記のキーを、macOS では ⌘ などの表記へ直す。</summary>
+    private static string? PlatformGesture(string? gesture)
+        => OperatingSystem.IsMacOS() ? CommandPaletteEntry.ToMacGesture(gesture) : gesture;
 
     private static string PrimaryShortcut(string key)
         => OperatingSystem.IsMacOS() ? $"⌘{key}" : $"Ctrl+{key}";
@@ -539,18 +537,7 @@ public sealed partial class MainWindowViewModel
     {
         var source = document.Text;
         using var cancellation = new CancellationTokenSource();
-        void CancelOnChange(object? sender, PropertyChangedEventArgs args)
-        {
-            if ((ReferenceEquals(sender, document)
-                 && args.PropertyName is nameof(DocumentViewModel.Text) or nameof(DocumentViewModel.NewLine) or nameof(DocumentViewModel.FilePath))
-                || (ReferenceEquals(sender, this) && args.PropertyName == nameof(SelectedTab)
-                    && !ReferenceEquals(SelectedDocument, document)))
-            {
-                cancellation.Cancel();
-            }
-        }
-        document.PropertyChanged += CancelOnChange;
-        PropertyChanged += CancelOnChange;
+        using var watch = CancelCsvEditOnChange(document, cancellation);
         try
         {
             var answer = await _dialogs.PromptTextAsync("CSVのソート",
@@ -582,11 +569,36 @@ public sealed partial class MainWindowViewModel
                 StatusMessage = "CSVが変更されたためソートを中止しました";
             }
         }
-        finally
+    }
+
+    /// <summary>
+    /// 準備中の CSV 編集を、文書の本文・改行・パスが変わったとき、または選択タブが文書から離れたときに中止する購読。
+    /// 破棄すると購読を解く。
+    /// </summary>
+    private IDisposable CancelCsvEditOnChange(DocumentViewModel document, CancellationTokenSource cancellation)
+    {
+        void OnChanged(object? sender, PropertyChangedEventArgs args)
         {
-            document.PropertyChanged -= CancelOnChange;
-            PropertyChanged -= CancelOnChange;
+            if ((ReferenceEquals(sender, document)
+                 && args.PropertyName is nameof(DocumentViewModel.Text) or nameof(DocumentViewModel.NewLine) or nameof(DocumentViewModel.FilePath))
+                || (ReferenceEquals(sender, this) && args.PropertyName == nameof(SelectedTab)
+                    && !ReferenceEquals(SelectedDocument, document)))
+            {
+                cancellation.Cancel();
+            }
         }
+        document.PropertyChanged += OnChanged;
+        PropertyChanged += OnChanged;
+        return new CsvEditWatch(() =>
+        {
+            document.PropertyChanged -= OnChanged;
+            PropertyChanged -= OnChanged;
+        });
+    }
+
+    private sealed class CsvEditWatch(Action unsubscribe) : IDisposable
+    {
+        public void Dispose() => unsubscribe();
     }
 
     private async Task<bool> AppendCsvDimensionAsync(DocumentViewModel document, bool rows, object? macroGroup)
@@ -600,22 +612,6 @@ public sealed partial class MainWindowViewModel
         }
 
         using var cancellation = new CancellationTokenSource();
-        void CancelOnDocumentChange(object? sender, PropertyChangedEventArgs args)
-        {
-            if (args.PropertyName is nameof(DocumentViewModel.Text) or nameof(DocumentViewModel.NewLine)
-                or nameof(DocumentViewModel.FilePath))
-            {
-                cancellation.Cancel();
-            }
-        }
-        void CancelOnTabChange(object? sender, PropertyChangedEventArgs args)
-        {
-            if (args.PropertyName == nameof(SelectedTab) && !ReferenceEquals(SelectedDocument, document))
-            {
-                cancellation.Cancel();
-            }
-        }
-
         CsvDocument table;
         CsvPreparedEdit? prepared;
         var undoStack = document.EditorDocument.UndoStack;
@@ -624,8 +620,7 @@ public sealed partial class MainWindowViewModel
         {
             undoStack.EndUndoGroup();
         }
-        document.PropertyChanged += CancelOnDocumentChange;
-        PropertyChanged += CancelOnTabChange;
+        var watch = CancelCsvEditOnChange(document, cancellation);
         try
         {
             if (!document.TryGetCsvPreview(source, out table))
@@ -655,8 +650,8 @@ public sealed partial class MainWindowViewModel
         }
         finally
         {
-            document.PropertyChanged -= CancelOnDocumentChange;
-            PropertyChanged -= CancelOnTabChange;
+            // 購読を解いてから、マクロのグループを元へ戻す。
+            watch.Dispose();
             if (macroGroup is not null)
             {
                 if (ReferenceEquals(undoStack.LastGroupDescriptor, macroGroup))

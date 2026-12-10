@@ -151,11 +151,11 @@ public sealed partial class DocumentViewModel
 
     /// <summary>各行の先頭へ字下げを差し込む（sakura の F_INDENT_TAB / F_INDENT_SPACE 相当）。</summary>
     public void IndentLines(string indent)
-        => TransformSelectedLines(text => MapLines(text, line => indent + line));
+        => TransformSelectedLines(text => DocumentNewLines.TransformLines(text, line => indent + line));
 
     /// <summary>各行の先頭から字下げを 1 段はがす（逆インデント）。</summary>
     public void UnindentLines(string indent, int tabWidth = 4)
-        => TransformSelectedLines(text => MapLines(text, line => Unindent(line, indent, tabWidth)));
+        => TransformSelectedLines(text => DocumentNewLines.TransformLines(text, line => Unindent(line, indent, tabWidth)));
 
     /// <summary>カーソルから行頭までを消す（sakura の F_LineDeleteToStart 相当）。</summary>
     public void DeleteToLineStart()
@@ -615,10 +615,6 @@ public sealed partial class DocumentViewModel
             _ => EditorDocument.GetText(first.Offset + first.Length, first.DelimiterLength),
         };
     }
-
-    /// <summary>末尾の改行を保ったまま、各行へ変換を当てる。</summary>
-    private static string MapLines(string text, Func<string, string> transform)
-        => DocumentNewLines.TransformLines(text, transform);
 
     private static string Unindent(string line, string indent, int tabWidth)
     {

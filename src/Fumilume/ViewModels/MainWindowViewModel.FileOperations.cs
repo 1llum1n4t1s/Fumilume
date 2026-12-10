@@ -581,8 +581,7 @@ public sealed partial class MainWindowViewModel
     {
         if (document.IsModified)
         {
-            document.MarkMissingOnDisk();
-            StatusMessage = $"{document.DisplayName} はディスク上から削除されました（編集中の内容は保持しています）";
+            MarkDocumentMissing(document);
         }
         else
         {

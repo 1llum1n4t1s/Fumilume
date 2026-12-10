@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -110,6 +111,17 @@ public sealed class SessionTabState
     /// <summary>控え本文を読めなかった理由。JSONには保存せず、今回の復元判断だけに使う。</summary>
     [JsonIgnore]
     internal SessionBufferReadStatus BufferReadStatus { get; set; }
+
+    /// <summary>
+    /// 全項目を複製する。項目が増えても複製し忘れないよう <see cref="object.MemberwiseClone"/> で写し、
+    /// 参照型の <see cref="Bookmarks"/> だけは別のリストにして、可変状態を共有しない。
+    /// </summary>
+    internal SessionTabState Clone()
+    {
+        var clone = (SessionTabState)MemberwiseClone();
+        clone.Bookmarks = Bookmarks is null ? [] : [.. Bookmarks];
+        return clone;
+    }
 }
 
 internal enum SessionBufferReadStatus
@@ -229,7 +241,10 @@ public static class SessionStateService
     /// </summary>
     internal static bool SaveRecovery(SessionState state, bool replaceExisting)
     {
-        var snapshotName = $"snapshot-{DateTime.UtcNow:yyyyMMddHHmmssfffffff}-{Guid.NewGuid():N}";
+        // 名前の序数順で合流順を決めるので、現在カルチャの暦に左右されない書式にする。
+        var snapshotName = string.Create(
+            CultureInfo.InvariantCulture,
+            $"snapshot-{DateTime.UtcNow:yyyyMMddHHmmssfffffff}-{Guid.NewGuid():N}");
         var pending = Path.Combine(RecoveryDirectory, $".pending-{Guid.NewGuid():N}");
         var committed = Path.Combine(RecoveryDirectory, snapshotName);
         try

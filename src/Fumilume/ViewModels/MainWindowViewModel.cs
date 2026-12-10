@@ -275,12 +275,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 replaceExisting: !_sessionRecoveryDeferred);
         }
 
-        if (SessionStateService.Save(CaptureSession(), clearRecovery: !_sessionRecoveryDeferred))
-        {
-            return true;
-        }
-
-        return false;
+        return SessionStateService.Save(CaptureSession(), clearRecovery: !_sessionRecoveryDeferred);
     }
 
     /// <summary>起動時の復元が終わるのを待つ。失敗していても終了処理は続ける。</summary>
@@ -404,6 +399,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private async Task OpenPathsCoreAsync(IEnumerable<string> paths, bool skipLargeFileConfirm = false)
     {
+        BeginDeferMonitoredFilesRefresh();
+        try
+        {
+            await OpenEachPathAsync(paths, skipLargeFileConfirm);
+        }
+        finally
+        {
+            EndDeferMonitoredFilesRefresh();
+        }
+    }
+
+    private async Task OpenEachPathAsync(IEnumerable<string> paths, bool skipLargeFileConfirm)
+    {
+        // 実際にタブを開いた・既存タブを選んだときだけ、空の初期文書を押し出す（取り消し・失敗では利用者の空タブを残す）。
+        var selectedOpenedTab = false;
         foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var fullPath = Path.GetFullPath(path);
@@ -412,6 +422,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 existing.IsPreview = false;
                 SelectedTab = existing;
+                selectedOpenedTab = true;
                 StatusMessage = $"{Path.GetFileName(fullPath)} は既に開かれています";
                 continue;
             }
@@ -429,6 +440,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     var pdf = await PdfDocumentViewModel.OpenAsync(fullPath, CloseTabCoreAsync);
                     InsertContentTab(pdf);
                     SelectedTab = pdf;
+                    selectedOpenedTab = true;
                     StatusMessage = $"{Path.GetFileName(fullPath)} を開きました（{pdf.PageCount:N0} ページ）";
                     continue;
                 }
@@ -440,6 +452,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 document.PropertyChanged += OnDocumentPropertyChanged;
                 InsertContentTab(document);
                 SelectedTab = document;
+                selectedOpenedTab = true;
                 StatusMessage = $"{Path.GetFileName(fullPath)} を開きました";
             }
             catch (Exception ex)
@@ -451,7 +464,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
         }
 
-        RemovePristineInitialDocument();
+        if (selectedOpenedTab)
+        {
+            RemovePristineInitialDocument();
+        }
     }
 
     [RelayCommand(CanExecute = nameof(IsDocumentSelected))]
@@ -536,15 +552,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 document.CaretIndex = Math.Clamp(caret, 0, document.EditorDocument.TextLength);
                 StatusMessage = $"{document.DisplayName} を開き直しました";
             }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-            {
-                document.MarkMissingOnDisk();
-                StatusMessage = $"{document.DisplayName} はディスク上から削除されました（編集中の内容は保持しています）";
-                AppLogger.For<MainWindowViewModel>().Error($"ファイルを開き直せませんでした: {path}", ex);
-                await _dialogs.ShowErrorAsync("ファイルを開き直せません", $"{path}\n\n{ex.Message}");
-            }
             catch (Exception ex)
             {
+                // 開き直しでは、消えていたときもダイアログで伝える（外部変更の経路は状態の表示だけ）。
+                if (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    MarkDocumentMissing(document);
+                }
+
                 AppLogger.For<MainWindowViewModel>().Error($"ファイルを開き直せませんでした: {path}", ex);
                 await _dialogs.ShowErrorAsync("ファイルを開き直せません", $"{path}\n\n{ex.Message}");
             }
@@ -555,6 +570,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             _openPathsGate.Release();
         }
+    }
+
+    /// <summary>ディスクから消えた文書を「ディスク上から削除」の状態にし、編集中の内容は保持することを伝える。</summary>
+    private void MarkDocumentMissing(DocumentViewModel document)
+    {
+        document.MarkMissingOnDisk();
+        StatusMessage = $"{document.DisplayName} はディスク上から削除されました（編集中の内容は保持しています）";
     }
 
     private bool CanTogglePreview() => SelectedDocument?.CanShowPreview == true;
@@ -636,8 +658,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         if (tab.IsPinned)
         {
-            var firstUnpinned = Tabs.TakeWhile(item => item.IsPinned && !item.IsSettingsTab).Count();
-            Tabs.Insert(firstUnpinned, tab);
+            Tabs.Insert(PinnedCount(), tab);
             RefreshMonitoredFiles();
             return;
         }
@@ -674,8 +695,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
-                document.MarkMissingOnDisk();
-                StatusMessage = $"{document.DisplayName} はディスク上から削除されました（編集中の内容は保持しています）";
+                MarkDocumentMissing(document);
                 return CompleteExternalFileChange(fullPath);
             }
 
@@ -1015,12 +1035,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     private WorkspaceTabViewModel? FindOpenFileTab(string fullPath, WorkspaceTabViewModel? except = null)
-        => Tabs.FirstOrDefault(tab => !ReferenceEquals(tab, except) && (tab switch
-        {
-            DocumentViewModel document => string.Equals(document.FilePath, fullPath, StringComparison.OrdinalIgnoreCase),
-            PdfDocumentViewModel pdf => string.Equals(pdf.FilePath, fullPath, StringComparison.OrdinalIgnoreCase),
-            _ => false,
-        }));
+        => Tabs.FirstOrDefault(tab => !ReferenceEquals(tab, except)
+            && string.Equals(GetTabFilePath(tab), fullPath, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>終了時の確認（sakura の m_bExitConfirm）。設定が OFF ならビュー側から呼ばれない。</summary>
     public Task<bool> ConfirmExitAsync()
@@ -1186,8 +1202,33 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 監視対象の更新を保留している深さ。複数のタブを続けて挿入する間（セッション復元・複数パスを開く）は、
+    /// 1 枚ごとに全フォルダーの監視を張り直さず、最後に 1 回だけ反映する。
+    /// </summary>
+    private int _monitoredFilesRefreshDeferrals;
+
+    private bool _monitoredFilesRefreshPending;
+
+    private void BeginDeferMonitoredFilesRefresh() => _monitoredFilesRefreshDeferrals++;
+
+    private void EndDeferMonitoredFilesRefresh()
+    {
+        if (--_monitoredFilesRefreshDeferrals == 0 && _monitoredFilesRefreshPending)
+        {
+            _monitoredFilesRefreshPending = false;
+            RefreshMonitoredFiles();
+        }
+    }
+
     private void RefreshMonitoredFiles()
     {
+        if (_monitoredFilesRefreshDeferrals > 0)
+        {
+            _monitoredFilesRefreshPending = true;
+            return;
+        }
+
         var paths = Documents
             .Select(document => document.FilePath)
             .OfType<string>()
@@ -1212,7 +1253,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void RemovePristineInitialDocument()
     {
-        if (Documents.Count() <= 1)
+        // 内容タブ（文書・PDF・検索結果）で数える。PDF だけを開いたときも空文書を押し出す。
+        if (Tabs.Count(IsContentTab) <= 1)
         {
             return;
         }
@@ -1223,6 +1265,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        RemovePristineDocument(pristine);
+    }
+
+    private void RemovePristineDocument(DocumentViewModel pristine)
+    {
         DetachDocument(pristine);
         pristine.PinStateChanged -= OnTabPinStateChanged;
         Tabs.Remove(pristine);

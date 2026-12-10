@@ -128,12 +128,32 @@ public sealed partial class MainWindowViewModel
         var previous = new Dictionary<string, FolderTreeNode>(StringComparer.OrdinalIgnoreCase);
         foreach (var child in target.Where(child => !child.IsPlaceholder))
             previous.TryAdd(child.FullPath, child);
-        var next = entries.Select(entry => previous.TryGetValue(entry.FullPath, out var old)
-            && old.Name == entry.Name && old.IsDirectory == entry.IsDirectory
-            && old.IsReparsePoint == entry.IsReparsePoint ? old : create(entry)).ToArray();
+        var next = new FolderTreeNode[entries.Count];
+        var isNew = new bool[entries.Count];
+        for (var index = 0; index < next.Length; index++)
+        {
+            var entry = entries[index];
+            if (previous.TryGetValue(entry.FullPath, out var old)
+                && old.Name == entry.Name && old.IsDirectory == entry.IsDirectory
+                && old.IsReparsePoint == entry.IsReparsePoint)
+            {
+                next[index] = old;
+            }
+            else
+            {
+                next[index] = create(entry);
+                isNew[index] = true;
+            }
+        }
         for (var index = 0; index < next.Length; index++)
         {
             var child = next[index];
+            if (isNew[index])
+            {
+                // 作り直した節は target にまだ無いので、位置を探さず挿入だけする。
+                target.Insert(index, child);
+                continue;
+            }
             if (index < target.Count && ReferenceEquals(target[index], child))
                 continue;
             var oldIndex = target.IndexOf(child);
@@ -165,7 +185,26 @@ public sealed partial class MainWindowViewModel
         SelectedFolderNode = null;
     }
 
-    private async Task LoadFolderNodeAsync(FolderTreeNode node, long generation, bool refresh = false)
+    /// <summary>
+    /// エクスプローラーとフォルダツリー（PC 全体）が共有するノード読込の差分。
+    /// 世代と中止トークンは読み込みのたびに今の値を読み直すため、関数で受ける。
+    /// </summary>
+    private sealed record TreeLoader(
+        Func<long> CurrentGeneration,
+        Func<CancellationToken> Token,
+        bool HideSystem,
+        bool ReportListError,
+        Func<FolderTreeEntry, FolderTreeNode> Create);
+
+    private TreeLoader? _explorerLoader;
+
+    private TreeLoader ExplorerLoader => _explorerLoader ??= new(
+        () => _folderGeneration, () => _folderLifetime.Token, HideSystem: false, ReportListError: true, CreateFolderNode);
+
+    private Task LoadFolderNodeAsync(FolderTreeNode node, long generation, bool refresh = false)
+        => LoadTreeNodeAsync(ExplorerLoader, node, generation, refresh);
+
+    private async Task LoadTreeNodeAsync(TreeLoader loader, FolderTreeNode node, long generation, bool refresh = false)
     {
         if (node.LoadingTask is { IsCompleted: false } loading)
         {
@@ -173,32 +212,51 @@ public sealed partial class MainWindowViewModel
             if (!refresh) return;
         }
         if (!node.CanExpand || (node.IsLoaded && !refresh) || _folderDisposed
-            || generation != _folderGeneration) return;
-        var task = LoadFolderNodeCoreAsync(node, generation, refresh);
+            || generation != loader.CurrentGeneration()) return;
+        var task = LoadTreeNodeCoreAsync(loader, node, generation, refresh);
         node.LoadingTask = task;
         await task;
     }
 
-    private async Task LoadFolderNodeCoreAsync(FolderTreeNode node, long generation, bool refresh)
+    private async Task LoadTreeNodeCoreAsync(TreeLoader loader, FolderTreeNode node, long generation, bool refresh)
     {
         node.IsLoading = true;
         var version = ++node.LoadVersion;
         try
         {
-            var listing = await _folderTreeService.ListAsync(node.FullPath, _folderLifetime.Token);
-            if (generation != _folderGeneration || version != node.LoadVersion || _folderDisposed) return;
-            var next = MergeNodes(node.Children, listing.Entries, CreateFolderNode);
+            var listing = await _folderTreeService.ListAsync(node.FullPath, loader.Token(), loader.HideSystem);
+            if (generation != loader.CurrentGeneration() || version != node.LoadVersion || _folderDisposed) return;
+            var next = MergeNodes(node.Children, listing.Entries, loader.Create);
             node.ErrorMessage = listing.ErrorMessage;
             node.IsLoaded = true;
-            if (listing.ErrorMessage is not null) StatusMessage = listing.ErrorMessage;
+            if (loader.ReportListError && listing.ErrorMessage is not null) StatusMessage = listing.ErrorMessage;
             if (refresh)
             {
                 foreach (var child in next.Where(child => child.IsLoaded || child.IsExpanded))
-                    await LoadFolderNodeAsync(child, generation, refresh: true);
+                    await LoadTreeNodeAsync(loader, child, generation, refresh: true);
             }
         }
         catch (OperationCanceledException) { }
         finally { if (version == node.LoadVersion) node.IsLoading = false; }
+    }
+
+    /// <summary>
+    /// <paramref name="node"/> から <paramref name="segments"/> を順に読み込んで展開し、最後のノードを返す。
+    /// 途中で世代が変わった・見つからないときは <see langword="null"/>。
+    /// </summary>
+    private async Task<FolderTreeNode?> WalkToNodeAsync(
+        TreeLoader loader, FolderTreeNode node, string[] segments, long generation, Func<bool> isStale)
+    {
+        foreach (var segment in segments)
+        {
+            await LoadTreeNodeAsync(loader, node, generation);
+            if (isStale()) return null;
+            var child = node.Children.FirstOrDefault(item => string.Equals(item.Name, segment, StringComparison.OrdinalIgnoreCase));
+            if (child is null) return null;
+            node.IsExpanded = true;
+            node = child;
+        }
+        return node;
     }
 
     /// <summary>開いているツリー（エクスプローラー・フォルダツリー）をすべて読み直す。</summary>
@@ -337,17 +395,9 @@ public sealed partial class MainWindowViewModel
             || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)) return;
         var segments = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
             StringSplitOptions.RemoveEmptyEntries);
-        var node = FolderRoots[0];
-        foreach (var segment in segments)
-        {
-            await LoadFolderNodeAsync(node, generation);
-            if (generation != _folderGeneration || revealGeneration != _folderRevealGeneration || _folderDisposed) return;
-            var child = node.Children.FirstOrDefault(item => string.Equals(item.Name, segment, StringComparison.OrdinalIgnoreCase));
-            if (child is null) return;
-            node.IsExpanded = true;
-            node = child;
-        }
-        SelectedFolderNode = node;
+        var node = await WalkToNodeAsync(ExplorerLoader, FolderRoots[0], segments, generation,
+            () => generation != _folderGeneration || revealGeneration != _folderRevealGeneration || _folderDisposed);
+        if (node is not null) SelectedFolderNode = node;
     }
 
     public void DisposeFolderTree()

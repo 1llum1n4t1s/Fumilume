@@ -505,29 +505,32 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
 
     /// <summary>同じ PDF を二重に開いても、タブは 1 個のままにする。</summary>
     [Fact]
-    public async Task OpeningTheSamePdfTwiceKeepsOneTab()
+    public void OpeningTheSamePdfTwiceKeepsOneTab() => fixture.Run(() =>
     {
-        fixture.Run(() => { });
         var directory = Path.Combine(Path.GetTempPath(), "Codex", "Fumilume", $"pdf-open-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         var pdfPath = Path.Combine(directory, "duplicate.pdf");
         try
         {
             File.WriteAllBytes(pdfPath, PdfTextSelectionE2ETests.CreateFixturePdf());
-            var viewModel = new MainWindowViewModel(new EmptyDocumentFileService(), new MainWindowE2ETestHelper.Dialogs());
+            // 空文書を扱うので、ビューモデルは UI スレッドで作って操作する。
+            SingleThreadedAsync.Run(async () =>
+            {
+                var viewModel = new MainWindowViewModel(new EmptyDocumentFileService(), new MainWindowE2ETestHelper.Dialogs());
 
-            await viewModel.OpenPathsAsync([pdfPath, pdfPath.ToUpperInvariant()]);
+                await viewModel.OpenPathsAsync([pdfPath, pdfPath.ToUpperInvariant()]);
 
-            var pdf = Assert.Single(viewModel.Tabs.OfType<PdfDocumentViewModel>());
-            Assert.Same(pdf, viewModel.SelectedTab);
-            Assert.True(pdf.PageCount > 1);
-            pdf.Dispose();
+                var pdf = Assert.Single(viewModel.Tabs.OfType<PdfDocumentViewModel>());
+                Assert.Same(pdf, viewModel.SelectedTab);
+                Assert.True(pdf.PageCount > 1);
+                pdf.Dispose();
+            });
         }
         finally
         {
             Directory.Delete(directory, recursive: true);
         }
-    }
+    });
 
     internal static void Drain(PausedRenderer renderer, Task[] tasks, params TaskCompletionSource<Bitmap>[] except)
     {

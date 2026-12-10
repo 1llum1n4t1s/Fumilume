@@ -18,87 +18,54 @@ public sealed partial class DocumentViewModel
         int index,
         int count,
         CancellationToken cancellationToken)
-    {
-        if (!IsCurrentCsvSource(expectedSource))
-        {
-            return Task.FromResult<CsvPreparedEdit?>(null);
-        }
-
-        var expectedNewLine = NewLine;
-        return RunCsvWorkAsync(
+        => PrepareCsvEditAsync(
+            expectedSource,
             expectedSource.Length,
-            () => CreatePreparedCsvEdit(
-                expectedSource,
-                expectedNewLine,
-                CsvTableEditingService.TryEdit(
+            (string expectedNewLine, out string editedSource, out IReadOnlyList<CsvSourceEdit> sourceEdits)
+                => CsvTableEditingService.TryEdit(
                     expectedSource,
                     operation,
                     index,
                     count,
                     expectedNewLine,
-                    out var editedSource,
-                    out var sourceEdits,
+                    out editedSource,
+                    out sourceEdits,
                     cancellationToken),
-                editedSource,
-                sourceEdits),
             cancellationToken);
-    }
 
     internal Task<CsvPreparedEdit?> PrepareCsvClearAsync(
         string expectedSource,
         CsvCellRange range,
         CancellationToken cancellationToken)
-    {
-        if (!IsCurrentCsvSource(expectedSource))
-        {
-            return Task.FromResult<CsvPreparedEdit?>(null);
-        }
-
-        var expectedNewLine = NewLine;
-        return RunCsvWorkAsync(
+        => PrepareCsvEditAsync(
+            expectedSource,
             expectedSource.Length,
-            () => CreatePreparedCsvEdit(
-                expectedSource,
-                expectedNewLine,
-                CsvTableEditingService.TryClear(
+            (string _, out string editedSource, out IReadOnlyList<CsvSourceEdit> sourceEdits)
+                => CsvTableEditingService.TryClear(
                     expectedSource,
                     range,
-                    out var editedSource,
-                    out var sourceEdits,
+                    out editedSource,
+                    out sourceEdits,
                     cancellationToken),
-                editedSource,
-                sourceEdits),
             cancellationToken);
-    }
 
     internal Task<CsvPreparedEdit?> PrepareCsvFillAsync(
         string expectedSource,
         CsvCellRange range,
         bool down,
         CancellationToken cancellationToken)
-    {
-        if (!IsCurrentCsvSource(expectedSource))
-        {
-            return Task.FromResult<CsvPreparedEdit?>(null);
-        }
-
-        var expectedNewLine = NewLine;
-        return RunCsvWorkAsync(
+        => PrepareCsvEditAsync(
+            expectedSource,
             expectedSource.Length,
-            () => CreatePreparedCsvEdit(
-                expectedSource,
-                expectedNewLine,
-                CsvTableEditingService.TryFill(
+            (string _, out string editedSource, out IReadOnlyList<CsvSourceEdit> sourceEdits)
+                => CsvTableEditingService.TryFill(
                     expectedSource,
                     range,
                     down,
-                    out var editedSource,
-                    out var sourceEdits,
+                    out editedSource,
+                    out sourceEdits,
                     cancellationToken),
-                editedSource,
-                sourceEdits),
             cancellationToken);
-    }
 
     internal Task<CsvPreparedEdit?> PrepareCsvPasteAsync(
         string expectedSource,
@@ -106,37 +73,54 @@ public sealed partial class DocumentViewModel
         int column,
         string clipboardText,
         CancellationToken cancellationToken)
-    {
-        if (!IsCurrentCsvSource(expectedSource))
-        {
-            return Task.FromResult<CsvPreparedEdit?>(null);
-        }
-
-        var expectedNewLine = NewLine;
-        return RunCsvWorkAsync(
+        => PrepareCsvEditAsync(
+            expectedSource,
             Math.Max(expectedSource.Length, clipboardText.Length),
-            () => CreatePreparedCsvEdit(
-                expectedSource,
-                expectedNewLine,
-                CsvTableEditingService.TryPaste(
+            (string expectedNewLine, out string editedSource, out IReadOnlyList<CsvSourceEdit> sourceEdits)
+                => CsvTableEditingService.TryPaste(
                     expectedSource,
                     row,
                     column,
                     clipboardText,
                     expectedNewLine,
-                    out var editedSource,
-                    out var sourceEdits,
+                    out editedSource,
+                    out sourceEdits,
                     cancellationToken),
-                editedSource,
-                sourceEdits),
             cancellationToken);
-    }
 
     internal Task<CsvPreparedEdit?> PrepareCsvSortAsync(
         string expectedSource,
         int column,
         bool descending,
         bool keepFirstRow,
+        CancellationToken cancellationToken)
+        => PrepareCsvEditAsync(
+            expectedSource,
+            expectedSource.Length,
+            (string _, out string editedSource, out IReadOnlyList<CsvSourceEdit> sourceEdits)
+                => CsvTableEditingService.TrySort(
+                    expectedSource,
+                    column,
+                    descending,
+                    keepFirstRow,
+                    out editedSource,
+                    out sourceEdits,
+                    cancellationToken),
+            cancellationToken);
+
+    private delegate bool CsvEditAttempt(
+        string expectedNewLine,
+        out string editedSource,
+        out IReadOnlyList<CsvSourceEdit> sourceEdits);
+
+    /// <summary>
+    /// 本文が今の文書と一致するときだけ、改行コードを控えて <paramref name="attempt"/> を（大きければ別スレッドで）実行し、
+    /// 成功したら適用前の編集として返す。
+    /// </summary>
+    private Task<CsvPreparedEdit?> PrepareCsvEditAsync(
+        string expectedSource,
+        int inputLength,
+        CsvEditAttempt attempt,
         CancellationToken cancellationToken)
     {
         if (!IsCurrentCsvSource(expectedSource))
@@ -146,18 +130,11 @@ public sealed partial class DocumentViewModel
 
         var expectedNewLine = NewLine;
         return RunCsvWorkAsync(
-            expectedSource.Length,
+            inputLength,
             () => CreatePreparedCsvEdit(
                 expectedSource,
                 expectedNewLine,
-                CsvTableEditingService.TrySort(
-                    expectedSource,
-                    column,
-                    descending,
-                    keepFirstRow,
-                    out var editedSource,
-                    out var sourceEdits,
-                    cancellationToken),
+                attempt(expectedNewLine, out var editedSource, out var sourceEdits),
                 editedSource,
                 sourceEdits),
             cancellationToken);

@@ -258,11 +258,7 @@ public sealed partial class MainWindowViewModel
                     document.EditorDocument,
                     document.CaretIndex,
                     document.FilePath,
-                    new TextEditorOptions
-                    {
-                        IndentationSize = Options.IndentationSize,
-                        ConvertTabsToSpaces = Options.ConvertTabsToSpaces,
-                    });
+                    CreateEditorOptions());
                 document.SelectionStart = caret;
                 document.SelectionLength = 0;
                 document.CaretIndex = caret;

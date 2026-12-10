@@ -49,7 +49,15 @@ public sealed partial class MainWindowViewModel
         await _openPathsGate.WaitAsync();
         try
         {
-            await RestoreSessionCoreAsync(session);
+            BeginDeferMonitoredFilesRefresh();
+            try
+            {
+                await RestoreSessionCoreAsync(session);
+            }
+            finally
+            {
+                EndDeferMonitoredFilesRefresh();
+            }
         }
         finally
         {
@@ -113,9 +121,7 @@ public sealed partial class MainWindowViewModel
         {
             if (initial is not null && IsPristine(initial))
             {
-                DetachDocument(initial);
-                initial.PinStateChanged -= OnTabPinStateChanged;
-                Tabs.Remove(initial);
+                RemovePristineDocument(initial);
             }
 
             SelectedTab = selected ?? restoredTabs[0];
@@ -156,7 +162,7 @@ public sealed partial class MainWindowViewModel
                     return null;
                 }
 
-                var recovered = CloneSessionTab(state);
+                var recovered = state.Clone();
                 recovered.FilePath = null;
                 recovered.UntitledName = $"{Path.GetFileName(path)}（復元した未保存内容）";
                 return await RestoreDocumentTabAsync(recovered);
@@ -344,19 +350,8 @@ public sealed partial class MainWindowViewModel
         }
 
         // 復元途中で同期終了しても、まだ処理していない前回タブを一覧から落とさない。
-        foreach (var tab in _pendingSessionTabs)
-        {
-            if (!selectedTabCaptured && ReferenceEquals(tab, _sessionSelectedTabState))
-            {
-                session.SelectedTabIndex = session.Tabs.Count;
-                selectedTabCaptured = true;
-            }
-
-            session.Tabs.Add(CloneSessionTab(tab));
-        }
-
         // 1 枚の復元失敗や、復元処理全体の例外が起きても、未保存の控えを一覧から落とさない。
-        foreach (var tab in _unrestoredSessionTabs)
+        foreach (var tab in _pendingSessionTabs.Concat(_unrestoredSessionTabs))
         {
             if (!selectedTabCaptured && ReferenceEquals(tab, _sessionSelectedTabState))
             {
@@ -364,7 +359,7 @@ public sealed partial class MainWindowViewModel
                 selectedTabCaptured = true;
             }
 
-            session.Tabs.Add(CloneSessionTab(tab));
+            session.Tabs.Add(tab.Clone());
         }
 
         if (!selectedTabCaptured && restoredSelectionIndex >= 0)
@@ -374,31 +369,6 @@ public sealed partial class MainWindowViewModel
 
         return session;
     }
-
-    private static SessionTabState CloneSessionTab(SessionTabState tab) => new()
-    {
-        Kind = tab.Kind,
-        FilePath = tab.FilePath,
-        UntitledName = tab.UntitledName,
-        IsModified = tab.IsModified,
-        BufferFile = tab.BufferFile,
-        Encoding = tab.Encoding,
-        NewLine = tab.NewLine,
-        CaretIndex = tab.CaretIndex,
-        SelectionStart = tab.SelectionStart,
-        SelectionLength = tab.SelectionLength,
-        IsMarkdownPreview = tab.IsMarkdownPreview,
-        IsCsvPreview = tab.IsCsvPreview,
-        Bookmarks = tab.Bookmarks is null ? [] : [.. tab.Bookmarks],
-        PdfPage = tab.PdfPage,
-        PdfPageOffset = tab.PdfPageOffset,
-        PdfZoom = tab.PdfZoom,
-        PdfZoomMode = tab.PdfZoomMode,
-        IsPinned = tab.IsPinned,
-        DiskLastWriteUtcTicks = tab.DiskLastWriteUtcTicks,
-        DiskLength = tab.DiskLength,
-        Text = tab.Text,
-    };
 
     private static SessionTabState CaptureDocument(DocumentViewModel document)
     {
@@ -428,16 +398,20 @@ public sealed partial class MainWindowViewModel
         Text = document.IsModified ? document.Text : null,
     };
 
-    private static SessionTabState CapturePdf(PdfDocumentViewModel pdf) => new()
+    private static SessionTabState CapturePdf(PdfDocumentViewModel pdf)
     {
-        Kind = SessionTabKinds.Pdf,
-        FilePath = pdf.FilePath,
-        PdfPage = pdf.CaptureTopPosition().PageIndex + 1,
-        PdfPageOffset = pdf.CaptureTopPosition().Fraction,
-        PdfZoom = pdf.Zoom,
-        PdfZoomMode = pdf.ZoomMode.ToString(),
-        IsPinned = pdf.IsPinned,
-    };
+        var top = pdf.CaptureTopPosition();
+        return new()
+        {
+            Kind = SessionTabKinds.Pdf,
+            FilePath = pdf.FilePath,
+            PdfPage = top.PageIndex + 1,
+            PdfPageOffset = top.Fraction,
+            PdfZoom = pdf.Zoom,
+            PdfZoomMode = pdf.ZoomMode.ToString(),
+            IsPinned = pdf.IsPinned,
+        };
+    }
 
     private static DocumentEncoding ParseEncoding(string value)
         => Enum.TryParse<DocumentEncoding>(value, ignoreCase: true, out var parsed)

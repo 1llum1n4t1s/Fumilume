@@ -27,29 +27,7 @@ public static class DocumentNewLines
     public static bool IsSupported(string value) => value is CrLf or Lf or Cr;
 
     /// <summary>CRLF・LF・CRを同じ行区切りとして分割する。末尾の空行も保持する。</summary>
-    public static string[] SplitLines(string text)
-    {
-        var lines = new List<string>();
-        var start = 0;
-        for (var index = 0; index < text.Length; index++)
-        {
-            if (text[index] is not ('\r' or '\n'))
-            {
-                continue;
-            }
-
-            lines.Add(text[start..index]);
-            if (text[index] == '\r' && index + 1 < text.Length && text[index + 1] == '\n')
-            {
-                index++;
-            }
-
-            start = index + 1;
-        }
-
-        lines.Add(text[start..]);
-        return [.. lines];
-    }
+    public static string[] SplitLines(string text) => [.. EnumerateLines(text)];
 
     /// <summary>全行を確保せず順に列挙する。CRLF・LF・CRと末尾の空行を保持する。</summary>
     public static IEnumerable<string> EnumerateLines(string text, CancellationToken cancellationToken = default)

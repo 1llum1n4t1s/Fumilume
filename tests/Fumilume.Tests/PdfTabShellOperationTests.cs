@@ -94,6 +94,31 @@ public sealed class PdfTabShellOperationTests(HeadlessAppFixture fixture)
     }
 
     [Fact]
+    public void OpeningOnlyAPdfAtStartupReplacesTheBlankInitialDocument() => Run(async ctx =>
+    {
+        var path = ctx.WritePdf("a.pdf");
+
+        await ctx.Vm.OpenPathsAsync([path]);
+
+        Assert.Empty(ctx.Vm.Documents);
+        Assert.Equal([path], ctx.Vm.Tabs.OfType<PdfDocumentViewModel>().Select(pdf => pdf.FilePath));
+    });
+
+    [Fact]
+    public void OpeningNothingKeepsTheBlankDocumentAlongsideAPdf() => Run(async ctx =>
+    {
+        await ctx.Vm.OpenPathsAsync([ctx.WritePdf("a.pdf")]);
+        ctx.Vm.NewDocumentCommand.Execute(null);
+        var blank = Assert.Single(ctx.Vm.Documents);
+
+        await ctx.Vm.OpenPathsAsync([]);
+        await ctx.Vm.OpenPathsAsync([ctx.PathOf("missing.txt")]);
+
+        Assert.Same(blank, Assert.Single(ctx.Vm.Documents));
+        Assert.Same(blank, ctx.Vm.SelectedTab);
+    });
+
+    [Fact]
     public void AMovedPdfIsReopenedAtItsNewPath() => Run(async ctx =>
     {
         var path = ctx.WritePdf("a.pdf");

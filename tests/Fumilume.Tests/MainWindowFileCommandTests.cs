@@ -436,6 +436,24 @@ public sealed class MainWindowFileCommandTests(HeadlessAppFixture fixture)
     }
 
     [Fact]
+    public async Task OpeningSeveralPathsUpdatesTheMonitoredPathListOnce()
+    {
+        string[] paths = [@"C:\tmp\a.txt", @"C:\tmp\b.txt", @"C:\tmp\c.txt"];
+        var monitor = new RecordingFileChangeMonitor();
+        var viewModel = new MainWindowViewModel(
+            new RecordingFileService(),
+            new StubDialogService([]),
+            fileChangeMonitor: monitor);
+
+        var before = monitor.SetPathsCalls;
+
+        await viewModel.OpenPathsAsync(paths);
+
+        Assert.Equal(1, monitor.SetPathsCalls - before);
+        Assert.Equal(paths, monitor.Paths, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task OpenAndCloseKeepTheMonitoredPathListInSync()
     {
         const string path = @"C:\tmp\external.txt";
@@ -532,7 +550,13 @@ public sealed class MainWindowFileCommandTests(HeadlessAppFixture fixture)
 
         public string[] Paths { get; private set; } = [];
 
-        public void SetPaths(IEnumerable<string> paths) => Paths = [.. paths];
+        public int SetPathsCalls { get; private set; }
+
+        public void SetPaths(IEnumerable<string> paths)
+        {
+            SetPathsCalls++;
+            Paths = [.. paths];
+        }
 
         public void Acknowledge(ExternalFileChangedEventArgs change) { }
 
