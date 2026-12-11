@@ -143,6 +143,9 @@ public sealed class AppSettings
     /// <summary>前回のカーソル位置を覚えておく入れ物（パス → 文字位置）。</summary>
     public Dictionary<string, int> CaretPositions { get; set; } = [];
 
+    /// <summary>開いたファイルの履歴（新しい順の絶対パス）。文書ツールバーの履歴ボタンが使う。</summary>
+    public List<string> RecentFiles { get; set; } = [];
+
     // ===== 外観 =====
     /// <summary>"System" / "Light" / "Dark"。列挙体ではなく文字列なのは、未知の値が入っても
     /// 既定へ落として読み込みを続けられるようにするため。</summary>
@@ -208,6 +211,9 @@ internal static class AppSettingsDefaults
 
     /// <summary>覚えておくカーソル位置の件数。無制限だと settings.json が延々と太る。</summary>
     public const int MaximumCaretPositions = 200;
+
+    /// <summary>覚えておく開いたファイルの履歴の件数。</summary>
+    public const int MaximumRecentFiles = 30;
 
     public static readonly string[] ThemeModes = ["System", "Light", "Dark"];
 
@@ -299,6 +305,13 @@ public static class SettingsService
             Math.Round(settings.SidePanelWidth),
             AppSettingsDefaults.MinimumSidePanelWidth,
             AppSettingsDefaults.MaximumSidePanelWidth);
+
+        // 履歴は空・重複（大文字小文字を区別しない）を除き、新しい側から上限まで残す。
+        settings.RecentFiles = (settings.RecentFiles ?? [])
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(AppSettingsDefaults.MaximumRecentFiles)
+            .ToList();
 
         // 覚えたカーソル位置は古いものから捨てる（settings.json が青天井に太らないように）。
         settings.CaretPositions ??= [];

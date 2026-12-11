@@ -89,6 +89,15 @@ public sealed partial class MainWindow
             anchor, keyboard, canPaste => _viewModel.BuildFolderTreeContextMenu(node, canPaste), needsClipboard: true);
     }
 
+    /// <summary>文書ツールバーの履歴ボタン。開いたファイルの履歴をボタンの下へメニューで出す。</summary>
+    private async void RecentFilesButton_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (sender is Control button)
+        {
+            await ShowContextMenuAsync(button, keyboard: true, _ => _viewModel.BuildRecentFilesMenu(), needsClipboard: false);
+        }
+    }
+
     private async Task ShowContextMenuAsync(
         Control anchor, bool keyboard, Func<bool, IReadOnlyList<ContextMenuEntry>> build, bool needsClipboard)
     {

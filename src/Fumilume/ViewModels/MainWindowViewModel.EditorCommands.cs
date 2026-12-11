@@ -170,6 +170,12 @@ public sealed partial class MainWindowViewModel
             yield return Entry(FileCategory, "閉じたタブを開く", PrimaryShiftShortcut("T"), () => ReopenClosedTabAsync());
         }
 
+        // 文書ツールバーの履歴ボタンと同じ履歴。PDF・設定タブを選んでいる間もここから開ける。
+        foreach (var path in RecentFilePaths)
+        {
+            yield return Entry(FileCategory, $"最近開いたファイル: {Path.GetFileName(path)}", null, () => OpenRecentFileAsync(path));
+        }
+
         yield return Entry(SearchCategory, "フォルダから探す", PrimaryShiftShortcut("F"), () => GrepAsync());
 
         if (CanTogglePreview())

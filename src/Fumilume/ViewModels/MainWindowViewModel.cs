@@ -397,12 +397,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private async Task OpenPathsCoreAsync(IEnumerable<string> paths, bool skipLargeFileConfirm = false)
+    /// <param name="recordRecent">開いたファイルの履歴へ記録するか。利用者が開いた経路だけ true にする
+    /// （ファイル操作後の開き直し・一時タブは記録しない）。</param>
+    private async Task OpenPathsCoreAsync(IEnumerable<string> paths, bool skipLargeFileConfirm = false, bool recordRecent = true)
     {
         BeginDeferMonitoredFilesRefresh();
         try
         {
-            await OpenEachPathAsync(paths, skipLargeFileConfirm);
+            await OpenEachPathAsync(paths, skipLargeFileConfirm, recordRecent);
         }
         finally
         {
@@ -410,10 +412,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private async Task OpenEachPathAsync(IEnumerable<string> paths, bool skipLargeFileConfirm)
+    private async Task OpenEachPathAsync(IEnumerable<string> paths, bool skipLargeFileConfirm, bool recordRecent)
     {
         // 実際にタブを開いた・既存タブを選んだときだけ、空の初期文書を押し出す（取り消し・失敗では利用者の空タブを残す）。
         var selectedOpenedTab = false;
+        var recorded = false;
         foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var fullPath = Path.GetFullPath(path);
@@ -423,6 +426,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 existing.IsPreview = false;
                 SelectedTab = existing;
                 selectedOpenedTab = true;
+                RecordRecentFile(fullPath, recordRecent);
+                recorded = true;
                 StatusMessage = $"{Path.GetFileName(fullPath)} は既に開かれています";
                 continue;
             }
@@ -441,6 +446,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     InsertContentTab(pdf);
                     SelectedTab = pdf;
                     selectedOpenedTab = true;
+                    RecordRecentFile(fullPath, recordRecent);
+                    recorded = true;
                     StatusMessage = $"{Path.GetFileName(fullPath)} を開きました（{pdf.PageCount:N0} ページ）";
                     continue;
                 }
@@ -453,6 +460,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 InsertContentTab(document);
                 SelectedTab = document;
                 selectedOpenedTab = true;
+                RecordRecentFile(fullPath, recordRecent);
+                recorded = true;
                 StatusMessage = $"{Path.GetFileName(fullPath)} を開きました";
             }
             catch (Exception ex)
@@ -467,6 +476,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (selectedOpenedTab)
         {
             RemovePristineInitialDocument();
+        }
+
+        // 複数ファイルをまとめて開いても、履歴の保存は最後に 1 回だけ。
+        if (recorded && recordRecent)
+        {
+            Options.Persist();
         }
     }
 

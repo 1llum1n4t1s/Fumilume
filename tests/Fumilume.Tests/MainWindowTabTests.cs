@@ -192,6 +192,57 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
     });
 
     [Fact]
+    public void TheHistoryButtonReopensAFileFromItsMenu() => fixture.Run(() =>
+    {
+        using var scope = new WindowScope();
+        var paths = WriteFiles(scope, "a.txt", "b.txt");
+        MainWindowE2ETestHelper.Pump(scope.ViewModel.OpenPathsAsync(paths));
+        MainWindowE2ETestHelper.Pump(scope.ViewModel.Documents.Single(document => document.FilePath == paths[0]).CloseTabCommand.ExecuteAsync(null));
+        scope.Window.UpdateLayout();
+        var button = scope.Window.FindControl<Button>("RecentFilesButton")!;
+
+        var before = scope.Window.ShownContextFlyout;
+        button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        PumpUntilNew(scope.Window, before);
+        var flyout = scope.Window.ShownContextFlyout!;
+        ClickMenuItem(flyout.Items.OfType<MenuItem>().Single(item => (item.Header as string)!.StartsWith("a.txt", StringComparison.Ordinal)));
+        PumpUntil(() => scope.ViewModel.SelectedDocument?.FilePath == paths[0]);
+
+        Assert.Equal(paths[0], scope.ViewModel.SelectedDocument!.FilePath);
+    });
+
+    /// <summary>実描画で、文書ツールバーの履歴ボタンと開いたメニューを Light / Dark で PNG に保存する目視用の E2E。</summary>
+    [Fact(Skip = "実描画E2E: FUMILUME_E2E_RENDER=1 で個別実行",
+        SkipType = typeof(HeadlessAppFixture), SkipUnless = nameof(HeadlessAppFixture.UsesSkia))]
+    public void TheHistoryButtonAndMenuRenderForLightAndDark() => fixture.Run(() =>
+    {
+        var directory = Environment.GetEnvironmentVariable("FUMILUME_E2E_ARTIFACTS");
+        Assert.False(string.IsNullOrEmpty(directory), "FUMILUME_E2E_ARTIFACTS に保存先を指定してください。");
+        Directory.CreateDirectory(directory);
+        using var scope = new WindowScope();
+        var paths = WriteFiles(scope, "memo.txt", "notes_2026.md", "data.csv");
+        MainWindowE2ETestHelper.Pump(scope.ViewModel.OpenPathsAsync(paths));
+        var button = scope.Window.FindControl<Button>("RecentFilesButton")!;
+        foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
+        {
+            scope.Window.RequestedThemeVariant = theme;
+            scope.Window.UpdateLayout();
+            var before = scope.Window.ShownContextFlyout;
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            PumpUntilNew(scope.Window, before);
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);
+            using (var frame = scope.Window.CaptureRenderedFrame())
+            {
+                Assert.NotNull(frame);
+                frame.Save(Path.Combine(directory, $"recent-files-{theme}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            }
+
+            scope.Window.ShownContextFlyout!.Hide();
+            Dispatcher.UIThread.RunJobs();
+        }
+    });
+
+    [Fact]
     public void CtrlShiftTReopensTheLastClosedTab() => fixture.Run(() =>
     {
         using var scope = new WindowScope();

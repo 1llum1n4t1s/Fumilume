@@ -423,6 +423,13 @@
                                             AutomationProperties.Name="ファイルを開く" ToolTip.Tip="ファイルを開く (Ctrl+O)">
                                         <TextBlock Classes="icon" Text="&#xF42E;" />
                                     </Button>
+                                    <!-- 開いたファイルの履歴。押すとメニュー（BuildRecentFilesMenu）をボタンの下へ出す。
+                                         図形は余白を除いて原点へ寄せてある（21x18）。 -->
+                                    <Button x:Name="RecentFilesButton" Classes="command" Click="RecentFilesButton_Click"
+                                            AutomationProperties.Name="開いたファイルの履歴" ToolTip.Tip="開いたファイルの履歴">
+                                        <PathIcon Width="18" Height="18"
+                                                  Data="M12,0A9,9 0 0,0 3,9H0L3.89,12.89L3.96,13.03L8,9H5A7,7 0 0,1 12,2A7,7 0 0,1 19,9A7,7 0 0,1 12,16C10.07,16 8.32,15.21 7.06,13.94L5.64,15.36C7.27,17 9.5,18 12,18A9,9 0 0,0 21,9A9,9 0 0,0 12,0M11,5V10L15.28,12.54L16,11.33L12.5,9.25V5H11Z" />
+                                    </Button>
                                     <Button x:Name="SaveToolbarButton" Classes="command" Command="{Binding SaveCommand}" ToolTip.Tip="保存 (Ctrl+S)">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <TextBlock Classes="icon" Text="&#xF67F;" />

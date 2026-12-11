@@ -565,6 +565,7 @@ public sealed partial class MainWindowViewModel
         }
 
         var persist = RemapCaretPositions(changes);
+        persist |= RemapRecentFiles(changes);
         foreach (var document in relocated)
         {
             persist |= RecordCaretPosition(document);
@@ -677,7 +678,7 @@ public sealed partial class MainWindowViewModel
     private async Task<PdfDocumentViewModel?> OpenPdfTabAsync(string path)
     {
         // 開き直しなので大容量の確認は出さない（「いいえ」でタブを失わない）。
-        await OpenPathsCoreAsync([path], skipLargeFileConfirm: true);
+        await OpenPathsCoreAsync([path], skipLargeFileConfirm: true, recordRecent: false);
         return FindOpenFileTab(Path.GetFullPath(path)) as PdfDocumentViewModel;
     }
 }

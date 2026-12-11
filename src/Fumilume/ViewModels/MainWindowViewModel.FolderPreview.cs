@@ -18,13 +18,16 @@ public sealed partial class MainWindowViewModel
                 if (permanent)
                 {
                     existing.IsPreview = false;
+                    RecordRecentFile(fullPath);
+                    Options.Persist();
                 }
                 SelectedTab = existing;
                 return;
             }
 
             var previousPreview = Tabs.FirstOrDefault(tab => tab.IsPreview);
-            await OpenPathsCoreAsync([fullPath]);
+            // 一時タブ（シングルクリックの下見）は履歴へ記録しない。
+            await OpenPathsCoreAsync([fullPath], recordRecent: permanent);
             if (FindOpenFileTab(fullPath) is not { } opened)
             {
                 return;

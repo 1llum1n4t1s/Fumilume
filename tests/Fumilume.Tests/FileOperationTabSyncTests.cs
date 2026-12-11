@@ -8,6 +8,59 @@ namespace Fumilume.Tests;
 public sealed class FileOperationTabSyncTests(HeadlessAppFixture fixture)
 {
     [Fact]
+    public void RenamingAFileRewritesItsEntryInTheOpenedFileHistory() => Run(async ctx =>
+    {
+        var path = ctx.Write("docs", "a.txt", "alpha");
+        await ctx.Vm.OpenPathsAsync([path]);
+        ctx.Dialogs.Reply = "b.txt";
+
+        await ctx.Vm.RenameTabFileAsync(ctx.Doc(path));
+
+        Assert.Equal([Path.Combine(ctx.Folder("docs"), "b.txt")], ctx.Vm.RecentFilePaths);
+    });
+
+    [Fact]
+    public void RenamingAFolderRewritesHistoryEntriesUnderItAndKeepsTheirOrder() => Run(async ctx =>
+    {
+        var first = ctx.Write("docs/sub", "one.txt", "1");
+        var outside = ctx.Write("docs", "three.txt", "3");
+        var second = ctx.Write("docs/sub", "two.txt", "2");
+        await ctx.Vm.OpenPathsAsync([first]);
+        await ctx.Vm.OpenPathsAsync([outside]);
+        await ctx.Vm.OpenPathsAsync([second]);
+        ctx.Dialogs.Reply = "renamed";
+
+        await ctx.Vm.RenamePathAsync(Path.Combine(ctx.Folder("docs"), "sub"));
+
+        var renamed = Path.Combine(ctx.Folder("docs"), "renamed");
+        Assert.Equal([Path.Combine(renamed, "two.txt"), outside, Path.Combine(renamed, "one.txt")], ctx.Vm.RecentFilePaths);
+    });
+
+    [Fact]
+    public void DeletingAFileDropsItFromTheOpenedFileHistory() => Run(async ctx =>
+    {
+        var kept = ctx.Write("docs", "a.txt", "a");
+        var deleted = ctx.Write("docs", "b.txt", "b");
+        await ctx.Vm.OpenPathsAsync([kept, deleted]);
+
+        await ctx.Vm.DeleteTabFileAsync(ctx.Doc(deleted));
+
+        Assert.Equal([kept], ctx.Vm.RecentFilePaths);
+    });
+
+    [Fact]
+    public void APreviewTabIsNotRecordedUntilOpenedPermanently() => Run(async ctx =>
+    {
+        var path = ctx.Write("docs", "a.txt", "a");
+
+        await ctx.Vm.OpenFolderFileAsync(path, permanent: false);
+        Assert.Empty(ctx.Vm.RecentFilePaths);
+
+        await ctx.Vm.OpenFolderFileAsync(path, permanent: true);
+        Assert.Equal([path], ctx.Vm.RecentFilePaths);
+    });
+
+    [Fact]
     public void RenamingAPristineDocumentRelocatesItWithoutChangingState() => Run(async ctx =>
     {
         var path = ctx.Write("docs", "a.txt", "alpha");
