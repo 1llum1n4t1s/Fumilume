@@ -277,7 +277,11 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnActivated(object? sender, EventArgs args)
-        => _fileChangeMonitor.CheckForChanges();
+    {
+        _fileChangeMonitor.CheckForChanges();
+        // 設定アプリで透過効果を切り替えて戻ってきた場合に追従する。
+        UpdateBackdropLayers();
+    }
 
     private void OnExternalFileChanged(object? sender, ExternalFileChangedEventArgs args)
         => Dispatcher.UIThread.Post(() => _ = ProcessExternalFileChangeAsync(args));
@@ -459,7 +463,8 @@ public sealed partial class MainWindow : Window
         UpdateBackdropLayers();
     }
 
-    private void UpdateBackdropLayers() => WindowBackdrop.UpdateLayers(this, _options.UseAcrylic);
+    private void UpdateBackdropLayers()
+        => WindowBackdrop.UpdateLayers(this, _options.UseAcrylic && !AcrylicAvailability.IsBlockedByOs());
 
     // ===== ウィンドウ位置とサイズ =====
 

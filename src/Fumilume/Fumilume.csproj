@@ -50,7 +50,7 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="SuperLightLogger" Version="1.0.24" />
     <PackageReference Include="Velopack" Version="1.2.161" />
-    <PackageReference Include="VelopackUpdateDialog.Avalonia" Version="1.0.26" />
+    <PackageReference Include="VelopackUpdateDialog.Avalonia" Version="1.0.28" />
   </ItemGroup>
 
   <ItemGroup>

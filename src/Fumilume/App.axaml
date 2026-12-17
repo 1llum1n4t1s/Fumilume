@@ -33,7 +33,7 @@
                     <SolidColorBrush x:Key="Divider" Color="#DADCE0" />
                     <SolidColorBrush x:Key="HoverBg" Color="#E8EAED" />
                     <SolidColorBrush x:Key="FallbackWindowBg" Color="#DEE1E6" />
-                    <SolidColorBrush x:Key="AcrylicScrimBrush" Color="#D9DEE1E6" />
+                    <SolidColorBrush x:Key="AcrylicScrimBrush" Color="#80DEE1E6" />
                     <Color x:Key="AcrylicTintColor">#DEE1E6</Color>
 
                     <!-- 設定タブ。地色をコンテンツ面より一段沈めてカードを浮かせる。 -->
@@ -78,7 +78,7 @@
                     <SolidColorBrush x:Key="Divider" Color="#3C4043" />
                     <SolidColorBrush x:Key="HoverBg" Color="#3C4043" />
                     <SolidColorBrush x:Key="FallbackWindowBg" Color="#202124" />
-                    <SolidColorBrush x:Key="AcrylicScrimBrush" Color="#D9202124" />
+                    <SolidColorBrush x:Key="AcrylicScrimBrush" Color="#80202124" />
                     <Color x:Key="AcrylicTintColor">#202124</Color>
 
                     <SolidColorBrush x:Key="SettingsPageBg" Color="#202124" />

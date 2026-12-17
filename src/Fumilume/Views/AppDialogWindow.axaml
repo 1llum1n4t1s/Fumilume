@@ -45,8 +45,7 @@
                 </Button>
             </Grid>
 
-            <!-- 角丸の切り抜きはコードビハインドの Clip で行う（ClipToBounds は矩形で角丸に追従せず、
-                 下端の操作バーが島の角丸の枠線を塗りつぶしてしまう）。 -->
+            <!-- 角丸の切り抜きはコードビハインドの Clip で行う（ClipToBounds は矩形で角丸に追従しない）。 -->
             <Border x:Name="DialogSurface"
                     Grid.Row="1"
                     Margin="6,0,6,6"
@@ -59,11 +58,7 @@
                                     Margin="24,22,24,20"
                                     HorizontalContentAlignment="Stretch"
                                     VerticalContentAlignment="Stretch" />
-                    <Border Grid.Row="1"
-                            Padding="24,14"
-                            Background="{DynamicResource OmniboxBg}"
-                            BorderBrush="{DynamicResource Divider}"
-                            BorderThickness="0,1,0,0">
+                    <Border Grid.Row="1" Padding="24,14">
                         <StackPanel x:Name="DialogActionHost"
                                     Orientation="Horizontal"
                                     HorizontalAlignment="Right"

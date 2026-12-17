@@ -34,6 +34,8 @@ public sealed partial class AppDialogWindow : Window
         RoundedClip.Attach(this.FindControl<Border>("DialogSurface"));
         WindowBackdrop.SetTransparencyHint(this, useAcrylic);
         UpdateBackdropLayers();
+        // 設定アプリで透過効果を切り替えて戻ってきた場合に追従する。
+        Activated += (_, _) => UpdateBackdropLayers();
     }
 
     public AppDialogWindow(string title, Control content, params Button[] actions)
@@ -87,7 +89,8 @@ public sealed partial class AppDialogWindow : Window
         }
     }
 
-    private void UpdateBackdropLayers() => WindowBackdrop.UpdateLayers(this, _useAcrylic);
+    private void UpdateBackdropLayers()
+        => WindowBackdrop.UpdateLayers(this, _useAcrylic && !AcrylicAvailability.IsBlockedByOs());
 
     private void TitleBar_PointerPressed(object? sender, PointerPressedEventArgs args)
     {

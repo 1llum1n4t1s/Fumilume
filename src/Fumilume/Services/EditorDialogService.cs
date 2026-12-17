@@ -75,9 +75,9 @@ public sealed class EditorDialogService(Window owner) : IEditorDialogService
     public async Task<UnsavedDocumentDecision> ConfirmUnsavedAsync(string documentName)
     {
         var decision = UnsavedDocumentDecision.Cancel;
-        var save = new Button { Content = "保存", IsDefault = true, MinWidth = 88 };
+        var save = new Button { Content = "保存", IsDefault = true, MinWidth = 100 };
         var discard = new Button { Content = "保存しない", MinWidth = 104 };
-        var cancel = new Button { Content = "キャンセル", IsCancel = true, MinWidth = 88 };
+        var cancel = new Button { Content = "キャンセル", IsCancel = true, MinWidth = 100 };
         var dialog = new AppDialogWindow(
             "変更の保存",
             UseAcrylic,
@@ -104,7 +104,7 @@ public sealed class EditorDialogService(Window owner) : IEditorDialogService
 
     public async Task ShowErrorAsync(string title, string message)
     {
-        var close = new Button { Content = "閉じる", IsDefault = true, IsCancel = true, MinWidth = 88 };
+        var close = new Button { Content = "閉じる", IsDefault = true, IsCancel = true, MinWidth = 100 };
         var dialog = new AppDialogWindow(title, UseAcrylic, CreateMessage(message), close);
         close.Click += (_, _) => dialog.Close();
         await dialog.ShowDialog(owner);
@@ -139,7 +139,7 @@ public sealed class EditorDialogService(Window owner) : IEditorDialogService
                 Spacing = 14,
                 Children =
                 {
-                    new TextBlock { Text = $"{label}を入力してください（1～{maximumLine:N0}）" },
+                    CreateMessage($"{label}を入力してください（1～{maximumLine:N0}）"),
                     input,
                 },
             },
@@ -234,8 +234,8 @@ public sealed class EditorDialogService(Window owner) : IEditorDialogService
 
     public async Task<bool> ConfirmAsync(string title, string message)
     {
-        var yes = new Button { Content = "はい", IsDefault = true, MinWidth = 88 };
-        var no = new Button { Content = "いいえ", IsCancel = true, MinWidth = 88 };
+        var yes = new Button { Content = "はい", IsDefault = true, MinWidth = 100 };
+        var no = new Button { Content = "いいえ", IsCancel = true, MinWidth = 100 };
         var dialog = new AppDialogWindow(title, UseAcrylic, CreateMessage(message), yes, no)
         {
             Width = 440,
