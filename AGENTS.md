@@ -9,7 +9,7 @@ Fumilume を変更するエージェント向けのリポジトリ固有規約�
 - `tests/Fumilume.MacE2E/`: Apple Silicon Macの実アプリE2E
 - `scripts/`: リリース・配布スクリプト（`release-local.ps1`、`build-macos-arm64.sh` など）
 - `Directory.Build.props`: 対象フレームワーク、版番号、対応プラットフォーム、警告・lock file 方針の正本
-- `../vps-web/lp/fumilume/`: 製品ページ。配信先と手順は [DESIGN.md の配信先](DESIGN.md#製品ページの配信先)、配信は `../vps-web/deploy/deploy-lp.ps1`
+- `../Web/lp/fumilume/`: 製品ページ。配信先と手順は [DESIGN.md の配信先](DESIGN.md#製品ページの配信先)、配信は `../Web/deploy/deploy-lp.ps1`
 
 ## 共通ルール
 
