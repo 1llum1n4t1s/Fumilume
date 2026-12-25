@@ -12,7 +12,7 @@
 - View: `Views/`、`Styles/`（Avalonia UI、入力接続）
 - ViewModel: `MainWindowViewModel`、`DocumentViewModel`、`PdfDocumentViewModel`、`AppOptionsViewModel`
 - サービス: `Services/`（文書I/O、設定、更新、ダイアログ、検索、解析）
-- 配布: `scripts/`、`../vps-web/lp/fumilume/`
+- 配布: `scripts/`、`../Web/lp/fumilume/`
 
 ViewModel は状態と操作、View は表示とAvalonia固有の接続を担当し、ファイルシステム・OS API・更新UIなどの副作用はサービスへ分離して差し替え可能にします。主要データフローは、起動 → セッション復元 → ファイルを開く → 編集 → 保存の順です。
 
@@ -38,4 +38,4 @@ Velopack更新、署名付きNative AOT、R2配布、配布物検証、通常の
 
 ## 製品ページの配信先
 
-HTMLは `../vps-web/lp/fumilume/`、公開は `fumilume.kagayoi.com` です。詳細は [product-page-hosting.md](docs/design/product-page-hosting.md) を参照してください。
+HTMLは `../Web/lp/fumilume/`、公開は `fumilume.kagayoi.com`（Cloudflare Workers）です。詳細は [product-page-hosting.md](docs/design/product-page-hosting.md) を参照してください。
