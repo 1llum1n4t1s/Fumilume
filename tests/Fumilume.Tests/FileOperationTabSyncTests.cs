@@ -320,6 +320,18 @@ public sealed class FileOperationTabSyncTests(HeadlessAppFixture fixture)
     });
 
     [Fact]
+    public void AcceptingAnUneditedNameWithSurroundingSpacesDoesNotRename() => Run(async ctx =>
+    {
+        var path = ctx.Write("docs", " a.txt", "a");
+        ctx.Dialogs.Reply = " a.txt";
+
+        await ctx.Vm.RenamePathAsync(path);
+
+        Assert.Empty(ctx.Shell.CallsOf(FakeShellFileService.RenameOperation));
+        Assert.Empty(ctx.Dialogs.Errors);
+    });
+
+    [Fact]
     public void FailedRenameReportsTheErrorAndKeepsTheTab() => Run(async ctx =>
     {
         var path = ctx.Write("docs", "a.txt", "a");

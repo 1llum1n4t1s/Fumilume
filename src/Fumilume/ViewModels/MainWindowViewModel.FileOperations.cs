@@ -144,7 +144,8 @@ public sealed partial class MainWindowViewModel
 
         var current = Path.GetFileName(path);
         var input = await _dialogs.PromptTextAsync("名前の変更", "新しい名前を入力してください。", current);
-        if (input is null)
+        // 前後に空白を持つ実在の名前を、未編集の確定で改名しない。
+        if (input is null || string.Equals(input, current, StringComparison.Ordinal))
         {
             return;
         }
