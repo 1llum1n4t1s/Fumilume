@@ -276,7 +276,11 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         Assert.False(scope.ViewModel.SidePanel.IsOpen);
         Assert.False(root.IsEffectivelyVisible);
         Assert.True(button.IsEffectivelyVisible);
-        Assert.True(tabs.Bounds.X < 1, "閉じたタブ列が左端へ寄っていません。");
+        var island = scope.Window.FindControl<Border>("ContentIsland")!;
+        var islandLeft = island.TranslatePoint(default, scope.Window)!.Value.X;
+        var islandRight = island.TranslatePoint(new Point(island.Bounds.Width, 0), scope.Window)!.Value.X;
+        Assert.Equal(scope.Window.Bounds.Width - islandRight, islandLeft, 1);
+        Assert.Equal(islandLeft, tabs.Bounds.X, 1);
 
         button.Command!.Execute(null);
         scope.Window.UpdateLayout();

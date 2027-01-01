@@ -71,6 +71,7 @@ public sealed partial class MainWindow
     }
 
     private const double NarrowSidePanelWidth = 180;
+    private const double ContentIslandSideMargin = 6;
 
     internal static string SidePanelToggleLabel(bool isOpen)
         => isOpen ? "サイドパネルを閉じる" : "サイドパネルを開く";
@@ -86,10 +87,6 @@ public sealed partial class MainWindow
         ToolTip.SetTip(button, SidePanelToggleTip(isOpen, UsesMacPlatformConventions));
     }
 
-    /// <summary>
-    /// 左ペインの開閉を列へ反映する。閉じるときは左ペインと分割線の列を 0 幅にして本文・タブ列を左いっぱいへ広げ、
-    /// 開くときは閉じる前の幅へ戻す（MinWidth/MaxWidth も戻すので、幅制約は開いている間だけ効く）。
-    /// </summary>
     private void ApplySidePanelOpen()
     {
         ApplySidePanelToggleText();
@@ -116,7 +113,7 @@ public sealed partial class MainWindow
         _sidePanelColumn.MinWidth = 0;
         _sidePanelColumn.MaxWidth = 0;
         _sidePanelColumn.Width = new GridLength(0);
-        splitterColumn.Width = new GridLength(0);
+        splitterColumn.Width = new GridLength(ContentIslandSideMargin);
     }
 
     private async void FolderNode_PointerPressed(object? sender, PointerPressedEventArgs args)
