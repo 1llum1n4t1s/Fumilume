@@ -23,6 +23,11 @@ Fumilume を変更するエージェント向けのリポジトリ固有規約�
 - 画面・設定・サービス・起動・ログ・コマンド入口・設定画面を変更する前に [implementation-rules.md](docs/agents/implementation-rules.md) を読む。
 - タブ・ファイルを開く経路・検索・サイドパネル・アウトライン・マクロ・ドロップを変更する前に [workspace-rules.md](docs/agents/workspace-rules.md) を読む。
 - 保存形式・構文ハイライト・PDF・Markdown/CSV プレビュー・フォントを変更する前に [document-formats.md](docs/agents/document-formats.md) を読む。
+- 書式整形を変更する前に [document-formatting.md](docs/agents/document-formatting.md) を読む。
+- 改名・移動・削除とタブの追従、保存・読込の順番を変更する前に [file-operation-consistency.md](docs/agents/file-operation-consistency.md) を読む。
+- 未保存の控えの消去・引き継ぎを変更する前に [session-buffer-cleanup.md](docs/agents/session-buffer-cleanup.md) を読む。
+- 表示位置・カーソル・選択の保持と移動を変更する前に [view-position.md](docs/agents/view-position.md) を読む。
+- 外部から受け取るパスの解決・判定を変更する前に [windows-path-names.md](docs/agents/windows-path-names.md) を読む。
 - PDF の文書内リンク（抽出・クリック移動）を変更する前に [pdf-links.md](docs/agents/pdf-links.md) を読む。
 - 検証の範囲を決める前（UI、R2、macOS、NuGet lockfile、Native AOT の変更時）に [validation-commands.md](docs/agents/validation-commands.md) を読む。
 - GitHub Actions、Dependabot、NuGet キャッシュ、自動マージを変更する前に [ci-workflows.md](docs/agents/ci-workflows.md) を読む。

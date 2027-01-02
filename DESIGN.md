@@ -12,6 +12,7 @@
 - View: `Views/`、`Styles/`（Avalonia UI、入力接続）
 - ViewModel: `MainWindowViewModel`、`DocumentViewModel`、`PdfDocumentViewModel`、`AppOptionsViewModel`
 - サービス: `Services/`（文書I/O、設定、更新、ダイアログ、検索、解析）
+- 順番: `WorkOrder`（保存・開き直し・読み込み・マクロ・ファイル操作の順番を1つの表で管理し、確認なしの上書きと編集の消失を防ぐ。規約は [workspace-rules.md](docs/agents/workspace-rules.md)）
 - 配布: `scripts/`、`../Web/lp/fumilume/`
 
 ViewModel は状態と操作、View は表示とAvalonia固有の接続を担当し、ファイルシステム・OS API・更新UIなどの副作用はサービスへ分離して差し替え可能にします。主要データフローは、起動 → セッション復元 → ファイルを開く → 編集 → 保存の順です。
