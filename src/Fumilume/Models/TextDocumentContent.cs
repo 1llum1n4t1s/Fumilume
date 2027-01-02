@@ -17,7 +17,6 @@ public enum DocumentEncoding
     Iso2022Jp,
 }
 
-/// <summary>保存時に選べる改行コード。文字列の正本を XAML のコマンド引数でも共有する。</summary>
 public static class DocumentNewLines
 {
     public const string CrLf = "\r\n";
@@ -26,10 +25,8 @@ public static class DocumentNewLines
 
     public static bool IsSupported(string value) => value is CrLf or Lf or Cr;
 
-    /// <summary>CRLF・LF・CRを同じ行区切りとして分割する。末尾の空行も保持する。</summary>
     public static string[] SplitLines(string text) => [.. EnumerateLines(text)];
 
-    /// <summary>全行を確保せず順に列挙する。CRLF・LF・CRと末尾の空行を保持する。</summary>
     public static IEnumerable<string> EnumerateLines(string text, CancellationToken cancellationToken = default)
     {
         foreach (var range in EnumerateLineRanges(text, cancellationToken))
@@ -38,17 +35,11 @@ public static class DocumentNewLines
         }
     }
 
-    /// <summary>
-    /// 各行の本文の範囲（区切り文字を含まない）を順に列挙する。区切りと末尾の空行、
-    /// 中止の確認は <see cref="EnumerateLines"/> と同じ。行ごとに文字列を作らずに済むため、
-    /// 一致した行だけを文字列にしたい全文検索で使う。
-    /// </summary>
     public static IEnumerable<Range> EnumerateLineRanges(string text, CancellationToken cancellationToken = default)
     {
         var start = 0;
         for (var index = 0; index < text.Length; index++)
         {
-            // 長い1行の途中でも検索の中止を受け付ける。
             if ((index & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
             if (text[index] is not ('\r' or '\n')) continue;
             cancellationToken.ThrowIfCancellationRequested();
@@ -60,7 +51,6 @@ public static class DocumentNewLines
         yield return start..text.Length;
     }
 
-    /// <summary>行区切りを元の形のまま保ち、各行の本文だけを変換する。</summary>
     public static string TransformLines(string text, Func<string, string> transform)
     {
         var result = new System.Text.StringBuilder(text.Length);
@@ -90,4 +80,13 @@ public static class DocumentNewLines
 public sealed record TextDocumentContent(
     string Text,
     DocumentEncoding Encoding,
-    string NewLine);
+    string NewLine)
+{
+    public string? DiskHash { get; init; }
+
+    public byte[]? OriginalBytes { get; init; }
+
+    public Services.DiskStamp? DiskStamp { get; init; }
+
+    public Services.DiskStamp? LinkStamp { get; init; }
+}

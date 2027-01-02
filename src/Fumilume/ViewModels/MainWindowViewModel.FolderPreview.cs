@@ -1,49 +1,77 @@
+using Fumilume.Services;
 namespace Fumilume.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
-    // 旧セッションの値を往復させるだけで、現行のレイアウトには使わない。
     private double _folderTreeWidth = 240;
 
-    /// <summary>既存の直列オープン経路へ接続し、読込成功後にのみ以前の一時タブを置換する。</summary>
     public async Task OpenFolderFileAsync(string path, bool permanent)
     {
+        var batch = new OpenBatch(++_openSequence) { RecordRecent = permanent };
         await WaitForInitializationAsync();
-        await _openPathsGate.WaitAsync();
+        if (await UsablePathAsync(path) is not { } fullPath)
+        {
+            return;
+        }
+
+        var (responded, loaded) = await ProbeAsync(fullPath);
+        if (!responded)
+        {
+            return;
+        }
+
+        using var work = AcceptRead(() => fullPath);
+        await work.StartAsync();
+        await ShowFolderFileInGateAsync(fullPath, permanent, batch, loaded);
+    }
+
+    private async Task ShowFolderFileInGateAsync(string fullPath, bool permanent, OpenBatch batch, LoadedFile? loaded)
+    {
+        if (!permanent && batch.Request != _openSequence)
+        {
+            return;
+        }
+
+        if (FindOpenFileTab(fullPath) is { } existing)
+        {
+            if (await RefuseOtherItemAsync(existing, fullPath))
+            {
+                return;
+            }
+
+            if (permanent)
+            {
+                existing.IsPreview = false;
+                RecordRecentFile(fullPath);
+                Options.Persist();
+            }
+            SelectOpened(existing, batch);
+            return;
+        }
+
+        var previousPreview = Tabs.FirstOrDefault(tab => tab.IsPreview);
+        BeginDeferMonitoredFilesRefresh();
         try
         {
-            var fullPath = Path.GetFullPath(path);
-            if (FindOpenFileTab(fullPath) is { } existing)
-            {
-                if (permanent)
-                {
-                    existing.IsPreview = false;
-                    RecordRecentFile(fullPath);
-                    Options.Persist();
-                }
-                SelectedTab = existing;
-                return;
-            }
-
-            var previousPreview = Tabs.FirstOrDefault(tab => tab.IsPreview);
-            // 一時タブ（シングルクリックの下見）は履歴へ記録しない。
-            await OpenPathsCoreAsync([fullPath], recordRecent: permanent);
-            if (FindOpenFileTab(fullPath) is not { } opened)
-            {
-                return;
-            }
-
-            opened.IsPreview = !permanent;
-            if (!permanent && previousPreview is { IsPreview: true, IsPinned: false }
-                && previousPreview is not DocumentViewModel { IsModified: true })
-            {
-                // 変更のある文書は上の条件で除いており、確認は出ない（ゲート内から呼べる）。閉じた履歴にも残さない。
-                await CloseTabCoreAsync(previousPreview, recordClosed: false);
-            }
+            await OpenResolvedAsync(fullPath, batch, loaded);
+            FinishOpening(batch);
         }
         finally
         {
-            _openPathsGate.Release();
+            EndDeferMonitoredFilesRefresh();
+        }
+
+        if (FindOpenFileTab(fullPath) is not { } opened)
+        {
+            return;
+        }
+
+        opened.IsPreview = !permanent;
+        if (!permanent && previousPreview is { IsPreview: true, IsPinned: false }
+            && previousPreview is not DocumentViewModel { IsModified: true })
+        {
+            StopMacro();
+            RemoveTabCore(previousPreview);
         }
     }
 }

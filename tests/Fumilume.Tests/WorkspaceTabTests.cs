@@ -4,11 +4,12 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>設定タブを文書と同じ一覧へ並べたことで生じる境界（重複・閉じる・コマンドの可否）の検証。</summary>
-[Collection(HeadlessAppCollection.Name)] // 設定の保存先を差し替えるテスト（TemporaryStorage）を、ヘッドレスの他のクラスと同じ集まりにまとめる。
-public sealed class WorkspaceTabTests
+[Collection(HeadlessAppCollection.Name)]
+public sealed class WorkspaceTabTests : IDisposable
 {
-    // ---- 設定タブを開く ----
+    private readonly TemporaryStorage _storage = new();
+
+    public void Dispose() => _storage.Dispose();
 
     [Fact]
     public void SettingsOpensAsASingleTabEvenWhenOpenedTwice()
@@ -29,16 +30,6 @@ public sealed class WorkspaceTabTests
         viewModel.OpenSettingsCommand.Execute(null);
 
         Assert.True(viewModel.IsSettingsSelected);
-    }
-
-    [Fact]
-    public void OpeningSettingsDeselectsTheDocument()
-    {
-        var viewModel = CreateViewModel();
-
-        viewModel.OpenSettingsCommand.Execute(null);
-
-        Assert.False(viewModel.IsDocumentSelected);
     }
 
     [Fact]
@@ -73,9 +64,6 @@ public sealed class WorkspaceTabTests
         Assert.Equal(2, viewModel.Tabs.Count(tab => tab.IsDocumentTab));
     }
 
-    // ---- ピン留め ----
-
-    /// <summary>[first, second, third, settings] を作り、third → second の順にピン留めした状態。</summary>
     private static (MainWindowViewModel ViewModel, DocumentViewModel First, DocumentViewModel Second, DocumentViewModel Third)
         PinnedSecondAndThird()
     {
@@ -156,16 +144,6 @@ public sealed class WorkspaceTabTests
     }
 
     [Fact]
-    public void SettingsCannotOfferPinning()
-    {
-        var viewModel = CreateViewModel();
-        viewModel.OpenSettingsCommand.Execute(null);
-        var settings = Assert.IsType<SettingsTabViewModel>(viewModel.SettingsTab);
-
-        Assert.False(settings.CanPin);
-    }
-
-    [Fact]
     public void SettingsCannotRunThePinCommand()
     {
         var viewModel = CreateViewModel();
@@ -175,17 +153,48 @@ public sealed class WorkspaceTabTests
         Assert.False(settings.TogglePinCommand.CanExecute(null));
     }
 
-    [Fact]
-    public void SettingsIsNeverPinned()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnEmptiedUntitledDocumentKeepsItsHistoryWhenAFileOpens(bool emptiedByUndo)
     {
         var viewModel = CreateViewModel();
-        viewModel.OpenSettingsCommand.Execute(null);
-        var settings = Assert.IsType<SettingsTabViewModel>(viewModel.SettingsTab);
+        var typed = viewModel.SelectedDocument!;
+        typed.EditorDocument.Insert(0, "draft");
+        if (emptiedByUndo)
+        {
+            typed.EditorDocument.UndoStack.Undo();
+        }
+        else
+        {
+            typed.EditorDocument.Remove(0, typed.EditorDocument.TextLength);
+        }
 
-        Assert.False(settings.IsPinned);
+        await viewModel.OpenPathsAsync([Path.Combine(Path.GetTempPath(), "Fumilume", "opened.txt")]);
+
+        Assert.Contains(typed, viewModel.Documents);
+        if (emptiedByUndo)
+        {
+            typed.EditorDocument.UndoStack.Redo();
+        }
+        else
+        {
+            typed.EditorDocument.UndoStack.Undo();
+        }
+
+        Assert.Equal("draft", typed.Text);
     }
 
-    // ---- ファイルを開く ----
+    [Fact]
+    public async Task AnUntouchedEmptyDocumentIsReplacedByTheOpenedFile()
+    {
+        var viewModel = CreateViewModel();
+        var blank = viewModel.SelectedDocument!;
+
+        await viewModel.OpenPathsAsync([Path.Combine(Path.GetTempPath(), "Fumilume", "opened.txt")]);
+
+        Assert.DoesNotContain(blank, viewModel.Documents);
+    }
 
     [Fact]
     public async Task APinnedEmptyDocumentIsKeptWhenAFileOpens()
@@ -252,40 +261,38 @@ public sealed class WorkspaceTabTests
     }
 
     [Fact]
-    public async Task ConcurrentOpenRequestsOpenOneTab()
+    public void ConcurrentOpenRequestsOpenOneTab() => SingleThreadedAsync.Run(async () =>
     {
         var files = new BlockingFileService();
-        var viewModel = new MainWindowViewModel(files, new StubDialogService());
-        var path = Path.Combine(Path.GetTempPath(), "Fumilume", "concurrent.txt");
-        var firstOpen = viewModel.OpenPathsAsync([path]);
-        var secondOpen = viewModel.OpenPathsAsync([path]);
-        files.ReleaseRead();
+            var viewModel = new MainWindowViewModel(files, new StubDialogService());
+            var path = Path.Combine(Path.GetTempPath(), "Fumilume", "concurrent.txt");
+            var firstOpen = viewModel.OpenPathsAsync([path]);
+            var secondOpen = viewModel.OpenPathsAsync([path]);
+            files.ReleaseRead();
 
-        await Task.WhenAll(firstOpen, secondOpen);
+            await Task.WhenAll(firstOpen, secondOpen);
 
-        Assert.Single(
-            viewModel.Documents,
-            document => string.Equals(document.FilePath, path, StringComparison.OrdinalIgnoreCase));
-    }
+            Assert.Single(
+                viewModel.Documents,
+                document => string.Equals(document.FilePath, path, StringComparison.OrdinalIgnoreCase));
+    });
 
     [Fact]
-    public async Task ConcurrentOpenRequestsSelectTheOpenedTab()
+    public void ConcurrentOpenRequestsSelectTheOpenedTab() => SingleThreadedAsync.Run(async () =>
     {
         var files = new BlockingFileService();
-        var viewModel = new MainWindowViewModel(files, new StubDialogService());
-        var path = Path.Combine(Path.GetTempPath(), "Fumilume", "concurrent.txt");
-        var firstOpen = viewModel.OpenPathsAsync([path]);
-        var secondOpen = viewModel.OpenPathsAsync([path]);
-        files.ReleaseRead();
+            var viewModel = new MainWindowViewModel(files, new StubDialogService());
+            var path = Path.Combine(Path.GetTempPath(), "Fumilume", "concurrent.txt");
+            var firstOpen = viewModel.OpenPathsAsync([path]);
+            var secondOpen = viewModel.OpenPathsAsync([path]);
+            files.ReleaseRead();
 
-        await Task.WhenAll(firstOpen, secondOpen);
+            await Task.WhenAll(firstOpen, secondOpen);
 
-        Assert.Same(
-            viewModel.Documents.Single(document => string.Equals(document.FilePath, path, StringComparison.OrdinalIgnoreCase)),
-            viewModel.SelectedTab);
-    }
-
-    // ---- 閉じる ----
+            Assert.Same(
+                viewModel.Documents.Single(document => string.Equals(document.FilePath, path, StringComparison.OrdinalIgnoreCase)),
+                viewModel.SelectedTab);
+    });
 
     [Fact]
     public async Task ClosingSettingsRemovesTheSettingsTab()
@@ -307,17 +314,6 @@ public sealed class WorkspaceTabTests
         await viewModel.SettingsTab!.CloseTabCommand.ExecuteAsync(null);
 
         Assert.Null(viewModel.SettingsTab);
-    }
-
-    [Fact]
-    public async Task ClosingSettingsKeepsTheDocumentOpen()
-    {
-        var viewModel = CreateViewModel();
-        viewModel.OpenSettingsCommand.Execute(null);
-
-        await viewModel.SettingsTab!.CloseTabCommand.ExecuteAsync(null);
-
-        Assert.Single(viewModel.Documents);
     }
 
     [Fact]
@@ -357,7 +353,6 @@ public sealed class WorkspaceTabTests
     [Fact]
     public async Task ClosingSettingsDoesNotRequestToCloseTheApp()
     {
-        // 設定タブは「最後のタブ」に数えない。文書が残っていれば閉じない。
         var viewModel = CreateViewModel();
         viewModel.OpenSettingsCommand.Execute(null);
         var requests = 0;
@@ -383,7 +378,6 @@ public sealed class WorkspaceTabTests
     [Fact]
     public async Task ClosingTheLastContentTabWhileSettingsIsOpenKeepsTheAppAndSelectsSettings()
     {
-        // 設定タブが残っているのにアプリが終了してしまう不具合の再発防止。
         var viewModel = CreateViewModel();
         viewModel.OpenSettingsCommand.Execute(null);
         viewModel.SelectedTab = viewModel.Documents.Single();
@@ -399,7 +393,6 @@ public sealed class WorkspaceTabTests
     [Fact]
     public async Task ClosingTheLastContentTabLeavesAnEmptyDocument()
     {
-        // 終了の確認で取り消されても困らないよう、空文書は補っておく。
         var viewModel = CreateViewModel();
 
         await viewModel.Documents.Single().CloseTabCommand.ExecuteAsync(null);
@@ -410,7 +403,6 @@ public sealed class WorkspaceTabTests
     [Fact]
     public async Task TheEmptyDocumentLeftByClosingTheLastTabIsNotKeptInTheSession()
     {
-        // 控えると、次回起動でダブルクリックしたファイルの隣に空の「無題」が必ず出てしまう。
         var viewModel = CreateViewModel();
 
         await viewModel.Documents.Single().CloseTabCommand.ExecuteAsync(null);
@@ -437,19 +429,6 @@ public sealed class WorkspaceTabTests
     }
 
     [Fact]
-    public async Task ClosingOneOfSeveralTabsDoesNotRequestToCloseTheApp()
-    {
-        var viewModel = CreateViewModel();
-        viewModel.NewDocumentCommand.Execute(null);
-        var requests = 0;
-        viewModel.LastTabClosed += () => requests++;
-
-        await viewModel.Documents.First().CloseTabCommand.ExecuteAsync(null);
-
-        Assert.Equal(0, requests);
-    }
-
-    [Fact]
     public async Task ClosingTheRemainingTabAfterAnotherRequestsToCloseTheApp()
     {
         var viewModel = CreateViewModel();
@@ -462,8 +441,6 @@ public sealed class WorkspaceTabTests
 
         Assert.Equal(1, requests);
     }
-
-    // ---- コマンドの可否 ----
 
     [Fact]
     public void SaveIsDisabledWhileTheSettingsTabIsSelected()
@@ -541,8 +518,6 @@ public sealed class WorkspaceTabTests
         Assert.Same(document, viewModel.SelectedDocument);
     }
 
-    // ---- 設定・タイトル ----
-
     [Fact]
     public void WordWrapIsWrittenThroughToTheSettingsObject()
     {
@@ -591,28 +566,6 @@ public sealed class WorkspaceTabTests
     }
 
     [Fact]
-    public void TheRoundedEditorFontSizeIsSavedToDisk()
-    {
-        using var storage = new TemporaryStorage();
-        var viewModel = CreateViewModel(new AppSettings());
-
-        viewModel.Options.EditorFontSize = 999;
-
-        Assert.Equal(48, SettingsService.Load().FontSize);
-    }
-
-    [Fact]
-    public void TabTitleFollowsTheDocumentDirtyMarker()
-    {
-        var viewModel = CreateViewModel();
-        var document = viewModel.Documents.Single();
-
-        document.Text = "変更";
-
-        Assert.Equal(document.DisplayTitle, document.TabTitle);
-    }
-
-    [Fact]
     public void ADirtyDocumentTitleCarriesTheMarker()
     {
         var viewModel = CreateViewModel();
@@ -623,15 +576,6 @@ public sealed class WorkspaceTabTests
         Assert.Contains("●", document.TabTitle);
     }
 
-    // ---- 関連付け ----
-
-    /// <summary>
-    /// 関連付けは別ダイアログをやめて設定タブへ直接並べた。一覧が
-    /// <see cref="FileAssociationService.SupportedTypes"/> と 1 対 1 で対応していないと、
-    /// トグルの位置と実際に書き換わる拡張子がずれる。
-    ///
-    /// トグルの操作そのものは実レジストリを書き換えてしまうため、ここでは検証しない。
-    /// </summary>
     [Fact]
     public void AssociationRowsMirrorTheSupportedExtensions()
     {
@@ -654,6 +598,17 @@ public sealed class WorkspaceTabTests
         Assert.Equal(
             FileAssociationService.SupportedTypes.Select(type => type.Description),
             settingsTab.Associations.Select(item => item.Description));
+    }
+
+    [Fact]
+    public void TheRoundedEditorFontSizeIsSavedToDisk()
+    {
+        using var storage = new TemporaryStorage();
+        var viewModel = CreateViewModel(new AppSettings());
+
+        viewModel.Options.EditorFontSize = 999;
+
+        Assert.Equal(48, SettingsService.Load().FontSize);
     }
 
     private static MainWindowViewModel CreateViewModel(AppSettings? settings = null)

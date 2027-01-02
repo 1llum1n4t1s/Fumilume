@@ -5,7 +5,6 @@ using static Fumilume.Tests.PdfLinkFixture;
 
 namespace Fumilume.Tests;
 
-/// <summary>PdfTextServiceが文書内リンクを抽出する経路を、実PDFで確認する。</summary>
 public sealed class PdfTextServiceLinkTests : IDisposable
 {
     private const string LinkRect = "[30 205 200 250]";
@@ -160,6 +159,4 @@ public sealed class PdfTextServiceLinkTests : IDisposable
         Assert.Single(page.Links);
         Assert.NotEmpty(page.Characters);
     }
-
-    // FractionForTop(cognitive 4、正規表現なし)はテスト対象外。
 }

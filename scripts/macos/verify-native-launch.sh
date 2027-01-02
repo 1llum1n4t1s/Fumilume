@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# 配布物の Native AOT 実行ファイルを LaunchServices から起動し、通常終了を確認する。
 bundle="$(cd "$1" && pwd)"
 mkdir -p "$2"
 record_dir="$(cd "$2" && pwd)"
@@ -18,14 +17,12 @@ stage=launch
 cleanup() {
   status=$?
   trap - EXIT
-  # 今回起動したプロセスだけを、失敗時にも残さない。
   if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
     kill "$pid" 2>/dev/null || true
   fi
   if [[ -n "$open_pid" ]] && kill -0 "$open_pid" 2>/dev/null; then
     kill "$open_pid" 2>/dev/null || true
   fi
-  # ユーザー設定は一時 HOME 内だけに生成。診断ログを残して設定を清掃する。
   if [[ -d "$home_dir/Library/Application Support/Fumilume/logs" ]]; then
     mkdir -p "$record_dir/logs"
     cp -R "$home_dir/Library/Application Support/Fumilume/logs/." "$record_dir/logs/"
@@ -57,20 +54,17 @@ kill -0 "$pid"
 logs="$home_dir/Library/Application Support/Fumilume/logs"
 test -d "$logs"
 grep -R -q 'Fumilume を起動します。' "$logs"
-# Finder と同じ AppleEvent 経路で、配布した Native AOT アプリへ文書を渡す。
 document="$record_dir/Native AOT 日本語.txt"
 stage=finder-activation
 printf 'Native AOT で開く日本語の文書\n' > "$document"
 open -a "$bundle" "$document"
 sleep 2
-# quit AppleEvent を送り、強制終了なしで閉じることを確認する。
 stage=quit
 osascript - "$bundle" <<'APPLESCRIPT'
 on run arguments
   try
     tell application (item 1 of arguments) to quit
   on error messageText number errorNumber
-    -- 非同期の保存中は終了要求が一旦キャンセルされる。後段で実際の終了と保存を検証する。
     if errorNumber is not -128 then error messageText number errorNumber
   end try
 end run

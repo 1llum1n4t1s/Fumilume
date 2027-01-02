@@ -3,10 +3,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 検索結果タブが出す状態の文言。検索そのものは <see cref="GrepTests"/> が実ファイルで見ているので、
-/// ここでは検索の結果（件数・読み込んだ数・除外した数・打ち切り）をそのまま返す fake を渡し、文言だけを確かめる。
-/// </summary>
 public sealed class GrepResultStatusTests
 {
     private static readonly GrepQuery Query = new("needle", @"C:\tmp\search", "*", true, false, false);
@@ -106,6 +102,26 @@ public sealed class GrepResultStatusTests
         await tab.RunAsync();
 
         Assert.Equal("検索できませんでした（壊れた）", tab.Status);
+    }
+
+    [Theory]
+    [InlineData("*.txt;/dir/*.txt", "", "1 件（1 ファイル）", "「/dir/*.txt」")]
+    [InlineData("/dir/*.txt", "", "見つかりませんでした（0 ファイルを検索）", "「/dir/*.txt」")]
+    [InlineData("*.txt", "foo.", "見つかりませんでした（0 ファイルを検索）", "この名前は扱えません")]
+    public async Task TheReasonForNotSearchingReachesTheStatus(
+        string mask, string folder, string summary, string reason)
+    {
+        Assert.SkipWhen(folder.Length > 0 && !OperatingSystem.IsWindows(), "扱えない名前は Windows の規則。");
+        using var storage = new TemporaryStorage();
+        File.WriteAllText(Path.Combine(storage.Path, "a.txt"), "needle");
+        var query = new GrepQuery("needle", Path.Combine(storage.Path, folder), mask, false, false, false);
+        var tab = new GrepResultTabViewModel(
+            query, new GrepService(new DocumentFileService()), _ => Task.CompletedTask, _ => Task.CompletedTask);
+
+        await tab.RunAsync();
+
+        Assert.StartsWith(summary + " ／ ", tab.Status);
+        Assert.Contains(reason, tab.Status);
     }
 
     private static GrepResultTabViewModel CreateTab(GrepResult result) => CreateTab(new FakeGrepService(result));

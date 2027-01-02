@@ -4,10 +4,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-// CSV表の構造編集・コピー・消去・塗りつぶし・貼り付け。
-// DocumentViewModel.Prepare*Async → TryApplyPreparedCsvEdit の経路（元に戻す・ブックマーク・古い文書の拒否は VM だけが持つ）と、
-// CsvTableEditingService の直接呼び出し（上限・キャンセル）を、種別ごとのクラスに分ける。
-
 internal static class CsvEditingTestHelper
 {
     public static bool ApplyCsvEdit(DocumentViewModel document, Task<CsvPreparedEdit?> preparation)
@@ -49,7 +45,6 @@ internal static class CsvEditingTestHelper
             Enumerable.Range(0, CsvDocumentParser.MaxPreviewRows + 2).Select(row));
 }
 
-/// <summary>行・列の挿入と削除（PrepareCsvStructureEditAsync）。</summary>
 public sealed class CsvStructureEditTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -273,6 +268,30 @@ public sealed class CsvStructureEditTests
         Assert.Equal("a\r\nb\n", document.Text);
     }
 
+    [Theory]
+    [InlineData("a\rb\n\nc", 1, 1)]
+    [InlineData("a\rb\r\n\nc", 1, 1)]
+    [InlineData("a\rb\rd\n\nc", 1, 2)]
+    public void DeletingRowsNeverJoinsTheSurroundingSeparators(string source, int index, int count)
+    {
+        var document = CsvEditingTestHelper.LoadCsv(source, DocumentNewLines.Lf);
+
+        Assert.True(CsvEditingTestHelper.ApplyCsvEdit(document, document.PrepareCsvStructureEditAsync(document.Text, CsvTableOperation.DeleteRows, index, count, Token)));
+
+        Assert.Equal("a\r\n\nc", document.Text);
+    }
+
+    [Theory]
+    [InlineData("a\r\n\nc", 1, "a\r\n\"\"\n\nc")]
+    [InlineData("\nb", 0, "\"\"\n\nb")]
+    [InlineData("a\r\nb", 1, "a\r\n\"\"\rb")]
+    public void InsertingRowsWithCarriageReturnsNeverJoinsAFollowingLineFeed(string source, int index, string expected)
+    {
+        Assert.True(CsvTableEditingService.TryEdit(source, CsvTableOperation.InsertRows, index, 1, "\r", out var edited, Token));
+
+        Assert.Equal(expected, edited);
+    }
+
     [Fact]
     public void DeletingEveryRowLeavesAnEmptyDocument()
     {
@@ -413,7 +432,6 @@ public sealed class CsvStructureEditTests
     }
 }
 
-/// <summary>行・列・セル範囲のコピー（GetSelectionText・GetRangeText・GetCsvCellRangeTextAsync）。</summary>
 public sealed class CsvCopyTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -597,7 +615,6 @@ public sealed class CsvCopyTests
     }
 }
 
-/// <summary>セル範囲の消去・塗りつぶし・貼り付け（PrepareCsvClearAsync・PrepareCsvFillAsync・PrepareCsvPasteAsync）。</summary>
 public sealed class CsvRangeEditTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -892,7 +909,6 @@ public sealed class CsvRangeEditTests
     }
 }
 
-/// <summary>CsvTableEditingService の入力上限とキャンセル（直接呼び出し）。</summary>
 public sealed class CsvTableEditingLimitTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;

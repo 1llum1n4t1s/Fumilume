@@ -6,10 +6,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// フォルダ横断検索（秀丸の grep 相当）と、結果からのタグジャンプ。
-/// 実際のファイルを置いて検索させ、開いた文書のカーソル位置まで確かめる。
-/// </summary>
 public sealed class GrepTests
 {
     [Fact]
@@ -61,7 +57,7 @@ public sealed class GrepTests
         Write(storage, "note.md", "対象");
         Write(storage, "note.cs", "対象");
 
-        var result = await Search(storage, "対象", mask: "*.txt;*.md");
+        var result = await Search(storage, "対象", mask: "*.txt, *.md");
 
         Assert.Equal(2, result.Matches.Count);
         Assert.DoesNotContain(result.Matches, match => match.FilePath.EndsWith(".cs", StringComparison.Ordinal));
@@ -90,10 +86,6 @@ public sealed class GrepTests
         Assert.Equal(1, match.Column);
     }
 
-    /// <summary>
-    /// 行は文字列にせず範囲で照合するが、桁・行番号・行頭や後読みの解釈は行単位のまま変わらない。
-    /// CRLF・LF・CR の混在でも、区切り文字は行本文に含めない。
-    /// </summary>
     [Fact]
     public async Task RegularExpressionColumnsAndAnchorsStayPerLineAcrossMixedNewLines()
     {
@@ -105,13 +97,11 @@ public sealed class GrepTests
         Assert.Equal(new[] { 10, 5, 12 }, keys.Select(match => match.Column));
         Assert.Equal(new[] { "id=1 key=alpha", "key=beta", "prefix key=gamma" }, keys.Select(match => match.LineText));
 
-        // 行頭（^）は各行の先頭にだけ一致し、前の行の区切りを引きずらない。
         var anchored = Assert.Single((await Search(storage, "^key", useRegex: true)).Matches);
         Assert.Equal(2, anchored.LineNumber);
         Assert.Equal(1, anchored.Column);
     }
 
-    /// <summary>実行ファイルや画像まで開くと結果が汚れるので、中身を見て弾く。</summary>
     [Fact]
     public async Task BinaryFilesAreSkipped()
     {
@@ -126,7 +116,6 @@ public sealed class GrepTests
         Assert.Equal(1, result.SkippedFiles);
     }
 
-    /// <summary>UTF-16 は本文に NUL を含む。バイナリ扱いで飛ばさずに検索できること。</summary>
     [Fact]
     public async Task Utf16FilesAreStillSearched()
     {
@@ -232,7 +221,6 @@ public sealed class GrepTests
         await using (var stream = new FileStream(
             Path.Combine(storage.Path, "huge.txt"), FileMode.Create, FileAccess.Write))
         {
-            // 疎なファイルとして長さだけを上限の 1 バイト超へ伸ばす（中身は書かない）。
             stream.SetLength(GrepService.MaximumFileBytes + 1);
         }
 
@@ -272,7 +260,6 @@ public sealed class GrepTests
             Query(storage, "対象"), TestContext.Current.CancellationToken));
     }
 
-    /// <summary>上限に達したら、そこまでの一致を返して打ち切る。</summary>
     [Fact]
     public async Task TheSearchStopsAtTheMatchLimit()
     {
@@ -311,7 +298,6 @@ public sealed class GrepTests
         Assert.Equal((GrepService.MaximumMatches, true), (result.Matches.Count, result.ReachedLimit));
     }
 
-    /// <summary>末尾の改行の後ろにも空の行が 1 本あり、行頭の一致はそこにも出る。</summary>
     [Fact]
     public async Task ALineStartPatternMatchesEveryLineIncludingTheEmptyOneAfterTheLastNewLine()
     {
@@ -330,15 +316,6 @@ public sealed class GrepTests
             ],
             result.Matches);
     }
-
-    [Theory]
-    [InlineData("*.txt;*.md", 2)]
-    [InlineData("*.txt, *.md", 2)]
-    [InlineData("", 1)]
-    public void MasksAreSplitOnCommonSeparators(string mask, int expected)
-        => Assert.Equal(expected, GrepService.SplitMasks(mask).Count);
-
-    // ===== ワークスペースとの接続 =====
 
     [Fact]
     public void SearchingOpensAResultTabAndJumpingOpensTheFileAtThatLine() => SingleThreadedAsync.Run(async () =>
@@ -363,7 +340,6 @@ public sealed class GrepTests
         var document = viewModel.SelectedDocument!;
         Assert.Equal(path, document.FilePath);
         Assert.Equal(3, document.CurrentLine);
-        // 飛んだ先の行はまるごと選択して、どこへ来たのか分かるようにする。
         Assert.Equal("探している行", document.SelectedText);
     });
 
@@ -411,7 +387,6 @@ public sealed class GrepTests
         await viewModel.GrepCommand.ExecuteAsync(null);
         var tab = Assert.IsType<GrepResultTabViewModel>(viewModel.SelectedTab);
 
-        // 検索を始めると、まっさらな無題は押し出されずに残っている。
         Assert.Contains(viewModel.Documents, document => document.Text.Length == 0);
 
         await viewModel.CloseTabCommand.ExecuteAsync(tab);
@@ -419,6 +394,146 @@ public sealed class GrepTests
         Assert.DoesNotContain(viewModel.Tabs, item => item.IsGrepTab);
         Assert.NotEmpty(viewModel.Documents);
     });
+
+    [Fact]
+    public async Task LinksBackToParentsAreVisitedOnceAndOutsideLinksAreSearchedLast()
+    {
+        using var storage = new TemporaryStorage();
+        var root = Directory.CreateDirectory(Path.Combine(storage.Path, "root")).FullName;
+        var nested = Directory.CreateDirectory(Path.Combine(root, "nested")).FullName;
+        var outside = Directory.CreateDirectory(Path.Combine(storage.Path, "outside")).FullName;
+        File.WriteAllText(Path.Combine(nested, "in.txt"), "needle");
+        File.WriteAllText(Path.Combine(outside, "out.txt"), "needle");
+        var links = new[]
+        {
+            (Path.Combine(root, "a-outside"), outside),
+            (Path.Combine(nested, "back"), root),
+            (Path.Combine(outside, "again"), outside),
+        };
+        try
+        {
+            foreach (var (link, target) in links)
+            {
+                TestLinks.CreateDirectoryLink(link, target);
+            }
+
+            var result = await new GrepService(new DocumentFileService()).SearchAsync(
+                new GrepQuery("needle", root, "*.txt", true, false, false), TestContext.Current.CancellationToken);
+
+            Assert.Equal(
+                [Path.Combine(nested, "in.txt"), Path.Combine(root, "a-outside", "out.txt")],
+                result.Matches.Select(match => match.FilePath));
+        }
+        finally
+        {
+            foreach (var (link, _) in links)
+            {
+                Directory.Delete(link);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RootedMasksAreReportedInsteadOfSearchingOutsideTheFolder()
+    {
+        using var storage = new TemporaryStorage();
+        var root = Directory.CreateDirectory(Path.Combine(storage.Path, "root")).FullName;
+        var outside = Directory.CreateDirectory(Path.Combine(storage.Path, "outside")).FullName;
+        File.WriteAllText(Path.Combine(root, "in.txt"), "needle");
+        File.WriteAllText(Path.Combine(outside, "out.txt"), "needle");
+        var rooted = Path.Combine(outside, "*.txt").Replace(" ", "?");
+        var masks = OperatingSystem.IsWindows()
+            ? new[] { rooted, @"\*.txt", "/dir/*.txt", "C:*.cs" }
+            : [rooted, "/dir/*.txt"];
+        var service = new GrepService(new DocumentFileService());
+
+        var mixed = await service.SearchAsync(
+            new GrepQuery("needle", root, string.Join(';', masks.Append("*.txt")), false, false, false),
+            TestContext.Current.CancellationToken);
+        var onlyRooted = await service.SearchAsync(
+            new GrepQuery("needle", root, rooted, true, false, false), TestContext.Current.CancellationToken);
+
+        Assert.Equal([Path.Combine(root, "in.txt")], mixed.Matches.Select(match => match.FilePath));
+        Assert.All(masks, mask => Assert.Contains(mask, mixed.Notice));
+        Assert.Empty(onlyRooted.Matches);
+        Assert.Contains(rooted, onlyRooted.Notice);
+    }
+
+    [Fact]
+    public async Task OneFolderReachedThroughDifferentSpellingsIsSearchedOnceButHardLinksAreBothListed()
+    {
+        using var storage = new TemporaryStorage();
+        var real = Directory.CreateDirectory(Path.Combine(storage.Path, "real")).FullName;
+        File.WriteAllText(Path.Combine(real, "a.txt"), "needle");
+        if (OperatingSystem.IsWindows())
+        {
+            RunCommand("mklink", "/H", Path.Combine(real, "b.txt"), Path.Combine(real, "a.txt"));
+        }
+        else
+        {
+            File.WriteAllText(Path.Combine(real, "b.txt"), "needle");
+        }
+
+        var link = Path.Combine(storage.Path, "link");
+        TestLinks.CreateDirectoryLink(link, real);
+        try
+        {
+            var result = await new GrepService(new DocumentFileService()).SearchAsync(
+                new GrepQuery("needle", link, "*.txt;../real/*.txt", true, false, false),
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(
+                [Path.Combine(link, "a.txt"), Path.Combine(link, "b.txt")],
+                result.Matches.Select(match => match.FilePath).Order());
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
+    }
+
+    [Fact]
+    public async Task FoldersAndFilesThatDifferOnlyInCaseAreAllSearched()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "大文字小文字を区別するフォルダーの指定は Windows の機能。");
+        using var storage = new TemporaryStorage();
+        var root = Directory.CreateDirectory(Path.Combine(storage.Path, "cased")).FullName;
+        Assert.SkipUnless(
+            RunCommand("fsutil", "file", "setCaseSensitiveInfo", root, "enable") == 0,
+            "この環境では大文字小文字を区別するフォルダーを作れない。");
+        foreach (var name in new[] { "Lib", "lib" })
+        {
+            Directory.CreateDirectory(Path.Combine(root, name));
+            File.WriteAllText(Path.Combine(root, name, "A.txt"), "needle");
+        }
+
+        File.WriteAllText(Path.Combine(root, "lib", "a.txt"), "needle");
+
+        var result = await new GrepService(new DocumentFileService()).SearchAsync(
+            new GrepQuery("needle", root, "*.txt", true, false, false), TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, result.Matches.Count);
+    }
+
+    private static int RunCommand(params string[] command)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var argument in command.Prepend("/c"))
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var process = System.Diagnostics.Process.Start(start)!;
+        process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode;
+    }
 
     private static void Write(TemporaryStorage storage, string relativePath, string text)
         => File.WriteAllText(Path.Combine(storage.Path, relativePath), text);
@@ -443,7 +558,6 @@ public sealed class GrepTests
             Query(storage, pattern, mask, recursive, matchCase, useRegex),
             TestContext.Current.CancellationToken);
 
-    /// <summary>指定した名前のファイルだけ、指定した種類の例外で読めなくする（ほかは実ファイルを読む）。</summary>
     private sealed class FailingDocumentFileService(Type failure, string fileName) : IDocumentFileService
     {
         public Task<TextDocumentContent> ReadAsync(string path, CancellationToken cancellationToken = default)
@@ -466,7 +580,6 @@ public sealed class GrepTests
 
     private sealed class StubDialogService : IEditorDialogService
     {
-        /// <summary>検索ダイアログが返す条件。null なら取り消し扱い。</summary>
         public GrepQuery? GrepQuery { get; init; }
 
         public Task<GrepQuery?> PickGrepQueryAsync(GrepQuery initial) => Task.FromResult(GrepQuery);

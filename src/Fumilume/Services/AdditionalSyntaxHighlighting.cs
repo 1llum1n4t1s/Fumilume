@@ -6,7 +6,6 @@ using AvaloniaEdit.Highlighting.Xshd;
 
 namespace Fumilume.Services;
 
-/// <summary>同梱定義にない設定ファイルの構文。値とキーを別の意味色で扱う。</summary>
 internal static class AdditionalSyntaxHighlighting
 {
     private static readonly Lazy<IHighlightingDefinition> Toml = new(() => Load("TOML", TomlRules));
@@ -26,8 +25,6 @@ internal static class AdditionalSyntaxHighlighting
     private static IHighlightingDefinition Load(string name, string rules)
     {
         var xml = XDocument.Parse($"<SyntaxDefinition name=\"{name}\" xmlns=\"http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008\">{Colors}{rules}</SyntaxDefinition>");
-        // 12.0 の Rule 読込は CDATA を扱わず、要素本文では空白と # を regex の装飾とみなす。
-        // 正規表現を Text ノードへ揃え、定義中の空白・# は文字そのものとして照合する。
         foreach (var element in xml.Descendants().Where(element => element.Name.LocalName is "Rule" or "Begin" or "End"))
         {
             element.Value = $"(?-x:{element.Value})";
@@ -38,7 +35,6 @@ internal static class AdditionalSyntaxHighlighting
         return HighlightingLoader.Load(reader, HighlightingManager.Instance);
     }
 
-    // 初期色も One Dark と揃え、既存の ApplyTheme が意味名から再配色する。
     private const string Colors = """
         <Color name="Property" foreground="#D19A66" />
         <Color name="Section" foreground="#E06C75" />
@@ -52,7 +48,6 @@ internal static class AdditionalSyntaxHighlighting
         <Color name="Entity" foreground="#56B6C2" />
         """;
 
-    // キー用の span を文字列より先に置き、引用キーも Property にする。
     private const string TomlRules = """"
         <RuleSet>
           <Span color="Section">
@@ -111,9 +106,6 @@ internal static class AdditionalSyntaxHighlighting
     private static string CreateYamlRules()
     {
         var rules = new StringBuilder("<RuleSet>");
-        // エンジンは行単位で regex を照合するため、開始行の字下げを終端へ動的に渡せない。
-        // 通常の設定ファイルで使う 0〜32 桁を別 span にし、同じ深さへの dedent で終える。
-        // これより深いブロックは span を開始せず、後続キーへの文字列色の漏れを避ける。
         for (var indent = 0; indent <= 32; indent++)
         {
             for (var sequence = 0; sequence <= 2; sequence++)
@@ -137,7 +129,7 @@ internal static class AdditionalSyntaxHighlighting
         }
 
         rules.Append("""
-              <Span color="Property"><Begin><![CDATA[(?:"(?:\\.|[^"\\])*"|'(?:''|[^'])*')(?=\s*:(?:\s|$|[\[\]{},]))]]></Begin><End><![CDATA[(?=\s*:)]]></End></Span>
+              <Span color="Property"><Begin><![CDATA[(?:"(?<!"[^"]*(?<!\\)(?:\\\\)*\\")(?:\\.|[^"\\])*"|'(?<!'[^']*'')(?:''|[^'])*')(?=\s*:(?:\s|$|[\[\]{},]))]]></Begin><End><![CDATA[(?=\s*:)]]></End></Span>
               <Span color="String" multiline="true"><Begin><![CDATA[(?<=^[ \t]*(?:-[ \t]+)?|:[ \t]+|[\[{,][ \t]*)"]]></Begin><End>"</End><RuleSet><Span color="String"><Begin><![CDATA[\\.]]></Begin><End><![CDATA[(?=)]]></End></Span></RuleSet></Span>
               <Span color="String" multiline="true"><Begin><![CDATA[(?<=^[ \t]*(?:-[ \t]+)?|:[ \t]+|[\[{,][ \t]*)']]></Begin><End>'</End><RuleSet><Span color="String"><Begin>''</Begin><End><![CDATA[(?=)]]></End></Span></RuleSet></Span>
               <Span color="Comment"><Begin><![CDATA[(?<!\S)#]]></Begin></Span>

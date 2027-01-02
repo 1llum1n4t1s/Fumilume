@@ -2,28 +2,18 @@ using Fumilume.Services;
 
 namespace Fumilume.ViewModels;
 
-/// <summary>
-/// タブの右クリックメニューが使うタブ操作（閉じた履歴・複数閉じ・ピン一括・並べ替え・パスのコピー）。
-/// ファイルそのものへの操作（改名・削除・クリップボード・表示・ターミナル）は含めない。
-/// </summary>
 public sealed partial class MainWindowViewModel
 {
     private const int ClosedTabHistoryLimit = 25;
     private const int ClosedTabMenuLimit = 10;
 
-    // 新しい順。セッションには保存しない。
     private readonly List<string> _closedTabPaths = [];
 
-    // ===== 閉じた履歴 =====
-
-    /// <summary>メニューに出す最近閉じたタブのパス（新しい順、最大 10 件）。</summary>
     public IReadOnlyList<string> RecentClosedTabPaths => _closedTabPaths.Take(ClosedTabMenuLimit).ToArray();
 
-    /// <summary>履歴の先頭を開き直す。履歴が空なら何もしない。</summary>
     public Task ReopenClosedTabAsync()
         => _closedTabPaths.Count == 0 ? Task.CompletedTask : ReopenClosedTabAsync(_closedTabPaths[0]);
 
-    /// <summary>履歴の指定パスを開き直す。開けたら履歴から外し、ディスク上に無いパスは外して通知する。</summary>
     public async Task ReopenClosedTabAsync(string path)
     {
         var entry = _closedTabPaths.FirstOrDefault(item => FileNameRules.ArePathsEqual(item, path));
@@ -32,17 +22,19 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        if (!File.Exists(entry))
+        var position = _closedTabPaths.IndexOf(entry);
+        _closedTabPaths.RemoveAt(position);
+        if (!await _files.FileExistsAsync(entry))
         {
-            _closedTabPaths.Remove(entry);
             StatusMessage = $"{Path.GetFileName(entry)} が見つからないため開けません";
             return;
         }
 
         await OpenPathsAsync([entry]);
-        if (FindOpenFileTab(Path.GetFullPath(entry)) is not null)
+        if (FindOpenFileTab(entry) is null
+            && !_closedTabPaths.Any(item => FileNameRules.ArePathsEqual(item, entry)))
         {
-            _closedTabPaths.RemoveAll(item => FileNameRules.ArePathsEqual(item, entry));
+            _closedTabPaths.Insert(Math.Min(position, _closedTabPaths.Count), entry);
         }
     }
 
@@ -56,21 +48,14 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>
-    /// 改名・移動に合わせて履歴のパスを付け替える。フォルダの改名では配下も付け替え、
-    /// 付け替えで重複したパスは新しい方（履歴の前方）だけ残す。
-    /// </summary>
-    internal void RemapClosedTabPaths(string oldPath, string newPath)
+    private void RemapClosedTabPaths(PathRemap remap)
     {
         var remapped = new List<string>(_closedTabPaths.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in _closedTabPaths)
         {
-            var mapped = FileNameRules.IsSameOrDescendant(entry, oldPath)
-                ? FileNameRules.ArePathsEqual(entry, oldPath)
-                    ? newPath
-                    : Path.Combine(newPath, Path.GetRelativePath(oldPath, entry))
-                : entry;
-            if (!remapped.Any(item => FileNameRules.ArePathsEqual(item, mapped)))
+            var mapped = remap.TryFollow(entry, out var rebased) && rebased.Length > 0 ? rebased : entry;
+            if (seen.Add(FileNameRules.NormalizePath(mapped)))
             {
                 remapped.Add(mapped);
             }
@@ -80,7 +65,6 @@ public sealed partial class MainWindowViewModel
         _closedTabPaths.AddRange(remapped);
     }
 
-    /// <summary>パスを持つ文書・PDF タブのパス。それ以外（空文書・設定・検索結果）は null。</summary>
     internal static string? GetTabFilePath(WorkspaceTabViewModel tab) => tab switch
     {
         DocumentViewModel document => document.FilePath,
@@ -88,9 +72,6 @@ public sealed partial class MainWindowViewModel
         _ => null,
     };
 
-    // ===== 新しいタブ・ピン留め =====
-
-    /// <summary>新しい空文書を <paramref name="tab"/> の直後へ開く（ピン留めの群と設定タブの間に収める）。</summary>
     public void NewTabBelow(WorkspaceTabViewModel tab)
     {
         var pinnedCount = PinnedCount();
@@ -123,7 +104,6 @@ public sealed partial class MainWindowViewModel
 
     public void PinTabsBelow(WorkspaceTabViewModel tab) => PinTabs(TabsBelow(tab));
 
-    /// <summary>後ろのピン留めから順に解除する（解除されたタブは通常群の先頭へ入るので、元の順序が保たれる）。</summary>
     public void UnpinAllTabs()
     {
         var pinned = Tabs.Where(tab => tab.IsPinned && !tab.IsSettingsTab).Reverse().ToArray();
@@ -148,8 +128,6 @@ public sealed partial class MainWindowViewModel
         StatusMessage = $"{targets.Length:N0} 件のタブをピン留めしました";
     }
 
-    // ===== 複数のタブを閉じる =====
-
     public bool CanCloseTabsBelow(WorkspaceTabViewModel tab) => TabsBelow(tab).Any(IsClosableInBulk);
 
     public bool CanCloseTabsAbove(WorkspaceTabViewModel tab) => TabsAbove(tab).Any(IsClosableInBulk);
@@ -159,32 +137,24 @@ public sealed partial class MainWindowViewModel
 
     public bool CanCloseUnpinnedTabs() => Tabs.Any(tab => !tab.IsSettingsTab && IsClosableInBulk(tab));
 
-    /// <summary>右側のタブを閉じる（ピン留めは残す）。</summary>
     public Task CloseTabsBelowAsync(WorkspaceTabViewModel tab) => CloseTabsInOrderAsync(TabsBelow(tab));
 
-    /// <summary>左側のタブを閉じる（ピン留めは残す）。</summary>
     public Task CloseTabsAboveAsync(WorkspaceTabViewModel tab) => CloseTabsInOrderAsync(TabsAbove(tab));
 
-    /// <summary>他のタブを閉じる（ピン留めは残す。設定タブは閉じる対象）。</summary>
     public Task CloseOtherTabsAsync(WorkspaceTabViewModel tab)
         => CloseTabsInOrderAsync(Tabs.Where(item => !ReferenceEquals(item, tab)).ToArray());
 
-    /// <summary>ピン留めされていないタブをすべて閉じる（設定タブは除く）。</summary>
     public Task CloseUnpinnedTabsAsync()
         => CloseTabsInOrderAsync(Tabs.Where(tab => !tab.IsSettingsTab).ToArray());
 
     private static bool IsClosableInBulk(WorkspaceTabViewModel tab) => !tab.IsPinned;
 
-    /// <summary>
-    /// ピン留めを除いて順に閉じる。<c>_openPathsGate</c> は保持しない（未保存の保存がゲートを取るため）。
-    /// 未保存確認で取り消されたら残りも閉じずに止める。
-    /// </summary>
     private async Task CloseTabsInOrderAsync(IReadOnlyList<WorkspaceTabViewModel> candidates)
     {
         var closed = 0;
         foreach (var tab in candidates.Where(IsClosableInBulk))
         {
-            if (!Tabs.Contains(tab))
+            if (!Tabs.Contains(tab) || _closingTabs.Contains(tab))
             {
                 continue;
             }
@@ -202,8 +172,6 @@ public sealed partial class MainWindowViewModel
         StatusMessage = $"{closed:N0} 件のタブを閉じました";
     }
 
-    // ===== 開き直す =====
-
     public bool CanReloadAllTabs() => Tabs.Any(CanReloadTab);
 
     public bool CanReloadTabsAbove(WorkspaceTabViewModel tab) => TabsAbove(tab).Any(CanReloadTab);
@@ -216,27 +184,26 @@ public sealed partial class MainWindowViewModel
 
     public Task ReloadTabsBelowAsync(WorkspaceTabViewModel tab) => ReloadTabsAsync(TabsBelow(tab));
 
-    /// <summary>パス付きのテキスト文書だけが対象（PDF・未保存の新規文書・設定・検索結果は対象外）。</summary>
     private static bool CanReloadTab(WorkspaceTabViewModel tab) => tab is DocumentViewModel { FilePath: not null };
 
     private async Task ReloadTabsAsync(IReadOnlyList<WorkspaceTabViewModel> candidates)
     {
-        var reloaded = 0;
-        foreach (var document in candidates.Where(CanReloadTab).Cast<DocumentViewModel>())
+        var documents = candidates.Where(CanReloadTab).Cast<DocumentViewModel>()
+            .Where(document => !Order.HasPending(document, WorkKind.Reload))
+            .ToArray();
+        if (documents.Length == 0)
         {
-            if (!await ReloadDocumentAsync(document))
-            {
-                StatusMessage = $"{reloaded:N0} 件を開き直し、残りを中止しました";
-                return;
-            }
-
-            reloaded++;
+            return;
         }
 
-        StatusMessage = $"{reloaded:N0} 件の文書を開き直しました";
+        var (reloaded, stopped) = await RunInTurnsAsync(
+            documents,
+            AcceptReload,
+            ReloadDocumentAsync);
+        StatusMessage = stopped
+            ? $"{reloaded:N0} 件を開き直し、残りを中止しました"
+            : $"{reloaded:N0} 件の文書を開き直しました";
     }
-
-    // ===== 並べ替え =====
 
     public bool CanMoveTabToStart(WorkspaceTabViewModel tab)
         => !tab.IsSettingsTab && Tabs.IndexOf(tab) > GroupStart(tab);
@@ -244,7 +211,6 @@ public sealed partial class MainWindowViewModel
     public bool CanMoveTabToEnd(WorkspaceTabViewModel tab)
         => !tab.IsSettingsTab && Tabs.IndexOf(tab) is var index and >= 0 && index < GroupEnd(tab);
 
-    /// <summary>同じ群（ピン留め／通常）の先頭へ移す。</summary>
     public void MoveTabToStart(WorkspaceTabViewModel tab)
     {
         if (CanMoveTabToStart(tab))
@@ -253,7 +219,6 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>同じ群（ピン留め／通常）の末尾へ移す。</summary>
     public void MoveTabToEnd(WorkspaceTabViewModel tab)
     {
         if (CanMoveTabToEnd(tab))
@@ -262,11 +227,9 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>ドラッグ並べ替えで index へ動かせるか。設定タブは動かさず、群（ピン留め／通常）の外は群の端へ丸める。</summary>
     public bool CanMoveTabTo(WorkspaceTabViewModel tab, int index)
         => !tab.IsSettingsTab && Tabs.IndexOf(tab) is var current and >= 0 && ClampToGroup(tab, index) != current;
 
-    /// <summary>同じ群の中で index へ移す。群の外は端へ丸め、同じ位置なら何もしない。選択は保つ。</summary>
     public void MoveTabTo(WorkspaceTabViewModel tab, int index)
     {
         if (CanMoveTabTo(tab, index))
@@ -278,20 +241,16 @@ public sealed partial class MainWindowViewModel
     private int ClampToGroup(WorkspaceTabViewModel tab, int index)
         => Math.Clamp(index, GroupStart(tab), Math.Max(GroupStart(tab), GroupEnd(tab)));
 
-    /// <summary>名前順・パス順・反転は、2 つ以上の内容タブがあるときだけ意味がある。</summary>
     public bool CanSortTabs() => Tabs.Count(tab => !tab.IsSettingsTab) > 1;
 
-    /// <summary>タブ名（大文字小文字を区別しない）の昇順。ピン留め群と通常群で別々に並べ、設定タブは末尾。</summary>
     public void SortTabsByName()
         => ApplyTabOrder(group => group.OrderBy(TabNameOf, StringComparer.OrdinalIgnoreCase));
 
-    /// <summary>パスの昇順。パスの無いタブは各群の末尾へ、名前順で置く。</summary>
     public void SortTabsByPath()
         => ApplyTabOrder(group => group
             .OrderBy(tab => GetTabFilePath(tab) is null)
             .ThenBy(tab => GetTabFilePath(tab) ?? TabNameOf(tab), StringComparer.OrdinalIgnoreCase));
 
-    /// <summary>各群の並び順を反転する。</summary>
     public void ReverseTabOrder() => ApplyTabOrder(group => group.Reverse());
 
     private static string TabNameOf(WorkspaceTabViewModel tab)
@@ -348,11 +307,8 @@ public sealed partial class MainWindowViewModel
     private IReadOnlyList<WorkspaceTabViewModel> TabsBelow(WorkspaceTabViewModel tab)
         => Tabs.IndexOf(tab) is var index and >= 0 ? Tabs.Skip(index + 1).ToArray() : [];
 
-    // ===== フォルダ・パスのコピー =====
-
     public bool CanOpenParentFolder(WorkspaceTabViewModel tab) => GetTabFilePath(tab) is not null;
 
-    /// <summary>タブのファイルがあるフォルダを、既存のフォルダを開く経路でフォルダツリーへ開く。</summary>
     public async Task OpenParentFolderAsync(WorkspaceTabViewModel tab)
     {
         if (GetTabFilePath(tab) is { } path && Path.GetDirectoryName(path) is { Length: > 0 } folder)
@@ -361,12 +317,10 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>file URI・Markdown リンクのコピーが使えるか（パスがあり URI にできる）。</summary>
     public bool CanCopyTabPathText(WorkspaceTabViewModel tab) => GetTabFilePath(tab) is not null;
 
     public bool CanCopyAllTabPaths() => Tabs.Any(tab => GetTabFilePath(tab) is not null);
 
-    /// <summary>タブ名（変更印を含まないファイル名・表示名）をコピーする。</summary>
     public Task CopyTabNameAsync(WorkspaceTabViewModel tab) => CopyTabTextAsync(TabNameOf(tab));
 
     public Task CopyTabFileUriAsync(WorkspaceTabViewModel tab)
@@ -379,7 +333,6 @@ public sealed partial class MainWindowViewModel
             ? CopyTabTextAsync(link)
             : Task.CompletedTask;
 
-    /// <summary>パスを持つすべてのタブのパスを、タブの並び順に 1 行ずつコピーする。</summary>
     public Task CopyAllTabPathsAsync()
     {
         var paths = Tabs.Select(GetTabFilePath).OfType<string>().ToArray();
@@ -388,9 +341,15 @@ public sealed partial class MainWindowViewModel
 
     private async Task CopyTabTextAsync(string text)
     {
+        _copyNumber++;
+        _latestCopy = null;
         try
         {
-            await _dialogs.CopyTextAsync(text);
+            await InClipboardOrderAsync(() => WriteOwnClipboardAsync(async () =>
+            {
+                await _dialogs.CopyTextAsync(text);
+                return true;
+            }));
         }
         catch (Exception ex)
         {

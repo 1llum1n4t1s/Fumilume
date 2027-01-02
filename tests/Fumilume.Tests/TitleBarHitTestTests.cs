@@ -1,51 +1,72 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Threading;
 using Fumilume.Views;
+using static Fumilume.Tests.MainWindowTestKit;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 自前タイトルバーが掴めるかどうかの根拠テスト。
-///
-/// Avalonia は Background が未設定（null）の Panel をヒットテストの対象にしないため、
-/// タイトルバーの Grid に Background を置き忘れると PointerPressed が一度も発火せず、
-/// ウィンドウを掴んで動かせなくなる（v1.0.0 の実際の不具合）。
-///
-/// 実際のウィンドウとダイアログで、タイトルバーの Background の設定漏れを検出する。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class TitleBarHitTestTests(HeadlessAppFixture fixture)
 {
     [Fact]
     public void MainWindowTitleBarIsHitTestable() => fixture.Run(() =>
     {
-        using var storage = new TemporaryStorage();
-        var window = new MainWindow();
-        var titleBar = window.FindControl<Grid>("TitleBar");
+        using var scope = new WindowScope(1000, 700);
+        var titleBar = scope.Window.FindControl<Grid>("TitleBar")!;
 
-        Assert.NotNull(titleBar);
-        Assert.NotNull(titleBar.Background);
-    });
-
-    /// <summary>タブ列の余白も窓を掴む場所なので、Background の置き忘れ（ヒットテスト対象外）を検出する。</summary>
-    [Fact]
-    public void MainWindowTabStripIsHitTestable() => fixture.Run(() =>
-    {
-        using var storage = new TemporaryStorage();
-        var window = new MainWindow();
-        var tabStrip = window.FindControl<Grid>("TabStrip");
-
-        Assert.NotNull(tabStrip);
-        Assert.NotNull(tabStrip.Background);
+        Assert.Same(titleBar, HitTestEmptyArea(scope.Window, titleBar));
     });
 
     [Fact]
     public void DialogTitleBarIsHitTestable() => fixture.Run(() =>
     {
-        var dialog = new AppDialogWindow(useAcrylic: false);
-        var titleBar = dialog.FindControl<Grid>("TitleBar");
+        var dialog = new AppDialogWindow(useAcrylic: false) { Width = 400, Height = 300 };
+        dialog.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            var titleBar = dialog.FindControl<Grid>("TitleBar")!;
 
-        Assert.NotNull(titleBar);
-        Assert.NotNull(titleBar.Background);
+            Assert.Same(titleBar, HitTestEmptyArea(dialog, titleBar));
+        }
+        finally
+        {
+            dialog.Close();
+        }
     });
 
+    [Fact]
+    public void MainWindowTabStripIsHitTestableInItsEmptyArea() => fixture.Run(() =>
+    {
+        using var scope = new WindowScope(1000, 700);
+        var tabStrip = scope.Window.FindControl<Grid>("TabStrip")!;
+        scope.Window.UpdateLayout();
+        var point = tabStrip.TranslatePoint(
+            new Point(tabStrip.Bounds.Width - 20, tabStrip.Bounds.Height / 2), scope.Window)!.Value;
+
+        Assert.Same(tabStrip, HitTestRendered(scope.Window, point));
+    });
+
+    private static IInputElement? HitTestEmptyArea(Window window, Control titleBar)
+    {
+        window.UpdateLayout();
+        var point = titleBar.TranslatePoint(new Point(40, titleBar.Bounds.Height / 2), window)!.Value;
+        return HitTestRendered(window, point);
+    }
+
+    private static IInputElement? HitTestRendered(Window window, Point point)
+    {
+        IInputElement? hit = null;
+        for (var tick = 0; tick < 100 && hit is null; tick++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);
+            hit = window.InputHitTest(point);
+        }
+
+        return hit;
+    }
 }

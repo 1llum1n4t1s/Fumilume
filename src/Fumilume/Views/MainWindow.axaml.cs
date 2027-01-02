@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Collections.Concurrent;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -27,7 +29,6 @@ public sealed partial class MainWindow : Window
 
     static MainWindow()
     {
-        // DragDrop は Bubble のみ。クラスハンドラーで AvaloniaEdit の文字ドロップより先に受ける。
         DragDrop.DragEnterEvent.AddClassHandler<TextArea>((area, args) =>
             area.FindAncestorOfType<MainWindow>()?.OnFileDragOver(area, args));
         DragDrop.DragOverEvent.AddClassHandler<TextArea>((area, args) =>
@@ -50,27 +51,29 @@ public sealed partial class MainWindow : Window
     private bool _closeConfirmed;
     private bool _closeCheckInProgress;
     private bool _syncingCaret;
+    private IInputElement? _paletteReturnFocus;
+    private bool _navigatingTabsByKeyboard;
+    private readonly ConditionalWeakTable<GrepResultTabViewModel, StrongBox<Vector>> _grepScrollMemos = [];
+    private GrepResultTabViewModel? _grepScrollRestoreTarget;
+
     private bool _opened;
     private bool _formatDocumentChordPending;
     private DateTime _workspaceChordStarted;
     private readonly Queue<IReadOnlyList<string>> _pendingForwardedArguments = [];
     private Task _forwardedOpen = Task.CompletedTask;
+    private readonly ConcurrentQueue<IReadOnlyList<string>> _forwardedInbox = new();
+    private readonly List<IReadOnlyList<string>> _openingArguments = [];
 
-    /// <summary>XAML ローダー用（プレビューア）。設定は自分で読み込む。</summary>
     public MainWindow()
         : this(null)
     {
     }
 
-    /// <param name="settings">
-    /// <see cref="App"/> が起動時に読み込んだ設定。null のときは自分で読む。
-    /// </param>
     public MainWindow(AppSettings? settings)
         : this(settings, null)
     {
     }
 
-    /// <param name="shellFiles">ファイル操作の実装。null のときは実行中の OS の実装を使う（テストが差し替える）。</param>
     internal MainWindow(AppSettings? settings, IShellFileService? shellFiles)
     {
         InitializeComponent();
@@ -103,10 +106,10 @@ public sealed partial class MainWindow : Window
             ?? throw new InvalidOperationException("エディタを初期化できませんでした。");
         _searchPanel = SearchPanel.Install(_editor);
         _searchPanel.TemplateApplied += SearchPanel_TemplateApplied;
+        InstallView();
         _ = new EditorInputMethod(_editor);
         _editor.TextArea.TextView.BackgroundRenderers.Add(new BookmarkRenderer(() => _boundDocument));
         _bracketHighlighter = new BracketHighlighter(_editor);
-        // AvaloniaEdit の選択用 colorizer より後ろに置き、選択中も透明の前景を保つ。
         _editor.TextArea.TextView.LineTransformers.Add(_fullWidthSpaceHider);
         ApplyUiFontOptions();
         ApplyEditorOptions();
@@ -119,23 +122,27 @@ public sealed partial class MainWindow : Window
         RestoreWindowBounds(settings);
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
-        // 最後のタブを閉じたらアプリも閉じる。終了の確認・セッション保存は通常の閉じる経路（OnClosing）に任せる。
+        _viewModel.PropertyChanging += OnViewModelPropertyChanging;
         _viewModel.LastTabClosed += () => Close();
         UpdateSettingsView();
         _options.PropertyChanged += OnOptionsPropertyChanged;
         _editor.TextArea.Caret.PositionChanged += OnEditorCaretPositionChanged;
         _editor.TextArea.SelectionChanged += OnEditorSelectionChanged;
 
-        // キーボードマクロの記録。移動と削除は AvaloniaEdit が処理する前に見たいので Tunnel で受ける
-        // （読むだけで Handled は立てない）。打った文字そのものは TextEntered から拾う。
-        _editor.TextArea.AddHandler(KeyDownEvent, OnEditorKeyDownForMacro, RoutingStrategies.Tunnel);
-        _editor.TextArea.TextEntered += OnEditorTextEnteredForMacro;
+        InstallMacro();
+        this.FindControl<ListBox>("GrepResultList")!.AddHandler(KeyDownEvent, GrepResults_KeyDown, RoutingStrategies.Tunnel);
+        RevealOnClick("OutlineList", () => _viewModel.SidePanel.SelectedOutlineItem?.LineNumber);
+        RevealOnClick("BookmarkList", () => _viewModel.SidePanel.SelectedBookmark?.LineNumber);
+        var tabList = this.FindControl<ListBox>("TabList")!;
+        tabList.AddHandler(KeyDownEvent, (_, args) =>
+            _navigatingTabsByKeyboard = args.Key is Key.Left or Key.Right or Key.Home or Key.End,
+            RoutingStrategies.Tunnel);
+        tabList.AddHandler(PointerPressedEvent, (_, _) => _navigatingTabsByKeyboard = false, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnGlobalKeyDown, RoutingStrategies.Tunnel);
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragEnterEvent, OnFileDragOver);
         AddHandler(DragDrop.DragOverEvent, OnFileDragOver);
         AddHandler(DragDrop.DropEvent, OnFileDrop);
-        // システムのライト・ダーク切り替えにも強調表示の配色を追従させる。
         ActualThemeVariantChanged += (_, _) =>
         {
             ApplySyntaxHighlighting();
@@ -145,9 +152,9 @@ public sealed partial class MainWindow : Window
 
         _fileChangeMonitor.FileChanged += OnExternalFileChanged;
         Opened += OnOpened;
-        // 拡大率の違うモニターへ移ると、表示領域の DIP 寸法が同じでも PDF の描き直しが要る。
         ScalingChanged += (_, _) => Dispatcher.UIThread.Post(SyncPdfScroll, DispatcherPriority.Loaded);
         Activated += OnActivated;
+        ClosingBehavior = WindowClosingBehavior.OwnerWindowOnly;
         Closing += OnClosing;
         Closed += OnClosed;
     }
@@ -165,8 +172,6 @@ public sealed partial class MainWindow : Window
         ExtendClientAreaTitleBarHeightHint = 0;
         WindowDecorations = WindowDecorations.Full;
 
-        // macOS ではシステムのタイトルバーと traffic lights を使い、自前の Windows 用タイトルバーを隠す。
-        // Row0 はタブ列のために残し、キャプションボタンが無いので右の逃げも不要。
         if (this.FindControl<Grid>("TitleBar") is { } titleBar)
         {
             titleBar.IsVisible = false;
@@ -225,7 +230,7 @@ public sealed partial class MainWindow : Window
 
     private void OnFileDragOver(object? sender, DragEventArgs args)
     {
-        if (!args.DataTransfer.Contains(DataFormat.File))
+        if (RejectDragWhileHeld(args) || !args.DataTransfer.Contains(DataFormat.File))
         {
             return;
         }
@@ -238,12 +243,11 @@ public sealed partial class MainWindow : Window
 
     private void OnFileDrop(object? sender, DragEventArgs args)
     {
-        if (!args.DataTransfer.Contains(DataFormat.File))
+        if (RejectDragWhileHeld(args) || !args.DataTransfer.Contains(DataFormat.File))
         {
             return;
         }
 
-        // エディタへの文字挿入より先に受け取り、初回復元と既存の直列オープンを経由する。
         var paths = GetDroppedFilePaths(args);
         args.Handled = true;
         args.DragEffects = paths.Length > 0
@@ -259,10 +263,11 @@ public sealed partial class MainWindow : Window
     {
         _opened = true;
         UpdateMaximizeRestoreGlyph();
-        // テーマ辞書はウィンドウが VisualRoot へ接続されたあとに確定する。
         ApplyUiFontOptions();
         ApplyEditorOptions();
-        _ = EnableTabMotionAfterAsync(_viewModel.InitializeAsync(Program.StartupArgs));
+        var initialization = _viewModel.InitializeAsync(Program.StartupArgs);
+        _ = KeepStartupArgumentsUntilInitializedAsync(initialization);
+        _ = EnableTabMotionAfterAsync(initialization);
         while (_pendingForwardedArguments.TryDequeue(out var arguments))
         {
             StartForwardedOpen(arguments);
@@ -273,13 +278,12 @@ public sealed partial class MainWindow : Window
             _ = UpdateService.CheckAsync(this, manually: false);
         }
 
-        _editor.Focus();
+        RequestContentFocus();
     }
 
     private void OnActivated(object? sender, EventArgs args)
     {
         _fileChangeMonitor.CheckForChanges();
-        // 設定アプリで透過効果を切り替えて戻ってきた場合に追従する。
         UpdateBackdropLayers();
     }
 
@@ -288,6 +292,7 @@ public sealed partial class MainWindow : Window
 
     private async Task ProcessExternalFileChangeAsync(ExternalFileChangedEventArgs change)
     {
+        await WaitUntilOutsideChangesAreAllowedAsync();
         if (await _viewModel.ProcessExternalFileChangeAsync(change.FullPath))
         {
             _fileChangeMonitor.Acknowledge(change);
@@ -297,12 +302,12 @@ public sealed partial class MainWindow : Window
     private void OnClosed(object? sender, EventArgs args)
     {
         _tabMotion?.Disable();
+        _viewModel.AbandonWaitingShellOperations();
         _viewModel.DisposeFolderTree();
         _fileChangeMonitor.FileChanged -= OnExternalFileChanged;
         _fileChangeMonitor.Dispose();
     }
 
-    /// <summary>別プロセスから転送されたファイルを開き、既存ウィンドウを前面へ戻す。</summary>
     internal void OpenForwardedArguments(IReadOnlyList<string> arguments)
     {
         if (!_opened)
@@ -314,28 +319,64 @@ public sealed partial class MainWindow : Window
         StartForwardedOpen(arguments);
     }
 
-    private void StartForwardedOpen(IReadOnlyList<string> arguments)
-        => _forwardedOpen = OpenForwardedArgumentsAfterAsync(_forwardedOpen, arguments);
-
-    private async Task OpenForwardedArgumentsAfterAsync(
-        Task previous,
-        IReadOnlyList<string> arguments)
+    internal void ReceiveForwardedArguments(IReadOnlyList<string> arguments)
     {
-        await previous;
-        await _viewModel.OpenForwardedPathsAsync(arguments);
+        _forwardedInbox.Enqueue(arguments);
+        Dispatcher.UIThread.Post(DrainForwardedInbox);
+    }
+
+    private void DrainForwardedInbox()
+    {
+        while (_forwardedInbox.TryDequeue(out var arguments))
+        {
+            OpenForwardedArguments(arguments);
+        }
+    }
+
+    private async Task KeepStartupArgumentsUntilInitializedAsync(Task initialization)
+    {
+        IReadOnlyList<string> arguments = Program.StartupArgs
+            .Where(argument => argument.Length > 0 && !argument.StartsWith('-'))
+            .Select(argument => Path.IsPathFullyQualified(argument)
+                ? argument
+                : Path.Combine(Environment.CurrentDirectory, argument))
+            .ToArray();
+        _openingArguments.Add(arguments);
+        await initialization.ConfigureAwait(
+            ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        _openingArguments.Remove(arguments);
+    }
+
+    private void StartForwardedOpen(IReadOnlyList<string> arguments)
+    {
+        _openingArguments.Add(arguments);
+        _forwardedOpen = Task.WhenAll(_forwardedOpen, OpenForwardedArgumentsAndActivateAsync(arguments));
+    }
+
+    private async Task OpenForwardedArgumentsAndActivateAsync(IReadOnlyList<string> arguments)
+    {
+        try
+        {
+            await WaitUntilOutsideChangesAreAllowedAsync();
+            await _viewModel.OpenForwardedPathsAsync(arguments);
+        }
+        finally
+        {
+            _openingArguments.Remove(arguments);
+        }
+
         if (WindowState == WindowState.Minimized)
         {
             WindowState = WindowState.Normal;
         }
 
-        Activate();
+        (OwnedWindows.LastOrDefault() ?? this).Activate();
     }
-
-    // ===== エディタのオプション =====
 
     private void ApplyEditorOptions()
     {
-        // 表示
+        KeepView();
+
         _editor.ShowLineNumbers = _options.ShowLineNumbers;
         _editor.WordWrap = _options.WordWrap;
         _editor.Options.InheritWordWrapIndentation = _options.InheritWordWrapIndentation;
@@ -344,23 +385,19 @@ public sealed partial class MainWindow : Window
         _editor.Options.ColumnRulerPositions = [_options.ColumnRulerPosition];
         _editor.Options.LineHeightFactor = _options.LineHeightFactor;
 
-        // 記号の表示（sakura と同じく種類ごとに切れる）
         _editor.Options.ShowSpaces = _options.ShowSpaces;
         _editor.Options.ShowTabs = _options.ShowTabs;
         _editor.Options.ShowEndOfLine = _options.ShowEndOfLine;
         _editor.Options.ShowBoxForControlCharacters = _options.ShowControlCharacters;
-        // 全角空白はフォントのグリフとして描かれるため、AvaloniaEdit の設定ではなく前景色で隠す。
         _fullWidthSpaceHider.IsEnabled = !_options.ShowFullWidthSpaces;
         _editor.TextArea.TextView.Redraw();
 
-        // 編集
         _editor.Options.IndentationSize = _options.IndentationSize;
         _editor.Options.ConvertTabsToSpaces = _options.ConvertTabsToSpaces;
         _editor.Options.AcceptsTab = _options.AcceptsTab;
         _editor.Options.EnableRectangularSelection = _options.EnableRectangularSelection;
         _editor.Options.EnableVirtualSpace = _options.EnableVirtualSpace;
         _editor.Options.EnableTextDragDrop = _options.EnableTextDragDrop;
-        // 文字のドラッグ設定を切っても、ファイルのドロップは有効に保つ。
         DragDrop.SetAllowDrop(_editor.TextArea, true);
         _editor.Options.CutCopyWholeLine = _options.CutCopyWholeLine;
         _editor.Options.AllowScrollBelowDocument = _options.AllowScrollBelowDocument;
@@ -369,7 +406,6 @@ public sealed partial class MainWindow : Window
         _editor.Options.EnableHyperlinks = _options.EnableHyperlinks;
         _editor.Options.EnableEmailHyperlinks = _options.EnableHyperlinks;
 
-        // VS Code 形式の引用符付きリストを解釈し、最後は等幅フォントへ落とす。
         _editor.FontFamily = new FontFamily(EditorFontFamily.ToAvalonia(_options.EditorFontFamily));
         _editor.FontSize = _options.EditorFontSize;
 
@@ -379,7 +415,6 @@ public sealed partial class MainWindow : Window
 
     private void ApplyCurrentLineColors()
     {
-        // AvaloniaEdit の既定色（緑系）を使わず、テーマに合う青系へ固定する。
         var textView = _editor.TextArea.TextView;
         if (textView.TryFindResource("EditorCurrentLineBg", ActualThemeVariant, out var currentLineBackground))
         {
@@ -394,10 +429,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// 今の文書に合う強調表示を当てる。同梱定義の役割名をOne Dark／One Lightの
-    /// 共通パレットへ割り当ててから、現在のテーマへ適用する。
-    /// </summary>
     private void ApplySyntaxHighlighting()
     {
         _editor.SyntaxHighlighting = _options.EnableSyntaxHighlighting
@@ -411,7 +442,6 @@ public sealed partial class MainWindow : Window
             _editor.Options);
     }
 
-    /// <summary>ウィンドウの継承フォントを変え、明示指定されたアイコンとエディタは各自の設定を保つ。</summary>
     private void ApplyUiFontOptions()
     {
         FontFamily = AppFontFamilies.ResolveUiFont(_options.UiFontFamily);
@@ -432,8 +462,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // エディタに関係しない設定では、構文表示とインデント規則を作り直さない。
-        // テーマは ActualThemeVariantChanged から現在の変種を反映する。
         if (args.PropertyName is nameof(AppOptionsViewModel.SearchMatchCase)
             or nameof(AppOptionsViewModel.SearchUseRegex)
             or nameof(AppOptionsViewModel.SearchUseCaretWord)
@@ -453,10 +481,6 @@ public sealed partial class MainWindow : Window
         ApplyEditorOptions();
     }
 
-    // ===== ウィンドウの地（アクリル / 単色） =====
-
-    /// <summary>設定のアクリル可否をウィンドウへ反映する。実際に効いたかどうかは
-    /// <see cref="TopLevel.ActualTransparencyLevel"/> で確認し、効かない環境では単色へ落とす。</summary>
     private void ApplyBackdrop()
     {
         WindowBackdrop.SetTransparencyHint(this, _options.UseAcrylic);
@@ -465,8 +489,6 @@ public sealed partial class MainWindow : Window
 
     private void UpdateBackdropLayers()
         => WindowBackdrop.UpdateLayers(this, _options.UseAcrylic && !AcrylicAvailability.IsBlockedByOs());
-
-    // ===== ウィンドウ位置とサイズ =====
 
     private void RestoreWindowBounds(AppSettings settings)
     {
@@ -483,7 +505,6 @@ public sealed partial class MainWindow : Window
 
         if (settings.WindowX != int.MinValue && settings.WindowY != int.MinValue)
         {
-            // 位置は画面構成が変わっている可能性があるため、Screens が読める Opened 後に検証して適用する。
             WindowStartupLocation = WindowStartupLocation.Manual;
             Opened += RestorePositionOnce;
         }
@@ -497,7 +518,6 @@ public sealed partial class MainWindow : Window
         {
             Opened -= RestorePositionOnce;
             var target = new PixelPoint(settings.WindowX, settings.WindowY);
-            // 前回のモニターが外れている場合にウィンドウが画面外へ出るのを防ぐ。
             if (Screens.All.Any(screen => screen.Bounds.Contains(target)))
             {
                 Position = target;
@@ -520,7 +540,6 @@ public sealed partial class MainWindow : Window
         settings.WindowMaximized = WindowState is WindowState.Maximized or WindowState.FullScreen;
         if (WindowState == WindowState.Normal)
         {
-            // 最大化・最小化中のサイズを保存すると次回に復元できないので、通常状態のときだけ更新する。
             settings.WindowWidth = Width;
             settings.WindowHeight = Height;
             settings.WindowX = Position.X;
@@ -528,30 +547,166 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // ===== 文書の切り替え =====
-
     private void BindSelectedDocument()
     {
-        if (_boundDocument is not null)
+        if (_boundDocument is { } leaving)
         {
-            _boundDocument.PropertyChanged -= OnBoundDocumentPropertyChanged;
-            _boundDocument.Bookmarks.Changed -= OnBookmarksChanged;
+            _ = leaving.RectangleLines;
+            KeepPlace();
+            leaving.PropertyChanged -= OnBoundDocumentPropertyChanged;
+            leaving.Bookmarks.Changed -= OnBookmarksChanged;
+            leaving.RevealRequested -= QueueViewUpdate;
+            leaving.SelectionPlaced -= ShowSelection;
+            leaving.Leaving -= OnBoundDocumentLeaving;
+            leaving.EditorDocument.UpdateFinished -= OnBoundTextUpdated;
         }
 
         _boundDocument = _viewModel.SelectedDocument;
-        if (_boundDocument is null)
+        _shownPlace = null;
+        _hasMoved = true;
+        var syncing = _syncingCaret;
+        _syncingCaret = true;
+        try
         {
-            // 設定タブを選んでいる状態。エディタは隠れているので空の文書を差しておく。
-            _editor.Document = new TextDocument();
+            if (_boundDocument is null)
+            {
+                _editor.Document = new TextDocument();
+                return;
+            }
+
+            _editor.Document = _boundDocument.EditorDocument;
+            ApplySyntaxHighlighting();
+            InvalidateBookmarks();
+            ShowSelection();
+            _boundDocument.PropertyChanged += OnBoundDocumentPropertyChanged;
+            _boundDocument.Bookmarks.Changed += OnBookmarksChanged;
+            _boundDocument.RevealRequested += QueueViewUpdate;
+            _boundDocument.SelectionPlaced += ShowSelection;
+            _boundDocument.Leaving += OnBoundDocumentLeaving;
+            _boundDocument.EditorDocument.UpdateFinished += OnBoundTextUpdated;
+            QueueViewUpdate();
+        }
+        finally
+        {
+            _syncingCaret = syncing;
+        }
+    }
+
+    private void RevealOnClick(string listName, Func<int?> selectedLine)
+    {
+        var list = this.FindControl<ListBox>(listName)!;
+        list.Tapped += (_, args) => Reveal(args.Source);
+        list.DoubleTapped += (_, args) => Reveal(args.Source);
+        list.AddHandler(PointerPressedEvent, (_, args) =>
+            args.Handled = args.GetCurrentPoint(list).Properties.IsRightButtonPressed
+                || ItemAt(args.Source) is not null,
+            RoutingStrategies.Tunnel);
+        RestoreFocusAfterItemsChange(list);
+
+        static ListBoxItem? ItemAt(object? source)
+            => (source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true);
+
+        void Reveal(object? source)
+        {
+            if (ItemAt(source) is not { } item)
+            {
+                return;
+            }
+
+            list.SelectedIndex = list.IndexFromContainer(item);
+            item.Focus();
+            if (selectedLine() is { } line)
+            {
+                _viewModel.SelectedDocument?.GoToLine(line);
+            }
+        }
+    }
+
+    private void RestoreFocusAfterItemsChange(ListBox list)
+    {
+        var focusedIndex = -1;
+        list.AddHandler(GotFocusEvent, (_, args) =>
+            focusedIndex = (args.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true) is { } item
+                ? list.IndexFromContainer(item)
+                : -1);
+        AddHandler(GotFocusEvent, (_, args) =>
+        {
+            if (args.Source is not Visual visual || !(ReferenceEquals(visual, list) || list.IsVisualAncestorOf(visual)))
+            {
+                focusedIndex = -1;
+            }
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        list.Items.CollectionChanged += (_, _) =>
+        {
+            if (focusedIndex >= 0)
+            {
+                Dispatcher.UIThread.Post(Restore, DispatcherPriority.Background);
+            }
+        };
+
+        void Restore()
+        {
+            if (focusedIndex < 0 || OwnedWindows.Count > 0 || _viewModel.IsCommandPaletteOpen
+                || CanTakeFocus(FocusManager?.GetFocusedElement()))
+            {
+                return;
+            }
+
+            UpdateLayout();
+            if (list.IsEffectivelyVisible
+                && list.ContainerFromIndex(Math.Min(focusedIndex, list.ItemCount - 1)) is { } item)
+            {
+                item.Focus();
+            }
+            else
+            {
+                FocusSelectedContent();
+            }
+        }
+    }
+
+    private ScrollViewer? GrepResultScrollViewer()
+        => this.FindControl<ListBox>("GrepResultList")?.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+
+    private void OnViewModelPropertyChanging(object? sender, PropertyChangingEventArgs args)
+    {
+        if (args.PropertyName != nameof(MainWindowViewModel.SelectedTab)
+            || _viewModel.SelectedGrep is not { } grep
+            || ReferenceEquals(grep, _grepScrollRestoreTarget)
+            || GrepResultScrollViewer() is not { } viewer)
+        {
             return;
         }
 
-        _boundDocument.PropertyChanged += OnBoundDocumentPropertyChanged;
-        _boundDocument.Bookmarks.Changed += OnBookmarksChanged;
-        _editor.Document = _boundDocument.EditorDocument;
-        ApplySyntaxHighlighting();
-        RestoreCaretFromDocument(scrollIntoView: false);
-        InvalidateBookmarks();
+        _grepScrollMemos.AddOrUpdate(grep, new StrongBox<Vector>(viewer.Offset));
+    }
+
+    private void ScheduleGrepScrollRestore()
+    {
+        var grep = _viewModel.SelectedGrep;
+        _grepScrollRestoreTarget = null;
+        if (grep is null || !_grepScrollMemos.TryGetValue(grep, out var memo))
+        {
+            return;
+        }
+
+        _grepScrollRestoreTarget = grep;
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                if (!ReferenceEquals(_grepScrollRestoreTarget, grep) || !ReferenceEquals(_viewModel.SelectedGrep, grep))
+                {
+                    return;
+                }
+
+                _grepScrollRestoreTarget = null;
+                this.FindControl<ListBox>("GrepResultList")?.UpdateLayout();
+                if (GrepResultScrollViewer() is { } viewer)
+                {
+                    viewer.Offset = memo.Value;
+                }
+            },
+            DispatcherPriority.Background);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs args)
@@ -576,25 +731,17 @@ public sealed partial class MainWindow : Window
         }
 
         BindSelectedDocument();
-        if (_viewModel.IsDocumentSelected && !_openingFolderNode)
-        {
-            _editor.Focus();
-        }
         BindSelectedPdf();
+        ScheduleGrepScrollRestore();
+        WatchContentChanges();
+        if (_openingFolderNodeCount == 0)
+        {
+            RequestContentFocus();
+        }
+
         if (_viewModel.IsPdfSelected)
         {
-            // タブ切り替えだけでは Viewport が変わらない場合もあるため、選択時にも渡す。
-            // 表示が切り替わってから、キー操作を受ける表示部分へフォーカスを移す。
-            Dispatcher.UIThread.Post(
-                () =>
-                {
-                    SyncPdfScroll();
-                    if (!_openingFolderNode && _viewModel.IsPdfSelected)
-                    {
-                        this.FindControl<ScrollViewer>("PdfScrollViewer")?.Focus();
-                    }
-                },
-                DispatcherPriority.Loaded);
+            Dispatcher.UIThread.Post(SyncPdfScroll, DispatcherPriority.Loaded);
         }
     }
 
@@ -615,7 +762,7 @@ public sealed partial class MainWindow : Window
     private void OnEditorCaretPositionChanged(object? sender, EventArgs args)
     {
         _bracketHighlighter.InvalidatePairHighlight();
-        if (_syncingCaret || _boundDocument is null)
+        if (_syncingCaret || _boundDocument is not { IsCarrying: false })
         {
             return;
         }
@@ -634,14 +781,12 @@ public sealed partial class MainWindow : Window
 
     private void OnBookmarksChanged(object? sender, EventArgs args) => InvalidateBookmarks();
 
-    /// <summary>印の増減を背景レイヤーへ反映する（印は文字ではないので文書の変更通知では引き直されない）。</summary>
     private void InvalidateBookmarks()
         => _editor.TextArea.TextView.InvalidateLayer(KnownLayer.Background);
 
-    /// <summary>選択範囲の変化を文書側へ渡す。変換系・行編集系のコマンドはこれを対象にする。</summary>
     private void OnEditorSelectionChanged(object? sender, EventArgs args)
     {
-        if (_syncingCaret || _boundDocument is null)
+        if (_syncingCaret || _boundDocument is not { IsCarrying: false })
         {
             return;
         }
@@ -657,6 +802,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnBoundTextUpdated(object? sender, EventArgs args)
+        => OnEditorSelectionChanged(sender, args);
+
     private void PushSelectionToDocument()
     {
         if (_boundDocument is null)
@@ -664,20 +812,44 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        _boundDocument.CaretIndex = _editor.CaretOffset;
         _boundDocument.SelectionStart = _editor.SelectionStart;
         _boundDocument.SelectionLength = _editor.SelectionLength;
+        if (_editor.TextArea.Selection is RectangleSelection rectangle)
+        {
+            var document = _boundDocument;
+            document.SetRectangleSelection(
+                () => ReferenceEquals(_boundDocument, document)
+                    && _editor.TextArea.Selection is RectangleSelection current
+                        ? [.. current.Segments.Select(ToRectangleLine)]
+                        : null);
+        }
+        else
+        {
+            _boundDocument.SetRectangleSelection(null);
+        }
+    }
+
+    private RectangleLine ToRectangleLine(SelectionSegment segment)
+    {
+        var line = _editor.Document.GetLineByOffset(segment.StartOffset);
+        var padding = segment.Length == 0 && segment.StartOffset == line.EndOffset
+            ? Math.Max(0, segment.StartVisualColumn
+                - _editor.TextArea.TextView.GetOrConstructVisualLine(line).VisualLength)
+            : 0;
+        return new RectangleLine(segment.StartOffset, segment.Length, padding);
     }
 
     private void OnBoundDocumentPropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (_syncingCaret)
+        if (_syncingCaret || _boundDocument is { IsCarrying: true })
         {
             return;
         }
 
         if (args.PropertyName == nameof(DocumentViewModel.CaretIndex))
         {
-            RestoreCaretFromDocument(scrollIntoView: true);
+            RestoreCaretFromDocument();
         }
         else if (args.PropertyName is nameof(DocumentViewModel.SelectionStart)
                  or nameof(DocumentViewModel.SelectionLength))
@@ -686,12 +858,10 @@ public sealed partial class MainWindow : Window
         }
         else if (args.PropertyName == nameof(DocumentViewModel.FilePath))
         {
-            // 名前を付けて保存で拡張子が決まったら、その場で強調表示を切り替える。
             ApplySyntaxHighlighting();
         }
     }
 
-    /// <summary>コマンドが動かした選択範囲をエディタへ映す（続けて別の変換を掛けられるように）。</summary>
     private void RestoreSelectionFromDocument()
     {
         if (_boundDocument is null)
@@ -699,56 +869,62 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        var syncing = _syncingCaret;
         _syncingCaret = true;
         try
         {
             var length = _boundDocument.EditorDocument.TextLength;
             var start = Math.Clamp(_boundDocument.SelectionStart, 0, length);
-            _editor.Select(start, Math.Clamp(_boundDocument.SelectionLength, 0, length - start));
+            var selected = Math.Clamp(_boundDocument.SelectionLength, 0, length - start);
+            var caret = Math.Clamp(_boundDocument.CaretIndex, 0, length);
+            _editor.Select(start, selected);
+            if (selected > 0 && caret >= start && caret <= start + selected)
+            {
+                if (caret == start)
+                {
+                    _editor.TextArea.Selection = Selection.Create(_editor.TextArea, start + selected, start);
+                }
+
+                _editor.CaretOffset = caret;
+            }
         }
         finally
         {
-            _syncingCaret = false;
+            _syncingCaret = syncing;
         }
     }
 
-    private void RestoreCaretFromDocument(bool scrollIntoView)
+    private void RestoreCaretFromDocument()
     {
         if (_boundDocument is null)
         {
             return;
         }
 
+        var syncing = _syncingCaret;
         _syncingCaret = true;
         try
         {
-            _editor.CaretOffset = Math.Clamp(
-                _boundDocument.CaretIndex,
-                0,
-                _boundDocument.EditorDocument.TextLength);
-            if (scrollIntoView)
+            var caret = Math.Clamp(_boundDocument.CaretIndex, 0, _boundDocument.EditorDocument.TextLength);
+            var start = _boundDocument.SelectionStart;
+            var selected = _boundDocument.SelectionLength;
+            if (selected > 0
+                && caret == start
+                && _editor.SelectionStart == start
+                && _editor.SelectionLength == selected
+                && _editor.TextArea.Selection is not RectangleSelection)
             {
-                _editor.ScrollToLine(_boundDocument.CurrentLine);
+                _editor.TextArea.Selection = Selection.Create(_editor.TextArea, start + selected, start);
             }
+
+            _editor.CaretOffset = caret;
         }
         finally
         {
-            _syncingCaret = false;
+            _syncingCaret = syncing;
         }
     }
 
-    // ===== コマンドメニューとコマンドパレット =====
-
-    /// <summary>
-    /// エディタの右クリックメニューを <see cref="EditorCommandCatalog"/> から組む。
-    ///
-    /// 変換・整形の類は「今どこを選んでいるか」が決まって初めて意味を持つので、常時見えるツールバーではなく
-    /// 選択したその場に出す。ツールバーへ並べていた区分ボタン 4 つの置き換えでもある。
-    ///
-    /// <c>MenuFlyout.ItemsSource</c> でデータバインドすると、階層メニューの Header と ItemsSource を
-    /// リフレクション束縛（<c>ReflectionBinding</c>）で引くことになり、<c>PublishAot</c> のトリミングで
-    /// 落ちる。項目数は起動時に確定するので、ここで組み立てる。
-    /// </summary>
     private void BuildEditorContextMenu()
     {
         var primaryModifier = UsesMacPlatformConventions ? KeyModifiers.Meta : KeyModifiers.Control;
@@ -785,7 +961,6 @@ public sealed partial class MainWindow : Window
             flyout.Items.Add(parent);
         }
 
-        // 選択が要る項目は、開くたびに今の状態で判断する。
         flyout.Opening += (_, _) =>
         {
             var hasSelection = _editor.SelectionLength > 0;
@@ -803,7 +978,6 @@ public sealed partial class MainWindow : Window
         return item;
     }
 
-    /// <summary>区分の見出しに添えるアイコン。対応が無ければ何も付けない。</summary>
     private static Control? CreateCategoryIcon(string category)
     {
         var glyph = EditorCommandCatalog.CategoryIcons
@@ -813,7 +987,6 @@ public sealed partial class MainWindow : Window
             : new TextBlock { Text = glyph, FontFamily = new FontFamily("fonts:Fumilume#FluentSystemIcons-Regular"), FontSize = 14 };
     }
 
-    /// <summary>メニュー右端へ出すキー表示。読めない書式は表示しないだけで、機能は動く。</summary>
     private static KeyGesture? ParseGesture(string? gesture)
     {
         if (string.IsNullOrWhiteSpace(gesture))
@@ -839,7 +1012,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>コマンド欄が狭いときは、ショートカット、文言の順に隠す。</summary>
     private void CommandPaletteButton_SizeChanged(object? sender, SizeChangedEventArgs args)
     {
         if (this.FindControl<TextBlock>("CommandPaletteShortcutLabel") is { } shortcut)
@@ -856,7 +1028,7 @@ public sealed partial class MainWindow : Window
     private void OnCommandPaletteOpened()
     {
         var input = this.FindControl<TextBox>("CommandPaletteInput");
-        // 開いた直後はレイアウトが済んでいないので、次のフレームで入力欄へ移す。
+        _paletteReturnFocus = FocusManager?.GetFocusedElement();
         Dispatcher.UIThread.Post(() =>
         {
             input?.Focus();
@@ -866,18 +1038,198 @@ public sealed partial class MainWindow : Window
 
     private void CommandPaletteScrim_PointerPressed(object? sender, PointerPressedEventArgs args)
     {
-        // 外側の暗幕を押したときだけ閉じる（パレット本体のクリックは素通しする）。
         if (ReferenceEquals(args.Source, sender))
         {
-            _viewModel.CloseCommandPaletteCommand.Execute(null);
+            DismissCommandPalette(runSelected: false);
             args.Handled = true;
         }
     }
 
     private void CommandPaletteList_DoubleTapped(object? sender, TappedEventArgs args)
     {
-        _viewModel.RunSelectedPaletteCommandCommand.Execute(null);
+        DismissCommandPalette(runSelected: true);
         args.Handled = true;
+    }
+
+    private void DismissCommandPalette(bool runSelected)
+    {
+        if (runSelected)
+        {
+            _viewModel.RunSelectedPaletteCommandCommand.Execute(null);
+        }
+        else
+        {
+            _viewModel.CloseCommandPaletteCommand.Execute(null);
+        }
+
+        if (_viewModel.IsCommandPaletteOpen)
+        {
+            return;
+        }
+
+        var previous = _paletteReturnFocus;
+        _paletteReturnFocus = null;
+        if (runSelected && (OwnedWindows.Count > 0 || CanTakeFocus(FocusManager?.GetFocusedElement())))
+        {
+            return;
+        }
+
+        if (CanTakeFocus(previous) && !ReferenceEquals(previous, this.FindControl<Button>("CommandPaletteButton")))
+        {
+            previous!.Focus();
+        }
+        else
+        {
+            FocusSelectedContent();
+        }
+    }
+
+    private static bool CanTakeFocus(IInputElement? element)
+        => element is Control control
+            && TopLevel.GetTopLevel(control) is not null
+            && control.IsEffectivelyVisible
+            && control.IsEffectivelyEnabled;
+
+    private void FocusSelectedContent()
+    {
+        if (_viewModel.SelectedDocument is { } document)
+        {
+            if (document.IsCsvPreview)
+            {
+                this.GetVisualDescendants().OfType<CsvPreview>().FirstOrDefault()?.Focus();
+            }
+            else if (document.IsMarkdownPreview)
+            {
+                this.GetVisualDescendants().OfType<MarkdownPreview>().FirstOrDefault()?.Focus();
+            }
+            else
+            {
+                _editor.TextArea.Focus();
+            }
+        }
+        else if (_viewModel.IsPdfSelected)
+        {
+            this.FindControl<ScrollViewer>("PdfScrollViewer")?.Focus();
+        }
+        else if (_viewModel.IsGrepSelected && this.FindControl<ListBox>("GrepResultList") is { } results)
+        {
+            var item = results.ContainerFromIndex(Math.Max(0, results.SelectedIndex));
+            results.Focusable = true;
+            ((Control?)item ?? results).Focus();
+        }
+        else if (_viewModel.IsSettingsSelected)
+        {
+            FocusSettingsSearch();
+        }
+    }
+
+    private void RequestContentFocus()
+        => Dispatcher.UIThread.Post(
+            () =>
+            {
+                if (!IsFocusInUseElsewhere())
+                {
+                    UpdateLayout();
+                    FocusSelectedContent();
+                }
+            },
+            DispatcherPriority.Background);
+
+    private void RequestContentFocusIfLost()
+        => Dispatcher.UIThread.Post(
+            () =>
+            {
+                if (!_viewModel.IsCommandPaletteOpen && OwnedWindows.Count == 0
+                    && !CanTakeFocus(FocusManager?.GetFocusedElement()))
+                {
+                    UpdateLayout();
+                    FocusSelectedContent();
+                }
+            },
+            DispatcherPriority.Background);
+
+    private bool IsFocusInUseElsewhere()
+    {
+        if (_viewModel.IsCommandPaletteOpen || OwnedWindows.Count > 0)
+        {
+            return true;
+        }
+
+        var focused = FocusManager?.GetFocusedElement();
+        if (!CanTakeFocus(focused) || focused is not Visual visual)
+        {
+            return false;
+        }
+
+        return focused is TextBox
+            || this.FindControl<Grid>("SidebarRoot")?.IsVisualAncestorOf(visual) == true
+            || (_navigatingTabsByKeyboard && this.FindControl<ListBox>("TabList")?.IsVisualAncestorOf(visual) == true);
+    }
+
+    private GrepResultTabViewModel? _watchedSearch;
+    private DocumentViewModel? _watchedPreview;
+
+    private void WatchContentChanges()
+    {
+        if (_watchedSearch is not null)
+        {
+            _watchedSearch.PropertyChanged -= OnContentChanged;
+        }
+
+        if (_watchedPreview is not null)
+        {
+            _watchedPreview.PropertyChanged -= OnContentChanged;
+        }
+
+        _watchedSearch = _viewModel.SelectedGrep;
+        _watchedPreview = _viewModel.SelectedDocument;
+        if (_watchedSearch is not null)
+        {
+            _watchedSearch.PropertyChanged += OnContentChanged;
+        }
+
+        if (_watchedPreview is not null)
+        {
+            _watchedPreview.PropertyChanged += OnContentChanged;
+        }
+    }
+
+    private void OnContentChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(GrepResultTabViewModel.IsSearching))
+        {
+            RequestContentFocusIfLost();
+        }
+        else if (args.PropertyName is nameof(DocumentViewModel.IsCsvPreview) or nameof(DocumentViewModel.IsMarkdownPreview))
+        {
+            RequestContentFocus();
+            QueueViewUpdate();
+        }
+    }
+
+    private void FocusSettingsSearch()
+    {
+        if (_settingsView is not { } view)
+        {
+            return;
+        }
+
+        if (view.IsLoaded)
+        {
+            view.FindControl<TextBox>("SettingsSearchBox")?.Focus();
+            return;
+        }
+
+        view.Loaded += FocusOnce;
+
+        void FocusOnce(object? sender, RoutedEventArgs args)
+        {
+            view.Loaded -= FocusOnce;
+            if (_viewModel.IsSettingsSelected && !_viewModel.IsCommandPaletteOpen)
+            {
+                view.FindControl<TextBox>("SettingsSearchBox")?.Focus();
+            }
+        }
     }
 
     private void CommandPalette_KeyDown(object? sender, KeyEventArgs args)
@@ -885,13 +1237,11 @@ public sealed partial class MainWindow : Window
         switch (args.Key)
         {
             case Key.Escape:
-                _viewModel.CloseCommandPaletteCommand.Execute(null);
-                _editor.Focus();
+                DismissCommandPalette(runSelected: false);
                 args.Handled = true;
                 break;
             case Key.Enter:
-                _viewModel.RunSelectedPaletteCommandCommand.Execute(null);
-                _editor.Focus();
+                DismissCommandPalette(runSelected: true);
                 args.Handled = true;
                 break;
             case Key.Down:
@@ -905,7 +1255,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>入力欄に居たままでも候補を選び替えられるようにする。</summary>
     private void MovePaletteSelection(int delta)
     {
         var results = _viewModel.CommandPaletteResults;
@@ -922,14 +1271,10 @@ public sealed partial class MainWindow : Window
         this.FindControl<ListBox>("CommandPaletteList")?.ScrollIntoView(next);
     }
 
-    // ===== 検索 =====
-
     private void SearchPanel_TemplateApplied(object? sender, TemplateAppliedEventArgs args)
     {
         var close = _searchPanel.GetVisualDescendants().OfType<Button>()
             .Single(button => ReferenceEquals(button.Command, SearchCommands.CloseSearchPanel));
-        // AvaloniaEdit の RoutedCommand はフォーカス依存の実行可否を再通知しない。
-        // テンプレート生成時の無効状態を残さず、閉じる操作は常にパネルへ直接送る。
         Avalonia.Automation.AutomationProperties.SetAutomationId(close, "CloseSearchPanelButton");
         close.Command = new RelayCommand(_searchPanel.Close);
     }
@@ -937,7 +1282,11 @@ public sealed partial class MainWindow : Window
     private void OpenSearch(bool replace)
     {
         ShowEditorForSearch();
-        // 検索条件の初期値は設定に従う（sakura の共通設定『検索』相当）。
+        if (_searchPanel.IsOpened)
+        {
+            _searchPanel.Close();
+        }
+
         _searchPanel.MatchCase = _options.SearchMatchCase;
         _searchPanel.UseRegex = _options.SearchUseRegex;
 
@@ -960,8 +1309,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // ===== フォルダ横断検索の結果 =====
-
     private void GrepResults_DoubleTapped(object? sender, TappedEventArgs args)
     {
         _viewModel.SelectedGrep?.OpenSelectedCommand.Execute(null);
@@ -982,8 +1329,6 @@ public sealed partial class MainWindow : Window
     private void Find_Click(object? sender, RoutedEventArgs args)
         => OpenSearch(replace: false);
 
-    // ===== ウィンドウ状態 =====
-
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -999,12 +1344,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// 最大化・全画面のときはウィンドウ枠を消す。
-    ///
-    /// 通常時の BorderOnly は、キャプションを自前で描いているぶん OS 側の枠（リサイズ用の掴みしろ）を
-    /// 残すためのもの。最大化・全画面ではリサイズできないので枠に用は無く、画面の端に線が 1 本残るだけになる。
-    /// </summary>
     private void ApplyWindowDecorations(WindowState state)
     {
         if (UsesMacPlatformConventions)
@@ -1020,6 +1359,7 @@ public sealed partial class MainWindow : Window
 
     internal async Task<bool> PrepareForUpdateRestartAsync()
     {
+        _viewModel.StopMacro();
         if (!IsVisible || _closeConfirmed || _closeCheckInProgress)
         {
             return false;
@@ -1028,41 +1368,177 @@ public sealed partial class MainWindow : Window
         _closeCheckInProgress = true;
         try
         {
-            if (!await _viewModel.CanCloseAsync())
+            return await ConfirmAndPersistForCloseAsync(requireSuccessfulSave: true, commit: HoldInputForRestart);
+        }
+        finally
+        {
+            _closeCheckInProgress = false;
+            SetSystemShutdownBlock(false);
+        }
+    }
+
+    internal bool IsClosingInProgress => _closeCheckInProgress || _closeConfirmed;
+
+    private async Task<bool> ConfirmAndPersistForCloseAsync(bool requireSuccessfulSave, Action commit)
+    {
+        var confirmation = new MainWindowViewModel.CloseConfirmation();
+        var waited = new System.Diagnostics.Stopwatch();
+        while (true)
+        {
+            if (!await _viewModel.CanCloseAsync(confirmation))
             {
                 return false;
             }
 
             SaveWindowBounds();
-            return await _viewModel.PersistSessionStateAsync(requireSuccessfulSave: true);
+            if (!await PersistWithForwardingStoppedAsync(requireSuccessfulSave, waited, confirmation))
+            {
+                return false;
+            }
+
+            if (_viewModel.IsCovered(confirmation))
+            {
+                commit();
+                return true;
+            }
+
+            ForwardingReceiver?.ResumeAccepting();
+        }
+    }
+
+    internal SingleInstanceCoordinator? ForwardingReceiver { get; set; } = Program.SingleInstance;
+
+    internal Func<Task>? StoppingForwarding { get; set; }
+
+    internal TimeSpan OpenBeforeCloseLimit { get; set; } = TimeSpan.FromSeconds(3);
+
+    private async Task<bool> PersistWithForwardingStoppedAsync(
+        bool requireSuccessfulSave,
+        System.Diagnostics.Stopwatch waited,
+        MainWindowViewModel.CloseConfirmation confirmation)
+    {
+        waited.Start();
+        var receiver = ForwardingReceiver;
+        if (receiver is not null)
+        {
+            await receiver.StopAcceptingAsync();
+        }
+
+        if (StoppingForwarding is { } stopping)
+        {
+            await stopping();
+        }
+
+        var persisted = false;
+        try
+        {
+            var remaining = (_options.RestoreSession ? OpenBeforeCloseLimit : TimeSpan.Zero) - waited.Elapsed;
+            var deadline = Task.Delay(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+            Task drained;
+            bool finished;
+            do
+            {
+                DrainForwardedInbox();
+                drained = _forwardedOpen;
+                var opening = Task.WhenAll(_viewModel.WaitForInitializationAsync(), drained);
+                finished = opening.IsCompleted || await Task.WhenAny(opening, deadline) == opening;
+                persisted = await _viewModel.PersistSessionStateAsync(
+                    requireSuccessfulSave, finished ? null : UnopenedForwardedPaths(), confirmation);
+            }
+            while (persisted && finished
+                && (!_forwardedInbox.IsEmpty || !ReferenceEquals(drained, _forwardedOpen)));
         }
         finally
         {
-            _closeCheckInProgress = false;
+            waited.Stop();
+            if (!persisted)
+            {
+                receiver?.ResumeAccepting();
+            }
         }
+
+        return persisted;
+    }
+
+    private void HoldInputForRestart()
+    {
+        _viewModel.StopMacro();
+        HoldInput();
+    }
+
+    internal void AbandonUpdateRestart()
+    {
+        if (_heldInput is null)
+        {
+            return;
+        }
+
+        ForwardingReceiver?.ResumeAccepting();
+        ReleaseInput();
+    }
+
+    internal void KeepUnopenedFilesForRestart()
+    {
+        if (UnopenedForwardedPaths() is { Length: > 0 })
+        {
+            PersistForShutdown();
+        }
+    }
+
+    private string[] UnopenedForwardedPaths()
+        => [.. _openingArguments
+            .Concat(_pendingForwardedArguments)
+            .Concat(_forwardedInbox)
+            .SelectMany(arguments => arguments)];
+
+    private bool PersistForShutdown()
+    {
+        var persisted = _viewModel.PersistSessionStateForShutdown(UnopenedForwardedPaths());
+        if (!persisted)
+        {
+            AppLogger.For<MainWindow>().Warn("システム終了時にセッションを保存できませんでした。");
+        }
+
+        return persisted;
     }
 
     private async void OnClosing(object? sender, WindowClosingEventArgs args)
     {
-        // 終了は確認で取り消せるので、ここでは終えるだけにし、無効化は OnClosed で行う。
         _tabMotion?.FinishAll();
+        _viewModel.StopMacro();
         if (_closeConfirmed)
         {
             return;
         }
 
-        if (RequiresSynchronousShutdownPersistence(args.CloseReason))
+        var systemEnd = RequiresSynchronousShutdownPersistence(args.CloseReason);
+        if (systemEnd && !WouldLoseContentOnSystemShutdown())
         {
             SaveWindowBounds();
-            if (!_viewModel.PersistSessionStateForShutdown())
+            var receiver = ForwardingReceiver;
+            receiver?.StopAccepting();
+            if (PersistForShutdown() || !_viewModel.HoldsUnstoredContent)
             {
-                AppLogger.For<MainWindow>().Warn("システム終了時にセッションを保存できませんでした。");
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsVisible)
+                    {
+                        receiver?.ResumeAccepting();
+                    }
+                });
+                return;
             }
 
-            return;
+            receiver?.ResumeAccepting();
         }
 
         args.Cancel = true;
+        if (systemEnd)
+        {
+            SetSystemShutdownBlock(true);
+            BringToUserForShutdownConfirmation();
+        }
+
         if (_closeCheckInProgress)
         {
             return;
@@ -1071,45 +1547,34 @@ public sealed partial class MainWindow : Window
         _closeCheckInProgress = true;
         try
         {
-            // 未保存の確認より先に「終了しますか？」を出す（sakura の m_bExitConfirm）。
-            // 未保存があるときは続く CanCloseAsync が保存の要否を尋ねるので、確認は二段になる。
-            if (_options.ConfirmOnExit &&
+            if (!systemEnd && _options.ConfirmOnExit &&
                 !await _viewModel.ConfirmExitAsync())
             {
                 return;
             }
 
-            if (!await _viewModel.CanCloseAsync())
-            {
-                return;
-            }
-
-            SaveWindowBounds();
-
-            // 未保存の内容をセッションへ預けられなかったときは閉じない（黙って捨てるより止まる）。
-            if (!await _viewModel.PersistSessionStateAsync())
-            {
-                return;
-            }
-
-            _closeConfirmed = true;
-            Close();
+            await ConfirmAndPersistForCloseAsync(
+                requireSuccessfulSave: false,
+                commit: () =>
+                {
+                    SetSystemShutdownBlock(false);
+                    _closeConfirmed = true;
+                    Close();
+                });
         }
         finally
         {
             _closeCheckInProgress = false;
+            SetSystemShutdownBlock(false);
         }
     }
 
     internal static bool RequiresSynchronousShutdownPersistence(WindowCloseReason reason)
-        => reason == WindowCloseReason.OSShutdown;
-
-    // ===== タイトルバー =====
+        => reason == WindowCloseReason.OSShutdown
+            || reason == WindowCloseReason.ApplicationShutdown && OperatingSystem.IsWindows();
 
     private void TitleBar_PointerPressed(object? sender, PointerPressedEventArgs args)
     {
-        // キャプションボタンの上はボタン自身の操作に任せる。ここで掴むとクリックがドラッグに化ける。
-        // タブ列でもこのハンドラを共用する。タブの上はタブ自身の選択・ドラッグ操作に任せ、余白だけで窓を動かす。
         if (IsOnWindowControl(args.Source))
         {
             return;
@@ -1131,7 +1596,6 @@ public sealed partial class MainWindow : Window
         ToggleMaximize();
     }
 
-    /// <summary>窓の移動・最大化に使ってはいけない場所（ボタンの上、またはタブ <see cref="ListBoxItem"/> の上）か。</summary>
     internal static bool IsOnWindowControl(object? source)
         => source is Visual visual
            && (visual.FindAncestorOfType<Button>(includeSelf: true) is not null

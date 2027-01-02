@@ -9,22 +9,14 @@ using Avalonia.VisualTree;
 
 namespace Fumilume.Views;
 
-/// <summary>
-/// 横タブ列の短い動き（選択の形・新しいタブの幅・閉じた後の詰め）。ウィンドウごとに 1 つ持つ。
-/// 値はローカル値で直接書き、終わったら消してスタイルの値へ戻す。時計は
-/// <see cref="TopLevel.RequestAnimationFrame"/> の時刻で、各動きは最初のフレームを 0 とする。
-/// <see cref="Enable"/> までは何も動かさない（セッション復元と起動引数のタブは静止で出す）。
-/// </summary>
 internal sealed class TabStripMotion
 {
     internal static readonly TimeSpan SelectDuration = TimeSpan.FromMilliseconds(130);
     internal static readonly TimeSpan AddDuration = TimeSpan.FromMilliseconds(167);
     internal static readonly TimeSpan CloseDuration = TimeSpan.FromMilliseconds(150);
 
-    /// <summary>テストアセンブリは false にして、既存のテストを静止した状態で動かす。</summary>
     internal static bool DefaultEnabled = true;
 
-    // 静的にしない: SplineEasing は AvaloniaObject を持ち、作ったスレッドが UI スレッドとして扱われる。
     private readonly SplineEasing _decelerate = new(0, 0, 0.2, 1);
     private readonly TopLevel _host;
     private readonly ListBox _tabList;
@@ -48,7 +40,6 @@ internal sealed class TabStripMotion
         _panel = panel;
         _tabWidth = tabWidth;
         _selectedItem = tabList.SelectedItem;
-        // 通知は測定の途中で来るので、値を書き戻すのは測定の後にする。
         panel.PropertyChanged += (_, args) =>
         {
             if (args.Property == TabStripPanel.IsOverflowingProperty)
@@ -62,7 +53,6 @@ internal sealed class TabStripMotion
 
     internal void Enable() => IsEnabled = !_disposed;
 
-    /// <summary>ウィンドウを閉じた後。進行中の動きを終え、以後は動かさない。</summary>
     internal void Disable()
     {
         FinishAll();
@@ -86,7 +76,6 @@ internal sealed class TabStripMotion
 
     internal void OnTabsChanged(NotifyCollectionChangedEventArgs args, IReadOnlyList<object> tabs)
     {
-        // 直前の追加の幅はまだ測定に入っていないことがあるので、あふれの予測へ足す。
         var unmeasured = _growing is null ? 0 : _tabWidth() - _growing.Bounds.Width;
         FinishLayout();
         if (!IsEnabled || _panel.IsOverflowing)
@@ -109,8 +98,6 @@ internal sealed class TabStripMotion
             }
             else if (tabs.Count > 0 && FindContainer(tabs[^1]) is { } last)
             {
-                // ＋の余白にすると一覧の外が先に測り直され、古い一覧の幅と合算されて一瞬あふれる。
-                // 残る最後のタブの右余白なら一覧の中で完結する。
                 StartGap(last, trailing: true);
             }
         }
@@ -133,7 +120,6 @@ internal sealed class TabStripMotion
 
     internal void OnSelectionChanged()
     {
-        // 並べ替えや削除の途中の「選択なし」と、同じ項目の選び直しは数えない。
         if (_tabList.SelectedItem is not { } item || ReferenceEquals(item, _selectedItem))
         {
             return;
@@ -204,7 +190,6 @@ internal sealed class TabStripMotion
         RequestFrame();
     }
 
-    /// <summary>閉じたタブの幅を、後ろのタブの左余白（無ければ前のタブの右余白）に残してから詰める。</summary>
     private void StartGap(Control neighbor, bool trailing)
     {
         var width = _tabWidth();
@@ -219,7 +204,6 @@ internal sealed class TabStripMotion
 
     private void StartSelection(Control container)
     {
-        // テンプレート未適用のままだと、完成した形が 1 フレーム出てしまう。
         Prepare(container);
         if (container.GetVisualDescendants().OfType<TabShape>().FirstOrDefault() is not { } shape)
         {
@@ -296,8 +280,6 @@ internal sealed class TabStripMotion
         Tick(now);
         if (_selection is not null || _layout is not null)
         {
-            // 画面に変化の無いフレームの後は次の描画が予約されず、呼び戻しが来ない
-            // （レイアウトの丸めで幅が変わらないときに起きる）。動いている間は毎フレーム再描画させる。
             _panel.InvalidateVisual();
             RequestFrame();
         }

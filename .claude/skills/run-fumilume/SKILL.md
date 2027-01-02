@@ -47,10 +47,8 @@ Get-Content "$w\sample.txt"                   # first line ADDED
 
 ## テスト
 
-テストプロジェクトの lock file が本体の依存とずれていて、`--locked-mode` の復元は NU1004 で失敗する。lock file を一時フォルダーへ逃がして復元する（追跡ファイルを変えないため）。
-
 ```powershell
-dotnet restore tests/Fumilume.Tests/Fumilume.Tests.csproj -p:NuGetLockFilePath="$env:TEMP\run-skills\Fumilume\test.lock.json" -p:RestoreLockedMode=false
+dotnet restore tests/Fumilume.Tests/Fumilume.Tests.csproj --locked-mode
 dotnet test --project tests/Fumilume.Tests/Fumilume.Tests.csproj -c Release --no-restore -- --filter-class Fumilume.Tests.DocumentFileServiceTests
 ```
 

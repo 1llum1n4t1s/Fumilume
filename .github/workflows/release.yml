@@ -1,18 +1,5 @@
 name: Release
 
-# Windows と Apple Silicon Mac の署名付きリリースを GitHub Actions で行い、R2 (fumilume.kagayoi.com) へ配信する。
-# - 手順の本体は scripts/release-all.ps1 で、ローカル実行と同じ処理を通す:
-#   先に単体テストを実行し (失敗したら配信しない)、macos-release.yml (GitHub 提供 Mac ランナーでの Native AOT・署名・公証・E2E) を起動して完了を待ち、
-#   Windows を release-local.ps1 で build・署名・配信してから、検証済みの Mac 成果物を publish-macos.ps1 で配信する。
-# - 署名: Windows は Sigilune (https://github.com/1llum1n4t1s/Sigilune) が Certum SimplySign のクラウド鍵で行う。
-#   本人の PC や SimplySign Desktop は不要。Mac の署名・公証は従来どおり macos-release.yml が行う。
-# - 起動: main の commit に付けた軽量タグ v<版> の push で自動起動する。/vava がタグを push すると始まる。
-#   workflow_dispatch は同じタグを --ref v<版> に指定した再実行にだけ使う (タグ以外の指定は guard job が拒否する)。
-#   push 起動では inputs.skip_upload が空になるため、常に完全リリース (配信まで行う) になる。
-#   GitHub Release は作らない。Environment "release" は版タグだけを許可する。
-#   Mac CI (macos-release.yml) は release-all.ps1 が同じタグを --ref にして起動し、完了を待つ。
-# - 秘密情報: Environment "release" の Secrets だけを使う
-#   (SIGILUNE_EMAIL / SIGILUNE_TOTP_URI / CLOUDFLARE_API_TOKEN)。macos-release.yml の起動と監視には GITHUB_TOKEN を使う。
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
@@ -27,12 +14,10 @@ permissions:
   contents: read
 
 concurrency:
-  # 同じリポジトリのリリースは同時に走らせない (R2 の固定名ファイルと旧版清掃を取り合わないように)。
   group: release
   cancel-in-progress: false
 
 jobs:
-  # タグ・commit・版の一致を、Environment も Secrets も無い job で先に確かめる。
   guard:
     name: タグ検査
     runs-on: ubuntu-latest
@@ -51,103 +36,200 @@ jobs:
           [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::版タグの形ではない: $GITHUB_REF_NAME"; exit 1; }
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           version="${GITHUB_REF_NAME#v}"
-          # 軽量タグで、いまもこの commit を指すこと
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.type+" "+.object.sha')" == "commit $GITHUB_SHA" ]] \
             || { echo "::error::タグが $GITHUB_SHA を指す軽量タグではない"; exit 1; }
-          # 既定ブランチの祖先であること (depth=1 の checkout では誤判定するため compare API で見る)
           default="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"
           cmp="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$default?per_page=1" --jq '.status+" "+(.behind_by|tostring)')"
           [[ "$cmp" == "ahead 0" || "$cmp" == "identical 0" ]] || { echo "::error::$default の祖先ではない ($cmp)"; exit 1; }
-          # 版ファイルとの一致
           file="$(gh api "repos/$GITHUB_REPOSITORY/contents/Directory.Build.props?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' | sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' | head -1)"
           [[ "$file" == "$version" ]] || { echo "::error::版ファイル $file とタグ $version が違う"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  release:
+  package:
     needs: guard
-    # Native AOT の win-arm64 リンクは VS 2026 (MSVC 14.5x) を前提にするため windows-2025 を使う。
     runs-on: windows-2025
-    # Mac CI (最大 90 分) の完了待ちを含むため長めに取る。
-    timeout-minutes: 180
+    timeout-minutes: 60
     environment: release
     permissions:
       contents: read
-      # release-all.ps1 が macos-release.yml を起動 (gh workflow run) し、実行状態を監視するため。
       actions: write
-      # gh run watch はジョブのチェック結果を読むため checks: read が要る。
-      checks: read
+    outputs:
+      mac-run-id: ${{ steps.reuse.outputs.mac-run-id || steps.mac.outputs.run-id }}
+      artifact-id: ${{ steps.saved.outputs.artifact-id || steps.artifact.outputs.artifact-id }}
+      hash-list-sha256: ${{ steps.reuse.outputs.hash-list-sha256 || steps.windows.outputs.hash-list-sha256 }}
     defaults:
       run:
         shell: pwsh
     steps:
       - name: リポジトリをチェックアウト
-        # actions/checkout@v7.0.1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
       - name: 版タグと版の一致を確認
-        # Directory.Build.props の版と実行中の ref (タグ v<版>) が違う誤配信を、Secrets を使う step より前に止める。
-        # 版の読み方は scripts/release-all.ps1 と同じ式にする。guard job の検査に重ねた二重確認。
         run: |
           $version = ([xml](Get-Content ./Directory.Build.props -Raw)).Project.PropertyGroup.Version
           if ($env:GITHUB_REF_TYPE -cne 'tag' -or $env:GITHUB_REF_NAME -cne "v$version") {
             throw "タグ v$version 以外ではリリースできません: $env:GITHUB_REF"
           }
 
+      - name: 公開が始まった版は保存済みの成果物を探す
+        id: saved
+        if: ${{ inputs.skip_upload != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          . ./scripts/ReleaseVerify.Common.ps1
+          $id = Find-SavedReleaseArtifact -BaseUrl 'https://fumilume.kagayoi.com' -Version $env:RELEASE_VERSION -Repository $env:GITHUB_REPOSITORY -RunId $env:GITHUB_RUN_ID -Commit $env:GITHUB_SHA
+          if ($id) { "artifact-id=$id" >> $env:GITHUB_OUTPUT }
+
+      - name: 作業先を決める
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "Fumilume\release-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          "WORK_DIR=$(Join-Path $root 'work')" >> $env:GITHUB_ENV
+          "RECORD_DIR=$(Join-Path $root 'record')" >> $env:GITHUB_ENV
+
+      - name: 保存済みの成果物を取得
+        if: steps.saved.outputs.artifact-id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ steps.saved.outputs.artifact-id }}
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ env.WORK_DIR }}/packages
+
+      - name: 保存済みの成果物を照合
+        id: reuse
+        if: steps.saved.outputs.artifact-id != ''
+        env:
+          RELEASE_VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          . ./scripts/ReleaseVerify.Common.ps1
+          $saved = Read-SavedRelease -PackagesRoot (Join-Path $env:WORK_DIR 'packages') -Version $env:RELEASE_VERSION -RunId $env:GITHUB_RUN_ID -Commit $env:GITHUB_SHA
+          "mac-run-id=$($saved.MacRunId)" >> $env:GITHUB_OUTPUT
+          "hash-list-sha256=$($saved.HashListSha256)" >> $env:GITHUB_OUTPUT
+
       - name: .NET SDK をセットアップ
-        # actions/setup-dotnet@v6.1.0
+        if: steps.saved.outputs.artifact-id == ''
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          # SDK はリポジトリ直下の global.json (rollForward: disable) で固定し、ローカル・Mac CI と揃える。
           global-json-file: global.json
 
       - name: R2 転送の mock 検証
-        # 署名・アップロードより前に、既存の検証をリリースの流れに入れる。失敗したら配信しない。
+        if: steps.saved.outputs.artifact-id == ''
         run: ./tests/R2Transfer/Run.ps1 -WorkRoot (Join-Path $env:RUNNER_TEMP 'fumilume-r2-transfer')
 
       - name: ビルドと単体テスト
-        # dependency-validation.yml の windows ジョブと同じ検証。Secrets を使う step より前に置き、
-        # テストが失敗したら Mac CI の起動・署名・配信へ進まない。
+        if: steps.saved.outputs.artifact-id == ''
         run: |
-          dotnet build Fumilume.slnx -c Release
+          dotnet build Fumilume.slnx -c Release -p:RestoreLockedMode=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet test --solution Fumilume.slnx -c Release --no-build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/Test-Parallel.ps1 -LogRoot (Join-Path $env:RUNNER_TEMP 'fumilume-tests')
+
+      - name: Mac CI を起動
+        id: mac
+        if: ${{ inputs.skip_upload != true && steps.saved.outputs.artifact-id == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $runId = ./scripts/release-all.ps1 -Stage StartMac -WorkRoot $env:WORK_DIR -RecordRoot $env:RECORD_DIR
+          "run-id=$runId" >> $env:GITHUB_OUTPUT
 
       - name: Sigilune を導入
-        uses: 1llum1n4t1s/Sigilune@v1
+        if: steps.saved.outputs.artifact-id == ''
+        uses: 1llum1n4t1s/Sigilune@d44a422af087bf6600bebfa4b2013176c13ebdc6
 
-      - name: ビルド・署名・配信
+      - name: Windows の作成・署名・検証
+        id: windows
+        if: steps.saved.outputs.artifact-id == ''
         env:
+          MAC_RUN_ID: ${{ steps.mac.outputs.run-id }}
+          RELEASE_VERSION: ${{ needs.guard.outputs.version }}
           SIGILUNE_EMAIL: ${{ secrets.SIGILUNE_EMAIL }}
           SIGILUNE_TOTP_URI: ${{ secrets.SIGILUNE_TOTP_URI }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
-          SKIP_UPLOAD: ${{ inputs.skip_upload }}
         run: |
-          # 作業先・記録先はランナーの一時領域に置く (リポジトリ配下と "artifacts" 名はスクリプトが拒否する)。
-          $root = Join-Path $env:RUNNER_TEMP "Fumilume\release-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          $work = Join-Path $root 'work'
-          $record = Join-Path $root 'record'
-          "WORK_DIR=$work" >> $env:GITHUB_ENV
           try {
-            if ($env:SKIP_UPLOAD -eq 'true') {
-              & ./scripts/release-local.ps1 -SkipUpload -WorkRoot $work -RecordRoot $record
-            } else {
-              & ./scripts/release-all.ps1 -WorkRoot $work -RecordRoot $record
-            }
+            & ./scripts/release-all.ps1 -Stage PackageWindows -WorkRoot $env:WORK_DIR -RecordRoot $env:RECORD_DIR
           } finally {
-            # ランナー上の Certum セッションを残さない。
             sigilune logout | Out-Null
           }
+          . ./scripts/ReleaseVerify.Common.ps1
+          $hash = Write-ReleaseRecord -PackagesRoot (Join-Path $env:WORK_DIR 'packages') -Version $env:RELEASE_VERSION -RunId $env:GITHUB_RUN_ID -Commit $env:GITHUB_SHA -MacRunId $env:MAC_RUN_ID
+          "hash-list-sha256=$hash" >> $env:GITHUB_OUTPUT
 
-      - name: 成果物をアップロード
-        if: always() && env.WORK_DIR != ''
-        # actions/upload-artifact@v7.0.2
+      - name: 配信用の成果物を保存
+        id: artifact
+        if: steps.saved.outputs.artifact-id == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: fumilume-release-packages
-          path: ${{ env.WORK_DIR }}/packages/**
+          name: fumilume-release-windows
+          path: |
+            ${{ env.WORK_DIR }}/packages/windows/*
+            ${{ env.WORK_DIR }}/packages/windows.sha256
+            ${{ env.WORK_DIR }}/packages/release-record.json
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+      - name: 失敗時の記録を保存
+        if: failure() && env.WORK_DIR != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fumilume-release-package-failed-${{ github.run_attempt }}
+          path: |
+            ${{ env.WORK_DIR }}/packages/**
+            ${{ env.RECORD_DIR }}/**
           if-no-files-found: warn
           retention-days: 7
+
+  publish:
+    needs: package
+    if: ${{ inputs.skip_upload != true }}
+    runs-on: windows-2025
+    timeout-minutes: 180
+    environment: release
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: リポジトリをチェックアウト
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: 作業先を決める
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "Fumilume\release-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          "WORK_DIR=$(Join-Path $root 'work')" >> $env:GITHUB_ENV
+          "RECORD_DIR=$(Join-Path $root 'record')" >> $env:GITHUB_ENV
+
+      - name: 配信用の成果物を取得
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ env.WORK_DIR }}/packages
+
+      - name: Mac の成功を確認して配信
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          MAC_RUN_ID: ${{ needs.package.outputs.mac-run-id }}
+          HASH_LIST_SHA256: ${{ needs.package.outputs.hash-list-sha256 }}
+        run: |
+          if (-not $env:MAC_RUN_ID -or -not $env:HASH_LIST_SHA256) { throw 'package ジョブの出力がありません。' }
+          & ./scripts/release-all.ps1 -Stage Publish -MacRunId $env:MAC_RUN_ID -HashListSha256 $env:HASH_LIST_SHA256 -WorkRoot $env:WORK_DIR -RecordRoot $env:RECORD_DIR
+
+      - name: 配信の記録を保存
+        if: always() && env.WORK_DIR != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fumilume-release-publish-record-${{ github.run_attempt }}
+          path: ${{ env.RECORD_DIR }}/**
+          if-no-files-found: warn
+          retention-days: 30

@@ -152,11 +152,6 @@ public sealed class SaveWorkflowE2ETests(HeadlessAppFixture fixture)
         File.WriteAllText(Path.Combine(directory, $"save-workflow-{name}.json"), JsonSerializer.Serialize(value));
     }
 
-    /// <summary>
-    /// ウィンドウを作らず MainWindowViewModel を直接組み立てる（ファイルサービスと対話は差し替え、外部変更の監視は付けない）。
-    /// 保存・取り消し・外部変更の整合は ViewModel と文書モデルの責務で、画面は関係しない。
-    /// 外部通知はテストから実処理へ明示的に渡し、保存ゲートとの競合を防ぐ。
-    /// </summary>
     private sealed class Scope : IDisposable
     {
         private readonly TemporaryStorage _storage = new();

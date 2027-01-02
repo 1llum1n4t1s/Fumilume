@@ -13,7 +13,6 @@ using Fumilume.Views;
 
 namespace Fumilume.Tests;
 
-/// <summary>実ファイルと実ウィンドウを通し、フォルダ操作で本文を失わないことを確認する。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
 {
@@ -62,7 +61,7 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         Assert.True(open.IsEffectivelyVisible);
         Complete(scope.ViewModel.OpenFolderPathAsync(storage.Path));
         Assert.False(open.IsEffectivelyVisible);
-        Assert.True(scope.Window.FindControl<TreeView>("FolderTree")!.IsEffectivelyVisible);
+        Assert.True(scope.Window.FindControl<FolderTreeList>("FolderTree")!.IsEffectivelyVisible);
         scope.ViewModel.CloseFolderCommand.Execute(null);
         Dispatcher.UIThread.RunJobs();
         Assert.True(panel.IsEffectivelyVisible);
@@ -81,11 +80,11 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         Complete(scope.ViewModel.OpenFolderPathAsync(folder));
         Dispatcher.UIThread.RunJobs();
 
-        var tree = Assert.IsType<TreeView>(scope.Window.FindControl<TreeView>("FolderTree"));
+        var tree = Assert.IsType<FolderTreeList>(scope.Window.FindControl<FolderTreeList>("FolderTree"));
         Assert.True(scope.ViewModel.HasFolder);
         Assert.True(scope.ViewModel.IsFolderTreeVisible);
         Assert.True(tree.IsEffectivelyVisible);
-        Assert.Same(scope.ViewModel.FolderRoots, tree.ItemsSource);
+        Assert.Same(scope.ViewModel.FolderRows, tree.ItemsSource);
         var root = Assert.Single(scope.ViewModel.FolderRoots);
         root.IsExpanded = true;
         Until(() => root.Children.Any(node => node.Name == "nested"));
@@ -103,12 +102,12 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         File.WriteAllText(created, "created");
         Until(() => scope.ViewModel.FolderRoots.Single().Children.Any(node => node.Name == "created.txt"));
         Assert.Equal(selectedPath, scope.ViewModel.SelectedFolderNode?.FullPath);
-        Assert.Same(scope.ViewModel.SelectedFolderNode, tree.SelectedItem);
+        Assert.Same(scope.ViewModel.SelectedFolderNode, tree.SelectedNode);
         File.Move(created, Path.Combine(folder, "renamed.txt"));
         Until(() => scope.ViewModel.FolderRoots.Single().Children.Any(node => node.Name == "renamed.txt")
             && scope.ViewModel.FolderRoots.Single().Children.All(node => node.Name != "created.txt"));
         Assert.Equal(selectedPath, scope.ViewModel.SelectedFolderNode?.FullPath);
-        Assert.Same(scope.ViewModel.SelectedFolderNode, tree.SelectedItem);
+        Assert.Same(scope.ViewModel.SelectedFolderNode, tree.SelectedNode);
         File.Delete(Path.Combine(folder, "renamed.txt"));
         Until(() => scope.ViewModel.FolderRoots.Single().Children.All(node => node.Name != "renamed.txt"));
         scope.ViewModel.CollapseFoldersCommand.Execute(null);
@@ -232,7 +231,7 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         scope.Window.Width = 720;
         scope.Window.UpdateLayout();
         Complete(scope.ViewModel.OpenFolderPathAsync(folder));
-        var tree = scope.Window.FindControl<TreeView>("FolderTree")!;
+        var tree = scope.Window.FindControl<FolderTreeList>("FolderTree")!;
         Until(() => tree.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "click.txt"));
         var folderPanel = scope.Window.FindControl<Grid>("FolderExplorerRoot")!;
         var tabsPanel = scope.Window.FindControl<Grid>("SidePanelRoot")!;
@@ -261,6 +260,7 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
     [Fact]
     public void SidePanelToggleButtonCollapsesAndRestoresTheLeftPane() => fixture.Run(() =>
     {
+        using var storage = new TemporaryStorage();
         using var scope = new WindowScope();
         scope.Window.Width = 1000;
         scope.Window.Height = 700;
@@ -313,7 +313,6 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
             Assert.True(explorer.IsEffectivelyVisible);
             Assert.False(outline.IsEffectivelyVisible);
             Assert.False(bookmarks.IsEffectivelyVisible);
-            // ボタン行を除いた全高をエクスプローラーが使う。
             Assert.True(explorer.Bounds.Height > root.Bounds.Height - 60);
             AssertLayout(scope.Window);
 
@@ -340,7 +339,6 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
                 Assert.False(explorer.IsEffectivelyVisible);
                 Assert.Equal(kind is SidePanelKind.Outline, outline.IsEffectivelyVisible);
                 Assert.Equal(kind is SidePanelKind.Bookmarks, bookmarks.IsEffectivelyVisible);
-                // Ctrl+B は直前の面との往復。
                 scope.Window.KeyPress(Key.B, RawInputModifiers.Control, default, null);
                 Dispatcher.UIThread.RunJobs();
                 scope.Window.UpdateLayout();
@@ -370,7 +368,6 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
             Assert.False(restored.ViewModel.IsFolderTreeVisible);
             Assert.False(restored.Window.FindControl<Grid>("FolderExplorerRoot")!.IsEffectivelyVisible);
             Assert.True(restored.Window.FindControl<ListBox>("BookmarkList")!.IsEffectivelyVisible);
-            // 前回の窓は狭く表示幅が抑えられているので、広げると利用者が決めた幅で出る。
             restored.Window.Width = 1000;
             Dispatcher.UIThread.RunJobs();
             restored.Window.UpdateLayout();
@@ -430,7 +427,7 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         using var scope = new WindowScope();
         Complete(scope.ViewModel.OpenFolderPathAsync(folder));
         Complete(scope.ViewModel.OpenFolderFileAsync(file, false));
-        var tree = scope.Window.FindControl<TreeView>("FolderTree")!;
+        var tree = scope.Window.FindControl<FolderTreeList>("FolderTree")!;
         var document = scope.ViewModel.SelectedDocument!;
         Until(() => scope.ViewModel.SelectedFolderNode?.FullPath == file, "開いた文書がツリーへ選択反映されない");
         Assert.True(tree.Focus(), "TreeView.Focus失敗");
@@ -460,7 +457,7 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         File.WriteAllText(Path.Combine(folder, "b.txt"), "b");
         using var scope = new WindowScope();
         Complete(scope.ViewModel.OpenFolderPathAsync(folder));
-        var tree = scope.Window.FindControl<TreeView>("FolderTree")!;
+        var tree = scope.Window.FindControl<FolderTreeList>("FolderTree")!;
         ClickName("a.txt");
         Until(() => scope.ViewModel.SelectedDocument?.DisplayName == "a.txt");
         Assert.True(tree.IsKeyboardFocusWithin);
@@ -560,7 +557,6 @@ public sealed class FolderExplorerIntegrationTests(HeadlessAppFixture fixture)
         Assert.False(scope.ViewModel.SidePanel.IsOpen);
         Assert.False(SettingsService.Load().SidePanelOpen);
 
-        // 利用者がフォルダを開く操作は、閉じたパネルを開く。
         Complete(scope.ViewModel.OpenFolderPathAsync(folder));
         Assert.True(scope.ViewModel.SidePanel.IsOpen);
     });

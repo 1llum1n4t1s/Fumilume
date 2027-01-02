@@ -4,11 +4,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// PdfTextService が実 PDF から文字を取り出す経路（回転・CropBox・読み順・日本語・範囲外）を確認する。
-/// 6 ページの fixture は PdfTextSelectionE2ETests と同じ。1〜4 ページ目が 0/90/180/270 度回転、
-/// 5 ページ目が CropBox 付き、6 ページ目が画像だけ。描画を伴わないので Headless の起動は要らない。
-/// </summary>
 public sealed class PdfTextServiceCharacterTests : IDisposable
 {
     private const string PageText = "Alpha beta\nGamma delta\n日本語";
@@ -95,7 +90,6 @@ public sealed class PdfTextServiceCharacterTests : IDisposable
     {
         var page = await ReadAsync(0);
 
-        // 本文は x=40 から始まる。
         Assert.Equal(40, page.Characters[0].Bounds.Left, 1.0);
     }
 

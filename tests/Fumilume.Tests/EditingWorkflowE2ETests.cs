@@ -6,11 +6,6 @@ using static Fumilume.Tests.MainWindowE2ETestHelper;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 編集まわりの実ウィンドウ確認。マクロの縦移動・アウトラインの柵・検索の状態文は、
-/// それぞれ <see cref="MacroTests"/>・<see cref="OutlineServiceTests"/>・<see cref="GrepResultStatusTests"/>
-/// へ移した。ここにはプレビューの描画（コードの柵が 1 つのコードブロックになること）だけを残す。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class EditingWorkflowE2ETests(HeadlessAppFixture fixture)
 {

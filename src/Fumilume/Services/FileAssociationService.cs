@@ -4,9 +4,6 @@ using System.Runtime.Versioning;
 
 namespace Fumilume.Services;
 
-/// <summary>
-/// 現在のWindowsユーザーに対するファイル関連付けを管理します。
-/// </summary>
 [SupportedOSPlatform("windows")]
 public static partial class FileAssociationService
 {
@@ -104,7 +101,6 @@ public static partial class FileAssociationService
             }
             catch
             {
-                // Velopackの高速コールバックでは、1拡張子の失敗で更新を止めない。
             }
         }
 
@@ -241,7 +237,6 @@ public static partial class FileAssociationService
         }
         catch
         {
-            // 関連付け自体は完了しているため、Explorer通知の失敗は致命扱いにしない。
         }
     }
 

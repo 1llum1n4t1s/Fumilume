@@ -1,16 +1,7 @@
 namespace Fumilume.Services;
 
-/// <summary>
-/// エディタ機能の識別子。sakura エディタの <c>Funccode</c>（F_TOUPPER などの機能番号）に当たる。
-///
-/// コマンドを 1 つ増やすたびに <c>[RelayCommand]</c> を書き足すと、
-/// ツールバー・メニュー・キー割り当て・コマンドパレットの 4 箇所へ同じ配線が増えていく。
-/// sakura と同じく「機能番号 1 つ＋分岐 1 箇所」に寄せて、UI 側は
-/// <see cref="EditorCommandCatalog"/> を読むだけで済むようにしている。
-/// </summary>
 public enum EditorCommandId
 {
-    // ===== 変換系 =====
     ToLower,
     ToUpper,
     ToHalfWidth,
@@ -29,7 +20,6 @@ public enum EditorCommandId
     UrlEncode,
     UrlDecode,
 
-    // ===== 編集系（行） =====
     FormatDocument,
     TrimLineStarts,
     TrimLineEnds,
@@ -46,13 +36,11 @@ public enum EditorCommandId
     DeleteToLineStart,
     DeleteToLineEnd,
 
-    // ===== 挿入系 =====
     InsertDate,
     InsertTime,
     InsertFileName,
     InsertFilePath,
 
-    // ===== 検索・移動系 =====
     GoToLine,
     GoToMatchingBracket,
     BookmarkToggle,
@@ -68,24 +56,16 @@ public enum EditorCommandId
     SortCsvDescendingWithHeader,
 }
 
-/// <summary>コマンド 1 件の定義。メニューとコマンドパレットはこれを読んで並べる。</summary>
-/// <param name="Id">機能番号。</param>
-/// <param name="Category">メニューの区分。コマンドパレットの絞り込みにも使う。</param>
-/// <param name="Title">画面に出す名前。</param>
-/// <param name="Gesture">割り当てたキー。無いときは <see langword="null"/>。</param>
 public sealed record EditorCommandDefinition(
     EditorCommandId Id,
     string Category,
     string Title,
     string? Gesture = null);
 
-/// <summary>本文編集と独立したワークスペース操作の表示定義。</summary>
 public sealed record WorkspaceCommandDefinition(string Id, string Category, string Title, string? Gesture = null);
 
-/// <summary>コマンドの一覧。並び順がそのままメニューの並びになる。</summary>
 public static class EditorCommandCatalog
 {
-    /// <summary>本文編集と独立したワークスペース操作。メニューとパレットの表示名を共有する。</summary>
     public static IReadOnlyList<WorkspaceCommandDefinition> WorkspaceCommands { get; } =
     [
         new("OpenFolder", "ファイル", "フォルダを開く", "Ctrl+K, Ctrl+O"),
@@ -110,13 +90,8 @@ public static class EditorCommandCatalog
     public const string ConvertCategory = "変換";
     public const string InsertCategory = "挿入";
 
-    /// <summary>行や括弧、ブックマークへ飛ぶもの。sakura では検索系にまとまっている。</summary>
     public const string JumpCategory = "検索・移動";
 
-    /// <summary>
-    /// 区分の見出しへ添えるアイコン。
-    /// アイコンは同梱 Fluent System Icons のコードポイント。
-    /// </summary>
     public static IReadOnlyList<EditorCommandCategoryIcon> CategoryIcons { get; } =
     [
         new(EditCategory, ""),
@@ -151,7 +126,6 @@ public static class EditorCommandCatalog
         new(EditorCommandId.SelectLine, EditCategory, "1 行選択"),
         new(EditorCommandId.DeleteToLineStart, EditCategory, "行頭まで削除"),
         new(EditorCommandId.DeleteToLineEnd, EditCategory, "行末まで削除"),
-        // Tab / Shift+Tab の字下げは AvaloniaEdit が選択範囲へ既定で効かせている。
         new(EditorCommandId.IndentTab, EditCategory, "TAB インデント", "Tab"),
         new(EditorCommandId.UnindentTab, EditCategory, "逆 TAB インデント", "Shift+Tab"),
         new(EditorCommandId.IndentSpace, EditCategory, "SPACE インデント"),
@@ -182,7 +156,6 @@ public static class EditorCommandCatalog
         new(EditorCommandId.BookmarkPattern, JumpCategory, "パターンに一致する行をマーク"),
     ];
 
-    /// <summary>メニュー用に区分ごとへまとめる。並び順は <see cref="All"/> の登場順を保つ。</summary>
     public static IReadOnlyList<EditorCommandGroup> Groups { get; } =
     [
         .. All.GroupBy(command => command.Category)
@@ -192,15 +165,10 @@ public static class EditorCommandCatalog
     private static readonly Dictionary<EditorCommandId, EditorCommandDefinition> ById =
         All.ToDictionary(command => command.Id);
 
-    /// <summary>状態メッセージへ出す名前を引く。</summary>
     public static string TitleOf(EditorCommandId id)
         => ById.TryGetValue(id, out var command) ? command.Title : id.ToString();
 }
 
-/// <summary>メニュー 1 段ぶん。</summary>
 public sealed record EditorCommandGroup(string Category, IReadOnlyList<EditorCommandDefinition> Commands);
 
-/// <summary>区分の見出しに添えるアイコン 1 個ぶん。</summary>
-/// <param name="Category">対応する区分名。</param>
-/// <param name="Glyph">同梱 Fluent System Icons のグリフ。</param>
 public sealed record EditorCommandCategoryIcon(string Category, string Glyph);

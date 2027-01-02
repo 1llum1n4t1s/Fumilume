@@ -1,31 +1,21 @@
 using CommunityToolkit.Mvvm.Input;
+using Fumilume.Services;
 
 namespace Fumilume.ViewModels;
 
-/// <summary>
-/// 右クリックメニュー（横タブの 1 枚・タブ一覧の余白・フォルダツリーのノード・ツリーの余白）の項目を組み立てる。
-/// View 非依存の <see cref="ContextMenuEntry"/> を返し、View が MenuFlyout へ変換する。
-/// 項目の有効・無効と表示条件はここで決め、実際の操作は <c>TabActions</c> と <c>FileOperations</c> の窓口へ委ねる。
-/// </summary>
 public sealed partial class MainWindowViewModel
 {
     private const string NoneHeader = "(なし)";
 
-    /// <summary>メニューの文言を macOS 向け（Finder）にするか。テストが両方の文言を確かめられるよう差し替えられる。</summary>
     internal bool UsesMacMenuText { get; set; } = OperatingSystem.IsMacOS();
 
     private string RevealHeader => UsesMacMenuText ? "Finder で表示" : "エクスプローラーで表示";
 
     private string OpenFolderHeader => UsesMacMenuText ? "Finder で開く" : "エクスプローラーで開く";
 
-    /// <summary>直近に閉じたタブを開き直す（Ctrl+Shift+T / ⇧⌘T のキー操作の受け口）。</summary>
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private Task ReopenLastClosedTabAsync() => ReopenClosedTabAsync();
 
-    /// <summary>
-    /// メニューの 1 項目を実行する。無効な項目と <c>Run</c> の無い項目は何もしない。
-    /// 失敗は利用者へエラーとして示し、メニューの呼び出し元へ例外を戻さない。
-    /// </summary>
     internal async Task RunMenuEntryAsync(ContextMenuEntry entry)
     {
         if (entry.Run is null || !entry.IsEnabled)
@@ -44,9 +34,6 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    // ===== タブ =====
-
-    /// <summary>横タブ 1 枚のメニュー。貼り付けはタブに無いので <paramref name="canPaste"/> は使わない。</summary>
     public IReadOnlyList<ContextMenuEntry> BuildTabContextMenu(WorkspaceTabViewModel tab, bool canPaste)
     {
         var menu = new List<ContextMenuEntry>();
@@ -93,7 +80,6 @@ public sealed partial class MainWindowViewModel
         return menu;
     }
 
-    /// <summary>タブ一覧の余白のメニュー。</summary>
     public IReadOnlyList<ContextMenuEntry> BuildTabBarContextMenu()
         =>
         [
@@ -137,11 +123,6 @@ public sealed partial class MainWindowViewModel
             Path.GetFileName(path), () => ReopenClosedTabAsync(path), toolTip: path))];
     }
 
-    // ===== フォルダツリー =====
-
-    /// <summary>
-    /// フォルダツリーのメニュー。<paramref name="node"/> が無い・読み込み中の行のときは余白のメニュー。
-    /// </summary>
     public IReadOnlyList<ContextMenuEntry> BuildFolderTreeContextMenu(FolderTreeNode? node, bool canPaste)
     {
         if (node is null || node.IsPlaceholder)
@@ -188,7 +169,6 @@ public sealed partial class MainWindowViewModel
         return menu;
     }
 
-    /// <summary>フォルダツリーの余白のメニュー。</summary>
     public IReadOnlyList<ContextMenuEntry> BuildFolderTreeBlankMenu()
         =>
         [
@@ -196,18 +176,16 @@ public sealed partial class MainWindowViewModel
             Item("すべて折りたたむ", () => CollapseFolders()),
         ];
 
-    /// <summary>ファイルを通常のタブとして開き、ピン留めする（開けなかったときは何もしない）。</summary>
     internal async Task OpenFolderNodePinnedAsync(FolderTreeNode node)
     {
         await OpenFolderNodeAsync(node, permanent: true);
         if (!node.IsPlaceholder && !node.IsDirectory
-            && FindOpenFileTab(Path.GetFullPath(node.FullPath)) is { CanPin: true } tab)
+            && FindOpenFileTab(node.FullPath) is { CanPin: true } tab
+            && !await IsOtherItemAsync(tab, node.FullPath))
         {
             tab.IsPinned = true;
         }
     }
-
-    // ===== 部品 =====
 
     private static ContextMenuEntry Item(
         string header, Func<Task> run, bool isEnabled = true, string? gesture = null, string? toolTip = null)
@@ -220,7 +198,6 @@ public sealed partial class MainWindowViewModel
             return Task.CompletedTask;
         }, isEnabled, gesture);
 
-    /// <summary>空でない群を、直前の群との間に区切りを挟んで足す。</summary>
     private static void AddGroup(List<ContextMenuEntry> menu, params ContextMenuEntry[] group)
     {
         if (group.Length == 0)

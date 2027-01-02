@@ -3,14 +3,10 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-// Markdown 解析（プレビュー用ブロック分解）。入力は短い文字列、期待値は MarkdownBlock の全体比較で書く。
-// 関数ごとにクラスを分ける。Parse は cccc 32、StripInlineMarkup は 14（どちらも基準超え）。
-
 public sealed class MarkdownParseTests
 {
     private static MarkdownBlock Single(string markdown) => Assert.Single(MarkdownDocumentParser.Parse(markdown));
 
-    // コードブロックの行は実行環境の改行でつながる（MarkdownDocumentParser が AppendLine を使うため）。
     private static string Lines(params string[] lines) => string.Join(Environment.NewLine, lines);
 
     [Fact]
@@ -50,9 +46,9 @@ public sealed class MarkdownParseTests
             Single("#tag"));
 
     [Fact]
-    public void AloneHashIsAParagraph()
+    public void AloneHashIsAnEmptyHeading()
         => Assert.Equal(
-            new MarkdownBlock(MarkdownBlockKind.Paragraph, "#"),
+            new MarkdownBlock(MarkdownBlockKind.Heading, "", 1),
             Single("#"));
 
     [Fact]
@@ -117,9 +113,9 @@ public sealed class MarkdownParseTests
             Single("1.x"));
 
     [Fact]
-    public void ANumberWithoutTextAfterTheDotIsAParagraph()
+    public void ANumberWithoutTextAfterTheDotIsAnEmptyItem()
         => Assert.Equal(
-            new MarkdownBlock(MarkdownBlockKind.Paragraph, "3."),
+            new MarkdownBlock(MarkdownBlockKind.Numbered, "", Number: 3),
             Single("3."));
 
     [Fact]
@@ -128,11 +124,84 @@ public sealed class MarkdownParseTests
             new MarkdownBlock(MarkdownBlockKind.Quote, "引用"),
             Single("> *引用*"));
 
+    [Theory]
+    [InlineData("- **a\nb**", MarkdownBlockKind.Bullet, "a b", 0)]
+    [InlineData("2. **a\n   b**", MarkdownBlockKind.Numbered, "a b", 2)]
+    [InlineData("> **a\n> b**", MarkdownBlockKind.Quote, "a\nb", 0)]
+    [InlineData("> **a\nb**\n>c", MarkdownBlockKind.Quote, "a b\nc", 0)]
+    [InlineData("- ", MarkdownBlockKind.Bullet, "", 0)]
+    [InlineData("**a*b*[c](u)**.", MarkdownBlockKind.Paragraph, "abc.", 0)]
+    public void ContinuationLinesJoinTheBlockBeforeMarkupIsStripped(
+        string markdown, MarkdownBlockKind kind, string text, int number)
+        => Assert.Equal(new MarkdownBlock(kind, text, Number: number), Single(markdown));
+
     [Fact]
-    public void AQuoteMarkerWithoutASpaceIsAParagraph()
+    public void AQuoteMarkerMayOmitTheSpace()
         => Assert.Equal(
-            new MarkdownBlock(MarkdownBlockKind.Paragraph, ">no"),
+            new MarkdownBlock(MarkdownBlockKind.Quote, "no"),
             Single(">no"));
+
+    [Theory]
+    [InlineData("-\titem", MarkdownBlockKind.Bullet, "item", 0)]
+    [InlineData("1)\titem", MarkdownBlockKind.Numbered, "item", 1)]
+    [InlineData("*", MarkdownBlockKind.Bullet, "", 0)]
+    [InlineData("#\ttitle", MarkdownBlockKind.Heading, "title", 0)]
+    [InlineData("text\n*", MarkdownBlockKind.Paragraph, "text *", 0)]
+    [InlineData("text\n1.", MarkdownBlockKind.Paragraph, "text 1.", 0)]
+    [InlineData(">", MarkdownBlockKind.Quote, "", 0)]
+    [InlineData("> a\n>\n> b", MarkdownBlockKind.Quote, "a\n\nb", 0)]
+    [InlineData("> **a\n>\n> b**", MarkdownBlockKind.Quote, "**a\n\nb**", 0)]
+    [InlineData("> - *a\n> - b*", MarkdownBlockKind.Quote, "•  *a\n•  b*", 0)]
+    [InlineData("> # **t**\n> 3. x", MarkdownBlockKind.Quote, "t\n3.  x", 0)]
+    [InlineData("> - a\n>   - b", MarkdownBlockKind.Quote, "•  a\n  •  b", 0)]
+    [InlineData("> x\n>\n>     code", MarkdownBlockKind.Quote, "x\n\n    code", 0)]
+    [InlineData("> ```\n> > **x**\n>   - y\n> ```", MarkdownBlockKind.Quote, "> **x**\n  - y", 0)]
+    [InlineData(">> a\n> > b\nc", MarkdownBlockKind.Quote, "a\nb c", 0)]
+    [InlineData("\\*a* \\` b`", MarkdownBlockKind.Paragraph, "*a* ` b`", 0)]
+    [InlineData("\\# a", MarkdownBlockKind.Paragraph, "# a", 0)]
+    [InlineData("\\[a](u) [b\\]c](u)", MarkdownBlockKind.Paragraph, "[a](u) b]c", 0)]
+    [InlineData("`a\\` *b*", MarkdownBlockKind.Paragraph, "a\\ b", 0)]
+    [InlineData("C:\\dir\\file", MarkdownBlockKind.Paragraph, "C:\\dir\\file", 0)]
+    [InlineData("a\\\nb", MarkdownBlockKind.Paragraph, "a\nb", 0)]
+    [InlineData("> a\\\n> b", MarkdownBlockKind.Quote, "a\nb", 0)]
+    [InlineData("e`\nz\\\n`d", MarkdownBlockKind.Paragraph, "e z\\ d", 0)]
+    [InlineData("- a\n  2.", MarkdownBlockKind.Bullet, "a 2.", 0)]
+    [InlineData("-\t\n  a", MarkdownBlockKind.Bullet, "a", 0)]
+    [InlineData("-\n  a", MarkdownBlockKind.Bullet, "a", 0)]
+    public void MarkersFollowCommonMark(string markdown, MarkdownBlockKind kind, string text, int number)
+    {
+        var block = Single(markdown);
+
+        Assert.Equal((kind, text, number), (block.Kind, block.Text, block.Number));
+    }
+
+    [Theory]
+    [InlineData("- a\n> b", MarkdownBlockKind.Bullet, MarkdownBlockKind.Quote)]
+    [InlineData("- a\n#", MarkdownBlockKind.Bullet, MarkdownBlockKind.Heading)]
+    [InlineData("- a\n-", MarkdownBlockKind.Bullet, MarkdownBlockKind.Bullet)]
+    [InlineData("- a\n2. b", MarkdownBlockKind.Bullet, MarkdownBlockKind.Numbered)]
+    [InlineData("> a\n- b", MarkdownBlockKind.Quote, MarkdownBlockKind.Bullet)]
+    [InlineData("> - a\n\nb", MarkdownBlockKind.Quote, MarkdownBlockKind.Paragraph)]
+    [InlineData("> # a\nb", MarkdownBlockKind.Quote, MarkdownBlockKind.Paragraph)]
+    [InlineData("- ```\n  **x**\n- b", MarkdownBlockKind.Bullet, MarkdownBlockKind.Code, MarkdownBlockKind.Bullet)]
+    [InlineData("- - x", MarkdownBlockKind.Bullet, MarkdownBlockKind.Bullet)]
+    [InlineData("- # t", MarkdownBlockKind.Bullet, MarkdownBlockKind.Heading)]
+    [InlineData("- > q", MarkdownBlockKind.Bullet, MarkdownBlockKind.Quote)]
+    [InlineData("-\na", MarkdownBlockKind.Bullet, MarkdownBlockKind.Paragraph)]
+    [InlineData("+ \n  2.", MarkdownBlockKind.Bullet, MarkdownBlockKind.Numbered)]
+    [InlineData("> -\t\ne", MarkdownBlockKind.Quote, MarkdownBlockKind.Paragraph)]
+    [InlineData("> a\n+", MarkdownBlockKind.Quote, MarkdownBlockKind.Bullet)]
+    [InlineData("> a\n2. b", MarkdownBlockKind.Quote, MarkdownBlockKind.Numbered)]
+    [InlineData("> - ```\n> > q", MarkdownBlockKind.Quote)]
+    [InlineData("- x\n  ```\n  a\n**y**", MarkdownBlockKind.Bullet, MarkdownBlockKind.Code, MarkdownBlockKind.Paragraph)]
+    [InlineData("- x\n\n  y\n2. z", MarkdownBlockKind.Bullet, MarkdownBlockKind.Paragraph, MarkdownBlockKind.Numbered)]
+    [InlineData("-\t```\n  y", MarkdownBlockKind.Bullet, MarkdownBlockKind.Paragraph)]
+    [InlineData("4. a\n   - b\n\n   c\n5. d", MarkdownBlockKind.Numbered, MarkdownBlockKind.Bullet,
+        MarkdownBlockKind.Paragraph, MarkdownBlockKind.Numbered)]
+    [InlineData("- a\n  - b\n\n  c\n+", MarkdownBlockKind.Bullet, MarkdownBlockKind.Bullet,
+        MarkdownBlockKind.Paragraph, MarkdownBlockKind.Bullet)]
+    public void ABlockStartEndsTheBlockBeforeIt(string markdown, params MarkdownBlockKind[] kinds)
+        => Assert.Equal(kinds, MarkdownDocumentParser.Parse(markdown).Select(block => block.Kind));
 
     [Theory]
     [InlineData("---")]
@@ -152,8 +221,31 @@ public sealed class MarkdownParseTests
     [Fact]
     public void MixedDashesAndStarsAreNotARule()
         => Assert.Equal(
-            new MarkdownBlock(MarkdownBlockKind.Paragraph, "--"), // 段落になり、星は書式として落ちる
+            new MarkdownBlock(MarkdownBlockKind.Paragraph, "-*-"),
             Single("-*-"));
+
+    [Theory]
+    [InlineData("# C#", "C#")]
+    [InlineData("# a#", "a#")]
+    [InlineData("# title ##  ", "title")]
+    [InlineData("# ###", "")]
+    public void OnlySpacedClosingHashesAreRemovedFromAHeading(string markdown, string title)
+        => Assert.Equal(new MarkdownBlock(MarkdownBlockKind.Heading, title, 1), Single(markdown));
+
+    [Theory]
+    [InlineData("１. x")]
+    [InlineData("1234567890. x")]
+    public void FullWidthOrTenDigitNumbersStayAParagraph(string markdown)
+        => Assert.Equal(new MarkdownBlock(MarkdownBlockKind.Paragraph, markdown), Single(markdown));
+
+    [Fact]
+    public void ABacktickInTheInfoStringDoesNotOpenAFence()
+        => Assert.Equal(
+            [
+                new MarkdownBlock(MarkdownBlockKind.Paragraph, "npm i"),
+                new MarkdownBlock(MarkdownBlockKind.Heading, "title", 1),
+            ],
+            MarkdownDocumentParser.Parse("```npm i```\n# title"));
 
     [Fact]
     public void AFencedBlockKeepsItsLinesVerbatim()
@@ -222,7 +314,6 @@ public sealed class MarkdownParseTests
     [Fact]
     public void MalformedLinkHeavyInputKeepsEveryCharacterInTwoBlocks()
     {
-        // 解析が入力長の二乗にならないこと（同じ末尾を繰り返し探索しない）を、ブロックの形と所要時間で確かめる。
         var openBrackets = new string('[', 600_000);
         var missingUrls = string.Concat(Enumerable.Repeat("[x](", 150_000));
         var stopwatch = Stopwatch.StartNew();
@@ -309,6 +400,12 @@ public sealed class MarkdownParseTableTests
         => Assert.Equal(
             ["a|b", "c"],
             SingleTable("| x | y |\n|--|--|\n| `a|b` | c |").Rows[1]);
+
+    [Fact]
+    public void AnUnclosedBacktickDoesNotSwallowTheNextColumn()
+        => Assert.Equal(
+            ["`a", "c"],
+            SingleTable("| x | y |\n|--|--|\n| `a | c |").Rows[1]);
 
     [Fact]
     public void InlineMarkupInCellsIsStripped()
@@ -438,17 +535,34 @@ public sealed class StripInlineMarkupTests
     public void AnUnderscoreInsideAWordStays()
         => Assert.Equal("snake_case", MarkdownDocumentParser.StripInlineMarkup("snake_case"));
 
-    [Fact]
-    public void AnUnderscoreAtTheStartIsRemoved()
-        => Assert.Equal("emphasis", MarkdownDocumentParser.StripInlineMarkup("_emphasis"));
+    [Theory]
+    [InlineData("_emphasis")]
+    [InlineData("emphasis_")]
+    [InlineData("an _emphasis")]
+    [InlineData("2 * 3")]
+    [InlineData("**bold")]
+    [InlineData("a ` b")]
+    [InlineData("snake_case_name")]
+    public void UnpairedMarkersStay(string text)
+        => Assert.Equal(text, MarkdownDocumentParser.StripInlineMarkup(text));
 
-    [Fact]
-    public void AnUnderscoreAtTheEndIsRemoved()
-        => Assert.Equal("emphasis", MarkdownDocumentParser.StripInlineMarkup("emphasis_"));
-
-    [Fact]
-    public void AnUnderscoreAfterASpaceIsRemoved()
-        => Assert.Equal("an emphasis", MarkdownDocumentParser.StripInlineMarkup("an _emphasis"));
+    [Theory]
+    [InlineData("_foo_ bar", "foo bar")]
+    [InlineData("***both*** and *one*", "both and one")]
+    [InlineData("これは**重要**です", "これは重要です")]
+    [InlineData("**「重要」**です", "「重要」です")]
+    [InlineData("*a **b** c*", "a b c")]
+    [InlineData("**a*", "*a")]
+    [InlineData("`a*b*c` *d*", "a*b*c d")]
+    [InlineData("*[label](a_b)*", "label")]
+    [InlineData("[![badge](b.svg)](u)", "画像: badge")]
+    [InlineData("[`a.md`](a.md)", "a.md")]
+    [InlineData("[**b** [c]](u_(d)) x", "b [c] x")]
+    [InlineData("![a](b.png (c))", "画像: a")]
+    [InlineData("[a](u \"title\") ![b]( v.png )", "a 画像: b")]
+    [InlineData("[a](u and more) text)", "[a](u and more) text)")]
+    public void PairedMarkersAreRemoved(string text, string expected)
+        => Assert.Equal(expected, MarkdownDocumentParser.StripInlineMarkup(text));
 
     [Fact]
     public void AnEmptyTextStaysEmpty()

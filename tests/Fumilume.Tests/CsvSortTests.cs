@@ -5,7 +5,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>CsvTableEditingService.TrySort（cccc 42）。入力はCSV全文、期待値は並べ替え後の全文。</summary>
 public sealed class TrySortTests
 {
     [Fact]
@@ -200,7 +199,6 @@ public sealed class TrySortTests
     [Fact]
     public void AResultBeyondTheResultLimitIsRejectedAsItIs()
     {
-        // 空レコードが末尾へ移ると、空文字を明示する2文字が増えて、並べ替え後の全文が上限を超える。
         var source = new string('x', CsvTableEditingService.MaximumSourceLength - 3) + "\n\nz";
 
         var accepted = CsvTableEditingService.TrySort(
@@ -288,7 +286,6 @@ public sealed class TrySortTests
     }
 }
 
-/// <summary>DocumentViewModel.PrepareCsvSortAsync。背景の準備、古い文書の拒否、ブックマークと元に戻す操作。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class PrepareCsvSortTests(HeadlessAppFixture fixture)
 {
@@ -397,7 +394,6 @@ public sealed class PrepareCsvSortTests(HeadlessAppFixture fixture)
         Assert.Equal(source, document.Text);
     }));
 
-    // 件数を増やすのは意図的。準備が背景で動き、完了前に制御が返ること（IsCompleted が偽）を確かめるのに、数万行の処理量が要る。
     [Fact]
     public void ALargeSortIsPreparedInTheBackgroundAndAppliesAsOneUndo() => fixture.Run(() =>
         SingleThreadedAsync.Run(async () =>

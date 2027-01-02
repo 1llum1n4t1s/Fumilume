@@ -13,7 +13,6 @@ using Fumilume.Views;
 
 namespace Fumilume.Tests;
 
-/// <summary>独立検証で見つかった入力経路・表示の不具合の回帰テスト。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class ReviewFixesTests(HeadlessAppFixture fixture)
 {

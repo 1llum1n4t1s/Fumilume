@@ -16,7 +16,6 @@ public interface IPdfRenderer : IDisposable
     Task<Bitmap> RenderAsync(int pageIndex, double zoom, CancellationToken cancellationToken = default);
 }
 
-/// <summary>macOS 標準の Core Graphics を使い、要求されたページを 1 枚ずつ画像化する。ページ寸法は開くときに読む。</summary>
 public sealed partial class MacPdfRenderer : IPdfRenderer
 {
     private const string CoreGraphics = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
@@ -38,13 +37,9 @@ public sealed partial class MacPdfRenderer : IPdfRenderer
     public static Task<MacPdfRenderer> OpenAsync(string path)
     {
         var fullPath = Path.GetFullPath(path);
-        if (!File.Exists(fullPath))
-        {
-            throw new FileNotFoundException("PDF ファイルが見つかりません。", fullPath);
-        }
-
-        // ページ数・サイズの読込も UI スレッドを占有しないようにする。
-        return Task.Run(() => OpenCore(fullPath));
+        return Task.Run(() => File.Exists(fullPath)
+            ? OpenCore(fullPath)
+            : throw new FileNotFoundException("PDF ファイルが見つかりません。", fullPath));
     }
 
     private static MacPdfRenderer OpenCore(string fullPath)
@@ -97,7 +92,6 @@ public sealed partial class MacPdfRenderer : IPdfRenderer
     {
         ValidatePageIndex(pageIndex);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        // 不変のメタデータなので、ネイティブ描画の終了を待たずに取得できる。
         return _pageSizes[pageIndex];
     }
 
@@ -163,9 +157,6 @@ public sealed partial class MacPdfRenderer : IPdfRenderer
                     var destination = new CGRect(0, 0, width, height);
                     CGContextSetRGBFillColor(context, 1, 1, 1, 1);
                     CGContextFillRect(context, destination);
-                    // ビットマップコンテキストには画面用の上下反転を加えず、
-                    // PDF の回転と表示寸法への変換を Core Graphics に任せる。
-                    // CGPDFPageGetDrawingTransform は拡大しないため、等倍の矩形へ変換し、出力画素への拡大は先に重ねる。
                     CGContextScaleCTM(context, width / pageSize.Width, height / pageSize.Height);
                     var transform = CGPDFPageGetDrawingTransform(
                         page,
@@ -254,8 +245,6 @@ public sealed partial class MacPdfRenderer : IPdfRenderer
             return;
         }
 
-        // 描画中の document/page はその終了まで保持する。UI 上のタブ破棄は
-        // 待たせず、以後の描画を拒否したうえで同じロック内で一度だけ解放する。
         _ = Task.Run(() =>
         {
             lock (_sync)

@@ -29,6 +29,7 @@ public sealed class ReviewStateE2ETests(HeadlessAppFixture fixture)
         }
         var gate = new TaskCompletionSource();
         scope.Files.WriteGate = gate;
+        scope.Dialogs.Unsaved = _ => Task.FromResult(UnsavedDocumentDecision.Discard);
         var saving = scope.ViewModel.SaveCommand.ExecuteAsync(null);
         PumpUntil(() => scope.Files.WriteStarted);
         Pump(document.CloseTabCommand.ExecuteAsync(null));
@@ -129,11 +130,11 @@ public sealed class ReviewStateE2ETests(HeadlessAppFixture fixture)
             SavedText = File.ReadAllText(first),
         });
         Assert.Contains(preview, scope.ViewModel.Tabs);
-        Assert.Same(preview, scope.ViewModel.SelectedTab);
         Assert.False(preview.IsPreview);
-        Assert.Same(preview.EditorDocument, scope.Editor.Document);
         Assert.Equal("保存するプレビュー", File.ReadAllText(first));
-        Assert.Single(scope.ViewModel.Documents, document => document.FilePath == second);
+        var opened = Assert.Single(scope.ViewModel.Documents, document => document.FilePath == second);
+        Assert.Same(opened, scope.ViewModel.SelectedTab);
+        Assert.Same(opened.EditorDocument, scope.Editor.Document);
     });
 
     [Theory]
@@ -192,8 +193,9 @@ public sealed class ReviewStateE2ETests(HeadlessAppFixture fixture)
             var second = scope.Open("second-format.txt", "second");
             scope.Editor.Document.Insert(0, "old-");
             var gate = new TaskCompletionSource<UnsavedDocumentDecision>();
+            var asked = 0;
             scope.Dialogs.Unsaved = name => name == second.DisplayName ? gate.Task
-                : Task.FromResult(UnsavedDocumentDecision.Discard);
+                : Task.FromResult(asked++ == 0 ? UnsavedDocumentDecision.Discard : UnsavedDocumentDecision.Cancel);
             pending = scope.ViewModel.CanCloseAsync();
             scope.ViewModel.SelectedTab = document;
             Dispatcher.UIThread.RunJobs();
@@ -354,14 +356,17 @@ public sealed class ReviewStateE2ETests(HeadlessAppFixture fixture)
         scope.Editor.Document.Insert(0, "edit-");
         var second = scope.Open("second.txt", "second");
         scope.Editor.Document.Insert(0, "edit-");
+        var askedAboutFirst = 0;
         scope.Dialogs.Unsaved = name =>
         {
             if (name == second.DisplayName) first.EditorDocument.Insert(0, "later-");
+            else if (askedAboutFirst++ > 0) return Task.FromResult(UnsavedDocumentDecision.Cancel);
             return Task.FromResult(UnsavedDocumentDecision.Discard);
         };
         var close = scope.ViewModel.CanCloseAsync();
         Pump(close);
         Assert.False(close.Result);
+        Assert.Equal(2, askedAboutFirst);
         Assert.Equal("later-edit-first", first.Text);
         Artifact("exit-later-edit", new { first.Text, CanClose = close.Result });
         scope.Dialogs.Unsaved = _ => Task.FromResult(UnsavedDocumentDecision.Discard);
@@ -444,7 +449,6 @@ public sealed class ReviewStateE2ETests(HeadlessAppFixture fixture)
         {
             Window = new MainWindow(new AppSettings { RestoreSession = false, CheckUpdatesOnStartup = false });
             ViewModel = (MainWindowViewModel)Window.DataContext!;
-            // 実ウィンドウの入力経路を保ち、ディスク処理の待ち時間だけを制御する。
             SetField("_files", Files);
             SetField("_dialogs", Dialogs);
             SetField("_fileChangeMonitor", null);

@@ -57,7 +57,6 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         Assert.False(Content(added).ClipToBounds);
     });
 
-    /// <summary>連続するフレームの幅の差が 1px 未満になり、配置が変わらないフレームが続いても最後まで進むこと。</summary>
     [Fact]
     public void FrameCallbacksContinueWhenAFrameChangesNothingVisible() => fixture.Run(() =>
     {
@@ -90,7 +89,6 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         scope.Tick(150);
         Assert.Equal(0, follower.Margin.Left);
 
-        // 最後のタブを閉じるときは、残る最後のタブの右余白を詰める。直前の測定を挟まなくてもあふれ扱いにしない。
         var last = scope.Container(0);
         scope.Close(scope.ViewModel.Tabs.Count - 1);
         scope.Settle();
@@ -124,7 +122,6 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
     [Fact]
     public void OutlineMatchesTheHoverRectAtZeroAndTheTabShapeAtOne()
     {
-        // 幅 180・高さ 43 の容器に、裾 14 と下 1px を足した図形。
         Assert.Equal(new TabShape.Outline(16, 192, 4, 38, 7, -7), TabShape.ComputeOutline(208, 44, 14, 14, 0));
         Assert.Equal(new TabShape.Outline(14, 194, 0, 44, 14, 14), TabShape.ComputeOutline(208, 44, 14, 14, 1));
     }
@@ -282,7 +279,6 @@ public sealed class TabStripMotionTests(HeadlessAppFixture fixture)
         {
             Window = new MainWindow(new AppSettings { RestoreSession = false, CheckUpdatesOnStartup = false })
             {
-                // 幅 180 のタブ 3 枚が、横スクロールにならず収まる幅。
                 Width = 1400,
                 Height = 560,
             };

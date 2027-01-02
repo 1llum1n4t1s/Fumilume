@@ -8,14 +8,12 @@ using Avalonia.VisualTree;
 
 namespace Fumilume.Views;
 
-/// <summary>アプリ共通のダイアログ枠。メインウィンドウと同じ地・キャプション・角丸を使う。</summary>
 public sealed partial class AppDialogWindow : Window
 {
     private readonly ContentControl _contentHost;
     private readonly StackPanel _actionHost;
     private readonly bool _useAcrylic;
 
-    /// <summary>XAML ローダー用（プレビューア）。</summary>
     public AppDialogWindow()
         : this(useAcrylic: true)
     {
@@ -34,7 +32,6 @@ public sealed partial class AppDialogWindow : Window
         RoundedClip.Attach(this.FindControl<Border>("DialogSurface"));
         WindowBackdrop.SetTransparencyHint(this, useAcrylic);
         UpdateBackdropLayers();
-        // 設定アプリで透過効果を切り替えて戻ってきた場合に追従する。
         Activated += (_, _) => UpdateBackdropLayers();
     }
 
@@ -72,7 +69,6 @@ public sealed partial class AppDialogWindow : Window
         ExtendClientAreaTitleBarHeightHint = 0;
         WindowDecorations = WindowDecorations.Full;
 
-        // macOS ではネイティブのタイトルバーへ任せ、Windows 用の自前キャプションを畳む。
         if (this.FindControl<Grid>("TitleBar") is { Parent: Grid layout } titleBar)
         {
             titleBar.IsVisible = false;
@@ -94,7 +90,6 @@ public sealed partial class AppDialogWindow : Window
 
     private void TitleBar_PointerPressed(object? sender, PointerPressedEventArgs args)
     {
-        // 閉じるボタンの上はボタン自身の操作に任せる。
         if (args.Source is Visual visual && visual.FindAncestorOfType<Button>() is not null)
         {
             return;

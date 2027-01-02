@@ -4,31 +4,13 @@ using Fumilume.Models;
 
 namespace Fumilume.Services;
 
-/// <summary>アウトラインの 1 行。</summary>
-/// <param name="Level">入れ子の深さ（1 が最上位）。表示の字下げに使う。</param>
-/// <param name="Title">見出しとして出す文言。</param>
-/// <param name="LineNumber">本文での行番号（1 始まり）。</param>
 public sealed record OutlineItem(int Level, string Title, int LineNumber)
 {
-    /// <summary>字下げの幅（px）。XAML から Thickness を組めないので、間隔をあける桟の幅として渡す。</summary>
     public double Indent => (Level - 1) * 10.0;
 }
 
-/// <summary>
-/// 秀丸エディタの「アウトライン解析」相当。本文から見出しを拾って左パネルへ並べる。
-///
-/// 対応するのは次の 2 つだけで、判定できない形式では空を返す。中途半端に拾った一覧は
-/// 「ここに無いなら本文にも無い」と誤読させるため、出さないほうが害が小さい。
-///
-/// - Markdown: ATX（<c>#</c>）と Setext（<c>===</c> / <c>---</c>）の見出し
-/// - 波括弧で入れ子を作る言語: 型とメンバーの宣言
-///
-/// 後者は構文解析ではなく行単位の照合なので、複数行にまたがる宣言や逐語的文字列
-/// （<c>@"..."</c>）の中身は正しく数えられない。取りこぼしても本文の編集には影響しない。
-/// </summary>
 public static partial class OutlineService
 {
-    /// <summary>並べる上限。これを超える見出しは一覧として使えないので打ち切る。</summary>
     internal const int MaximumItems = 2000;
 
     private const int MaximumLevel = 6;
@@ -39,12 +21,11 @@ public static partial class OutlineService
     private static readonly HashSet<string> BraceExtensions =
         new(StringComparer.OrdinalIgnoreCase)
         {
-            ".cs", ".csx", ".c", ".h", ".cpp", ".hpp", ".cc", ".hh", ".cxx",
+            ".cs", ".csx", ".c", ".h", ".cpp", ".hpp", ".cc", ".hh", ".cxx", ".hxx",
             ".java", ".kt", ".kts", ".scala", ".swift", ".go", ".rs",
             ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".php",
         };
 
-    /// <summary>宣言に見えても実体は制御構文・呼び出しの語。これらが混ざる行は見出しにしない。</summary>
     private static readonly HashSet<string> NotDeclarations =
         new(StringComparer.Ordinal)
         {
@@ -54,7 +35,6 @@ public static partial class OutlineService
             "typeof", "nameof", "sizeof", "default", "is", "as", "in", "out",
         };
 
-    /// <summary>本文から見出しを拾う。対応しない形式では空を返す。</summary>
     public static IReadOnlyList<OutlineItem> Parse(string? filePath, string? text)
     {
         if (string.IsNullOrEmpty(text))
@@ -64,135 +44,110 @@ public static partial class OutlineService
 
         var extension = filePath is null ? string.Empty : Path.GetExtension(filePath);
         return MarkdownExtensions.Contains(extension) ? ParseMarkdown(text)
-            : BraceExtensions.Contains(extension) ? ParseBraces(DocumentNewLines.EnumerateLines(text))
+            : BraceExtensions.Contains(extension) ? ParseBraces(DocumentNewLines.EnumerateLines(text), LeadingSymbolsFor(extension))
             : [];
     }
 
-    /// <summary>この拡張子のアウトラインを出せるか。パネルの案内文の出し分けに使う。</summary>
     public static bool IsSupported(string? filePath)
     {
         var extension = filePath is null ? string.Empty : Path.GetExtension(filePath);
         return MarkdownExtensions.Contains(extension) || BraceExtensions.Contains(extension);
     }
 
-    // ===== Markdown =====
-
     private static List<OutlineItem> ParseMarkdown(string text)
     {
+        var outline = MarkdownDocumentParser.ReadOutline(text);
+
+        var frontMatterEnd = outline.FrontMatterEnd;
         var items = new List<OutlineItem>();
-        string? fence = null;
-
-        // YAML の前書きは本文ではないので、閉じるまで丸ごと飛ばす（--- を見出し扱いしない）。
-        var start = ClosingFrontMatter(text);
-        using var lines = DocumentNewLines.EnumerateLines(text).GetEnumerator();
-        string? next = null;
-        var lineNumber = 0;
-
-        while (next is not null || lines.MoveNext())
-        {
-            var current = next ?? lines.Current;
-            var trimmed = current.Trim();
-            next = null;
-            lineNumber++;
-            if (lineNumber <= start) continue;
-
-            if (FencePattern().Match(trimmed) is { Success: true } fenceMatch)
-            {
-                // 終端は同じ記号を開始以上の本数並べ、後ろに空白・タブだけを許す。
-                var marker = fenceMatch.Value;
-                if (fence is null)
-                {
-                    fence = marker;
-                }
-                else if (marker[0] == fence[0] && marker.Length >= fence.Length
-                    && current.TrimStart()[marker.Length..].All(character => character is ' ' or '\t'))
-                {
-                    fence = null;
-                }
-                continue;
-            }
-
-            if (fence is not null || trimmed.Length == 0)
-            {
-                continue;
-            }
-
-            if (AtxPattern().Match(trimmed) is { Success: true } atx)
-            {
-                items.Add(new OutlineItem(
-                    atx.Groups["hashes"].Value.Length,
-                    atx.Groups["title"].Value.Trim(),
-                    lineNumber));
-                if (items.Count >= MaximumItems) break;
-                continue;
-            }
-
-            // Setext は次の行の下線で決まる。箇条書きや引用の記号で始まる行は本文なので除く。
-            if (trimmed[0] is '#' or '-' or '*' or '+' or '>' or '|' or '=' || !lines.MoveNext())
-            {
-                continue;
-            }
-
-            next = lines.Current;
-            var underline = next.Trim();
-            if (underline.Length >= 2 && (underline.All(c => c == '=') || underline.All(c => c == '-')))
-            {
-                items.Add(new OutlineItem(underline[0] == '=' ? 1 : 2, trimmed, lineNumber));
-                if (items.Count >= MaximumItems) break;
-                lineNumber++;
-                next = null;
-            }
-        }
-
-        return items;
+        items.AddRange(outline.Headings
+            .Where(heading => heading.Line > frontMatterEnd && heading.Title.Length > 0)
+            .Select(heading => new OutlineItem(heading.Level, heading.Title, heading.Line)));
+        items.AddRange(ReadSetextHeadings(text, frontMatterEnd, outline.LiteralLines));
+        return items.OrderBy(item => item.LineNumber).Take(MaximumItems).ToList();
     }
 
-    private static int ClosingFrontMatter(string text)
+    private static IEnumerable<OutlineItem> ReadSetextHeadings(
+        string text, int frontMatterEnd, List<(int Start, int End)> literalLines)
     {
-        using var lines = DocumentNewLines.EnumerateLines(text).GetEnumerator();
-        if (!lines.MoveNext() || lines.Current.Trim() is not "---") return 0;
-        var lineNumber = 1;
-        while (lines.MoveNext())
+        var lines = DocumentNewLines.EnumerateLines(text).ToList();
+        var literal = 0;
+        for (var index = frontMatterEnd; index + 1 < lines.Count; index++)
         {
-            lineNumber++;
-            if (lines.Current.Trim() is "---" or "...")
+            while (literal < literalLines.Count && literalLines[literal].End <= index)
             {
-                return lineNumber;
+                literal++;
             }
-        }
 
-        return 0;
+            if (literal < literalLines.Count && literalLines[literal].Start <= index)
+            {
+                continue;
+            }
+
+            var title = lines[index].Trim();
+            var underline = lines[index + 1].Trim();
+            if (title.Length == 0
+                || title[0] is '#' or '-' or '*' or '+' or '>' or '|' or '='
+                || underline.Length < 2
+                || !(underline.All(c => c == '=') || underline.All(c => c == '-'))
+                || MarkdownSyntax.TryReadOrderedMarker(title, out _, out _))
+            {
+                continue;
+            }
+
+            yield return new OutlineItem(underline[0] == '=' ? 1 : 2, title, index + 1);
+            index++;
+        }
     }
 
-    // ===== 波括弧で入れ子を作る言語 =====
-
-    private static List<OutlineItem> ParseBraces(IEnumerable<string> lines)
+    private static List<OutlineItem> ParseBraces(IEnumerable<string> lines, LeadingSymbols symbols)
     {
         var items = new List<OutlineItem>();
         var depth = 0;
         var inBlockComment = false;
+        BodyProbe? probe = null;
 
         var lineNumber = 0;
         foreach (var line in lines)
         {
             lineNumber++;
             var code = StripCommentsAndStrings(line, ref inBlockComment);
-            if (Declaration(code.Trim()) is { } title)
+            var trimmed = code.Trim();
+            if (Declaration(trimmed, symbols, out var requiresBody) is { } title)
             {
-                items.Add(new OutlineItem(Math.Clamp(depth + 1, 1, MaximumLevel), title, lineNumber));
-                if (items.Count >= MaximumItems) break;
+                var item = new OutlineItem(Math.Clamp(depth + 1, 1, MaximumLevel), title, lineNumber);
+                if (requiresBody)
+                {
+                    probe = new BodyProbe(item, items.Count);
+                }
+                else
+                {
+                    items.Add(item);
+                }
             }
 
+            if (probe?.Read(trimmed) is { } hasBody)
+            {
+                if (hasBody)
+                {
+                    items.Insert(probe.Index, probe.Item);
+                }
+
+                probe = null;
+            }
+
+            if (items.Count >= MaximumItems) break;
             depth = Math.Max(0, depth + code.Count(c => c == '{') - code.Count(c => c == '}'));
         }
 
         return items;
     }
 
-    /// <summary>行 1 本を宣言として読めるなら見出しの文言を返す。読めなければ <see langword="null"/>。</summary>
-    private static string? Declaration(string trimmed)
+    private static string? Declaration(string trimmed, LeadingSymbols symbols, out bool requiresBody)
     {
-        // 属性・プリプロセッサ・メソッド連鎖の続きは宣言ではない。
+        requiresBody = false;
+
+
         if (trimmed.Length == 0 || trimmed[0] is '[' or '#' or '.' or '}' or ')' or ':' or ',')
         {
             return null;
@@ -201,6 +156,11 @@ public static partial class OutlineService
         if (TypePattern().Match(trimmed) is { Success: true } type)
         {
             return type.Groups["name"].Value.Trim();
+        }
+
+        if (!CanStartMember(trimmed, symbols, out requiresBody))
+        {
+            return null;
         }
 
         var member = MemberPattern().Match(trimmed);
@@ -214,17 +174,116 @@ public static partial class OutlineService
             return null;
         }
 
-        // 「throw new Foo(...)」のように、制御構文の続きが宣言に見えることがある。
         var signature = member.Groups["signature"].Value;
         return WordPattern().Matches(signature).Any(word => NotDeclarations.Contains(word.Value))
             ? null
             : member.Groups["name"].Value.Trim();
     }
 
-    /// <summary>
-    /// 括弧の数え間違いを防ぐため、注釈と文字列の中身を落とす。逐語的文字列が行をまたぐ場合は
-    /// 追随できないが、その行以降の入れ子が 1 段ずれるだけで一覧そのものは出る。
-    /// </summary>
+    private static bool CanStartMember(string trimmed, LeadingSymbols symbols, out bool requiresBody)
+    {
+        requiresBody = false;
+        if (trimmed[0] is '_' or '@' or '~'
+            || (Rune.TryGetRuneAt(trimmed, 0, out var first) && Rune.IsLetter(first)))
+        {
+            return true;
+        }
+
+        switch (symbols)
+        {
+            case LeadingSymbols.Java:
+                return JavaTypeParametersPattern().IsMatch(trimmed);
+            case LeadingSymbols.Php:
+                return trimmed.StartsWith("<?php ", StringComparison.Ordinal);
+            case LeadingSymbols.Rust:
+                return RustMacroVisibilityPattern().IsMatch(trimmed);
+            case LeadingSymbols.Script when ScriptFunctionExpressionPattern().IsMatch(trimmed):
+                return true;
+            case LeadingSymbols.Script:
+                requiresBody = GeneratorPrefixPattern().IsMatch(trimmed);
+                return requiresBody;
+            case LeadingSymbols.CFamily:
+                requiresBody = PointerReturnPrefixPattern().IsMatch(trimmed);
+                return requiresBody;
+            default:
+                return false;
+        }
+    }
+
+    private static LeadingSymbols LeadingSymbolsFor(string extension) => extension.ToLowerInvariant() switch
+    {
+        ".c" or ".h" or ".cpp" or ".hpp" or ".cc" or ".hh" or ".cxx" or ".hxx" => LeadingSymbols.CFamily,
+        ".js" or ".mjs" or ".cjs" or ".jsx" or ".ts" or ".tsx" => LeadingSymbols.Script,
+        ".java" => LeadingSymbols.Java,
+        ".php" => LeadingSymbols.Php,
+        ".rs" => LeadingSymbols.Rust,
+        _ => LeadingSymbols.None,
+    };
+
+    private enum LeadingSymbols
+    {
+        None,
+        CFamily,
+        Script,
+        Java,
+        Php,
+        Rust,
+    }
+
+    private sealed partial class BodyProbe(OutlineItem item, int index)
+    {
+        private const int MaximumSignatureLines = 50;
+
+        private const int MaximumSuffixLength = 200;
+
+        private readonly StringBuilder _suffix = new();
+        private int _parentheses;
+        private int _lines;
+        private bool _closed;
+
+        public OutlineItem Item { get; } = item;
+
+        public int Index { get; } = index;
+
+        public bool? Read(string code)
+        {
+            foreach (var character in code)
+            {
+                if (_closed)
+                {
+                    _suffix.Append(character);
+                    if (character == '{' || _suffix.Length > MaximumSuffixLength) break;
+                }
+                else if (character == '(')
+                {
+                    _parentheses++;
+                }
+                else if (character == ')')
+                {
+                    _closed = --_parentheses <= 0;
+                }
+            }
+
+            _suffix.Append(' ');
+            if (++_lines > MaximumSignatureLines || _suffix.Length > MaximumSuffixLength)
+            {
+                return false;
+            }
+
+            if (!_closed) return null;
+
+            var suffix = _suffix.ToString();
+            if (BodyPattern().IsMatch(suffix)) return true;
+            return SignatureSuffixPattern().IsMatch(suffix) ? null : false;
+        }
+
+        [GeneratedRegex(@"^\s*(?::[\w\s<>\[\]|.,&?]*|(?:(?:const|noexcept|override|final)\b\s*)*)\{")]
+        private static partial Regex BodyPattern();
+
+        [GeneratedRegex(@"^\s*(?::[\w\s<>\[\]|.,&?]*|(?:(?:const|noexcept|override|final)\b\s*)*)$")]
+        private static partial Regex SignatureSuffixPattern();
+    }
+
     private static string StripCommentsAndStrings(string line, ref bool inBlockComment)
     {
         var builder = new StringBuilder(line.Length);
@@ -287,15 +346,9 @@ public static partial class OutlineService
         return builder.ToString();
     }
 
-    [GeneratedRegex("^(?:`{3,}|~{3,})")]
-    private static partial Regex FencePattern();
-
-    [GeneratedRegex(@"^(?<hashes>\#{1,6})\s+(?<title>.+?)\s*\#*$")]
-    private static partial Regex AtxPattern();
-
     [GeneratedRegex(
         @"^(?:(?:public|private|protected|internal|file|static|sealed|abstract|partial|export|declare|final|readonly|ref|unsafe|new)\s+)*"
-        + @"(?:namespace|class|struct|interface|enum|module|trait|impl|record(?:\s+(?:class|struct))?)\s+"
+        + @"(?:namespace|class|struct|interface|enum(?:\s+(?:class|struct))?|module|trait|impl|record(?:\s+(?:class|struct))?)\s+"
         + @"(?<name>[@\w][\w\d_]*(?:\.[\w\d_]+)*(?:\s*<[^<>]*>)?)")]
     private static partial Regex TypePattern();
 
@@ -307,4 +360,19 @@ public static partial class OutlineService
 
     [GeneratedRegex(@"[A-Za-z_]\w*")]
     private static partial Regex WordPattern();
+
+    [GeneratedRegex(@"^<(?>[\w.,?\[\]@\s]+|(?<!&)&(?!&)|<(?<open>)|>(?<-open>))*(?(open)(?!))>\s+(?=[\w@])")]
+    private static partial Regex JavaTypeParametersPattern();
+
+    [GeneratedRegex(@"^\*\s+(?=[\w@])")]
+    private static partial Regex GeneratorPrefixPattern();
+
+    [GeneratedRegex(@"^(?:\*+|&&?|>)\s+(?=[\w@])")]
+    private static partial Regex PointerReturnPrefixPattern();
+
+    [GeneratedRegex(@"^[!+\-]\s*(?:async\s+)?function\b")]
+    private static partial Regex ScriptFunctionExpressionPattern();
+
+    [GeneratedRegex(@"^\$\w+\s+(?:\w+\s+)*fn\s")]
+    private static partial Regex RustMacroVisibilityPattern();
 }

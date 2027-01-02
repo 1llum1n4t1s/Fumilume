@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Fumilume.ViewModels;
 using Fumilume.Views;
 using Velopack;
 using Velopack.Locators;
@@ -13,7 +14,11 @@ public static class UpdateService
 {
     public const string CanonicalUpdateBaseUrl = "https://fumilume.kagayoi.com";
 
-    private static int _isChecking;
+    private static TaskCompletionSource? _manualRequest;
+
+    private static Window? _screen;
+
+    private static bool _cleaningUp;
 
     public static async Task CheckAsync(Window? owner, bool manually)
     {
@@ -22,11 +27,87 @@ public static class UpdateService
             return;
         }
 
-        if (Interlocked.CompareExchange(ref _isChecking, 1, 0) != 0)
+        await CheckAsync(owner, manually, CreateManager, TimeSpan.FromSeconds(30));
+    }
+
+    private static UpdateManager CreateManager(MainWindow mainWindow)
+    {
+        var currentLocator = VelopackLocator.Current;
+        var process = new SessionSavingUpdateProcess(
+            currentLocator.Process,
+            mainWindow.PrepareForUpdateRestartAsync,
+            mainWindow.AbandonUpdateRestart,
+            mainWindow.KeepUnopenedFilesForRestart);
+        var locator = VelopackLocator.CreateDefaultForPlatform(process, currentLocator.Log);
+        return new UpdateManager(new SimpleWebSource(CanonicalUpdateBaseUrl),
+            new UpdateOptions { ExplicitChannel = OperatingSystem.IsMacOS() ? "osx-arm64" : null }, locator);
+    }
+
+    internal static async Task CheckAsync(
+        Window? owner, bool manually, Func<MainWindow, UpdateManager> createManager, TimeSpan limit)
+    {
+        if (_manualRequest is { } running)
         {
+            if (manually && _screen?.IsVisible != true)
+            {
+                running.TrySetResult();
+                if (_cleaningUp)
+                {
+                    Announce(owner);
+                }
+            }
+
             return;
         }
 
+        _manualRequest = new TaskCompletionSource();
+        if (manually)
+        {
+            _manualRequest.SetResult();
+        }
+
+        try
+        {
+            await RunCheckAsync(owner, createManager, limit);
+            while (_manualRequest.Task.IsCompleted && owner is MainWindow { IsVisible: true } window)
+            {
+                if (window.IsClosingInProgress || !EditorDialogService.AreDialogsIdle(window))
+                {
+                    await Task.Delay(50);
+                    continue;
+                }
+
+                await RunCheckAsync(owner, createManager, limit);
+            }
+        }
+        finally
+        {
+            _manualRequest = null;
+            _screen = null;
+            _cleaningUp = false;
+        }
+    }
+
+    private static void Announce(Window? owner)
+    {
+        if (owner?.DataContext is MainWindowViewModel viewModel)
+        {
+            viewModel.StatusMessage = FumilumeUpdateDialogStrings.Instance.CheckingMessage;
+        }
+    }
+
+    private static void Withdraw(Window owner)
+    {
+        if (owner.DataContext is MainWindowViewModel viewModel
+            && viewModel.StatusMessage == FumilumeUpdateDialogStrings.Instance.CheckingMessage)
+        {
+            viewModel.StatusMessage = string.Empty;
+        }
+    }
+
+    private static async Task RunCheckAsync(Window? owner, Func<MainWindow, UpdateManager> createManager, TimeSpan limit)
+    {
+        var manually = _manualRequest!.Task.IsCompleted;
         try
         {
             if (owner is not MainWindow mainWindow)
@@ -34,39 +115,98 @@ public static class UpdateService
                 throw new InvalidOperationException("更新を適用するには作業中のウィンドウが必要です。");
             }
 
-            var currentLocator = VelopackLocator.Current;
-            var process = new SessionSavingUpdateProcess(currentLocator.Process, mainWindow.PrepareForUpdateRestartAsync);
-            var locator = VelopackLocator.CreateDefaultForPlatform(process, currentLocator.Log);
-            var manager = new UpdateManager(new SimpleWebSource(CanonicalUpdateBaseUrl),
-                new UpdateOptions { ExplicitChannel = OperatingSystem.IsMacOS() ? "osx-arm64" : null }, locator);
-            using var timeout = manually ? null : new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var manager = createManager(mainWindow);
             var options = CreateOptions(owner);
             options.ErrorOccurred += LogUpdateError;
-
-            await UpdateDialogWindow.ShowAsync(
-                owner,
-                manager,
-                options,
-                manualCheck: manually,
-                cancellationToken: timeout?.Token ?? CancellationToken.None);
+            options.ErrorOccurred += _ => Dispatcher.UIThread.Post(mainWindow.AbandonUpdateRestart);
+            await ShowWhenFoundAsync(mainWindow, new UpdateDialogViewModel(manager, options), manually, limit);
         }
         catch (OperationCanceledException) when (!manually)
         {
-            // 起動時の確認は通信環境が悪くても編集を妨げない。
         }
         catch (Exception ex)
         {
             LogUpdateError(ex);
+            if (owner is not null)
+            {
+                Withdraw(owner);
+            }
+
             if (manually && owner is not null)
             {
+                _manualRequest = new TaskCompletionSource();
                 await new EditorDialogService(owner).ShowErrorAsync(
                     "更新の確認",
                     $"更新を確認できませんでした。\n{ex.Message}");
             }
         }
+    }
+
+    private static async Task ShowWhenFoundAsync(
+        MainWindow owner, UpdateDialogViewModel viewModel, bool manually, TimeSpan limit)
+    {
+        using var checking = new CancellationTokenSource();
+        var check = Task.CompletedTask;
+        try
+        {
+            var manualRequest = _manualRequest!.Task;
+            if (!manually)
+            {
+                check = viewModel.CheckAsync(manualCheck: false, checking.Token);
+                using var expiry = new CancellationTokenSource();
+                var first = await Task.WhenAny(check, manualRequest, Task.Delay(limit, expiry.Token));
+                await expiry.CancelAsync();
+                if (!manualRequest.IsCompleted)
+                {
+                    if (first != check)
+                    {
+                        return;
+                    }
+
+                    await check;
+                    if (viewModel.State != UpdateState.Available)
+                    {
+                        return;
+                    }
+
+                    while (!manualRequest.IsCompleted
+                        && owner.IsVisible
+                        && (owner.IsClosingInProgress || !EditorDialogService.AreDialogsIdle(owner)))
+                    {
+                        await Task.WhenAny(manualRequest, Task.Delay(50));
+                    }
+                }
+                else if (check.IsCompleted && !check.IsCompletedSuccessfully)
+                {
+                    return;
+                }
+            }
+
+            if (!owner.IsVisible)
+            {
+                return;
+            }
+
+            var window = new UpdateDialogWindow(viewModel);
+            var closed = window.ShowDialog(owner);
+            _screen = window;
+            _manualRequest = new TaskCompletionSource();
+            Withdraw(owner);
+            if (manually)
+            {
+                check = viewModel.CheckAsync(manualCheck: true, checking.Token);
+            }
+
+            await closed;
+        }
         finally
         {
-            Interlocked.Exchange(ref _isChecking, 0);
+            _cleaningUp = true;
+            viewModel.Dispose();
+            await checking.CancelAsync();
+            await check.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+            await viewModel.WaitForDownloadCompletionAsync();
+            _cleaningUp = false;
         }
     }
 
@@ -92,9 +232,11 @@ public static class UpdateService
     private static void LogUpdateError(Exception exception)
         => AppLogger.For("Fumilume.UpdateService").Error("Fumilume の更新確認に失敗しました。", exception);
 
-    // 更新 UI はワーカースレッドで適用する。updater 起動後には取り消せないため、
-    // Exit ではなく StartProcess の手前で保存を確定させる。
-    internal sealed class SessionSavingUpdateProcess(IProcessImpl process, Func<Task<bool>> prepareRestart) : IProcessImpl
+    internal sealed class SessionSavingUpdateProcess(
+        IProcessImpl process,
+        Func<Task<bool>> prepareRestart,
+        Action? abandonRestart = null,
+        Action? beforeExit = null) : IProcessImpl
     {
         private bool _prepared;
 
@@ -118,7 +260,20 @@ public static class UpdateService
                     throw new InvalidOperationException("保存が完了しなかったため、更新の適用を中止しました。");
                 }
 
-                process.StartProcess(exePath, arguments, workDir, showWindow);
+                try
+                {
+                    process.StartProcess(exePath, arguments, workDir, showWindow);
+                }
+                catch
+                {
+                    if (abandonRestart is not null)
+                    {
+                        Dispatcher.UIThread.Invoke(abandonRestart);
+                    }
+
+                    throw;
+                }
+
                 _prepared = true;
                 return;
             }
@@ -133,7 +288,22 @@ public static class UpdateService
                 throw new InvalidOperationException("保存前に更新のため終了することはできません。");
             }
 
-            process.Exit(exitCode);
+            try
+            {
+                if (beforeExit is not null)
+                {
+                    Dispatcher.UIThread.Invoke(beforeExit);
+                }
+
+                process.Exit(exitCode);
+            }
+            finally
+            {
+                if (abandonRestart is not null)
+                {
+                    Dispatcher.UIThread.Invoke(abandonRestart);
+                }
+            }
         }
     }
 

@@ -7,14 +7,12 @@ using static Fumilume.Tests.PdfLinkFixture;
 
 namespace Fumilume.Tests;
 
-/// <summary>文書内リンクをたどるときのページ移動を、実PDFの読み取りとスタブ描画で確認する。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class PdfLinkNavigationTests(HeadlessAppFixture fixture) : IDisposable
 {
     private const int PageTotal = 6;
     private const int TargetIndex = 3;
     private const double Viewport = 500;
-    // ViewModel はスクロール量の丸めに、表示領域へ上下の余白を足した高さを使う。
     private static readonly double ScrollViewport = Viewport + 2 * PdfPageLayout.Margin;
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"Fumilume-linknav-{Guid.NewGuid():N}");
 
@@ -51,11 +49,9 @@ public sealed class PdfLinkNavigationTests(HeadlessAppFixture fixture) : IDispos
         return await OpenAsync(document);
     }
 
-    /// <summary>文書が実際に使う倍率のレイアウト。期待するスクロール量をここから求める。</summary>
     private static PdfPageLayout LayoutOf(PdfDocumentViewModel document, StubPdfRenderer renderer)
         => new(Enumerable.Range(0, renderer.PageCount).Select(renderer.GetPageSize).ToArray(), document.Zoom, 300, 1);
 
-    // /XYZ の top 200 は、CropBox 0～280 のページでは上端から 80/280 の位置。
     private const double Fraction = 80.0 / 280.0;
 
     [Fact]

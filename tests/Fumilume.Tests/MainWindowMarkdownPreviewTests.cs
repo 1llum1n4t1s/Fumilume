@@ -20,9 +20,6 @@ using static Fumilume.Tests.MainWindowTestKit;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// Markdown プレビューの表示とスクロール。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class MainWindowMarkdownPreviewTests(HeadlessAppFixture fixture)
 {
@@ -70,6 +67,19 @@ public sealed class MainWindowMarkdownPreviewTests(HeadlessAppFixture fixture)
         scope.Window.UpdateLayout();
 
         Assert.Equal(120, scrollViewer.Offset.Y);
+    });
+
+    [Fact]
+    public void MarkdownPreviewKeepsTheWrittenListNumbers() => fixture.Run(() =>
+    {
+        var preview = new MarkdownPreview { Markdown = "0. a\n1. b" };
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(
+            ["0.  a", "1.  b"],
+            Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(preview)
+                .OfType<SelectableTextBlock>()
+                .Select(block => block.Inlines is { Count: > 0 } inlines ? inlines.Text : block.Text));
     });
 
     [Fact]

@@ -13,7 +13,6 @@ using Fumilume.Views;
 
 namespace Fumilume.Tests;
 
-/// <summary>PDF の画像が、表示の拡大率に合わせた画素数で描かれ、デバイス画素へ 1 対 1 で置かれることを確認する。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class PdfRenderScalingTests(HeadlessAppFixture fixture)
 {
@@ -32,7 +31,6 @@ public sealed class PdfRenderScalingTests(HeadlessAppFixture fixture)
 
         foreach (var fit in new[] { true, false })
         {
-            // 幅に合わせた倍率と、手動の端数の倍率の両方で確かめる。
             MainWindowE2ETestHelper.Pump(fit
                 ? pdf.FitWidthCommand.ExecuteAsync(null)
                 : pdf.ZoomOutCommand.ExecuteAsync(null));
@@ -73,7 +71,6 @@ public sealed class PdfRenderScalingTests(HeadlessAppFixture fixture)
         var width = second.GetPage(1)!.Width;
         var firstCount = firstRenderer.Zooms.Count;
 
-        // 倍率の操作もウィンドウの大きさの変更もなく、拡大率の通知だけで描き直す。
         scope.Window.SetRenderScaling(2);
         Settle(scope.Window, second);
 
@@ -83,7 +80,6 @@ public sealed class PdfRenderScalingTests(HeadlessAppFixture fixture)
         Assert.Equal(
             PdfPageLayout.RenderPixels(secondRenderer.GetPageSize(0), second.Zoom * 2),
             second.GetPage(1)!.Image!.PixelSize);
-        // 選択していないタブは、選ぶまで描き直さない。
         Assert.Equal(firstCount, firstRenderer.Zooms.Count);
 
         var secondCount = secondRenderer.Zooms.Count;
@@ -99,7 +95,6 @@ public sealed class PdfRenderScalingTests(HeadlessAppFixture fixture)
             first.GetPage(1)!.Image!.PixelSize);
     });
 
-    /// <summary>実際の Windows レンダラーと Skia で描き、画素寸法と画面を成果物に残す。</summary>
     [Fact(SkipUnless = nameof(IsRealRendering), Skip = "実描画E2E: FUMILUME_E2E_RENDER=1 で個別実行")]
     public void RealPdfIsRenderedAtTheDevicePixelsOfItsImage() => fixture.Run(() =>
     {
@@ -130,7 +125,6 @@ public sealed class PdfRenderScalingTests(HeadlessAppFixture fixture)
                     MainWindowE2ETestHelper.Pump(pdf.NavigateAsync(1));
                     Settle(window, pdf);
                     var viewer = window.FindControl<ScrollViewer>("PdfScrollViewer")!;
-                    // 端数のスクロール位置でも、画像はデバイス画素の境界に置かれる。
                     viewer.Offset = new Vector(0, 13.3);
                     Settle(window, pdf);
                     foreach (var image in PageImages(window, pdf))
@@ -161,10 +155,8 @@ public sealed class PdfRenderScalingTests(HeadlessAppFixture fixture)
                 }
             }
 
-            // 上限の確認。4 倍を超える倍率はそのまま描き、1 辺の上限を超えるときは比率を保って縮める。
             var limits = new List<object>();
             var opening = WindowsPdfRenderer.OpenAsync(path);
-            // UI スレッドで同期的に待つと継続が戻れないため、ディスパッチャーを回して待つ。
             MainWindowE2ETestHelper.Pump(opening);
             using (var renderer = opening.GetAwaiter().GetResult())
             {
@@ -253,7 +245,6 @@ public sealed class PdfRenderScalingTests(HeadlessAppFixture fixture)
         }
     }
 
-    /// <summary>実レンダラーと同じ寸法の画像を返す。寸法が端数になるページを使う。</summary>
     private sealed class SizedRenderer : IPdfRenderer
     {
         public List<double> Zooms { get; } = [];

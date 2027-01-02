@@ -5,8 +5,12 @@ using Fumilume.ViewModels;
 namespace Fumilume.Tests;
 
 [Collection(HeadlessAppCollection.Name)]
-public sealed class MainWindowFileCommandTests(HeadlessAppFixture fixture)
+public sealed class MainWindowFileCommandTests(HeadlessAppFixture fixture) : IDisposable
 {
+    private readonly TemporaryStorage _storage = new();
+
+    public void Dispose() => _storage.Dispose();
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -488,6 +492,9 @@ public sealed class MainWindowFileCommandTests(HeadlessAppFixture fixture)
 
     private sealed class RecordingFileService : IDocumentFileService
     {
+        public Task<long?> GetLengthAsync(string path, CancellationToken cancellationToken = default)
+            => Task.FromResult<long?>(File.Exists(path) ? new FileInfo(path).Length : 0);
+
         public string ReadText { get; set; } = string.Empty;
         public Exception? ReadException { get; set; }
         public Task? ReadGate { get; init; }

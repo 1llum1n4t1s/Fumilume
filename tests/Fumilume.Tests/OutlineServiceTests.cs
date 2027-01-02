@@ -2,14 +2,8 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// アウトライン解析。拾いすぎると「ここに無いなら本文にも無い」と誤読させるので、
-/// 拾えることより「宣言でない行を拾わないこと」を厚く確かめる。
-/// </summary>
 public sealed class OutlineServiceTests
 {
-    // ===== Markdown =====
-
     [Fact]
     public void MarkdownHeadingsKeepTheirLevelAndLine()
     {
@@ -26,12 +20,34 @@ public sealed class OutlineServiceTests
         Assert.Equal([new(1, "表題", 1), new(2, "節", 3)], items);
     }
 
-    [Fact]
-    public void ClosingHashesAreNotPartOfTheTitle()
+    [Theory]
+    [InlineData("## 節 ##\n", 2, "節")]
+    [InlineData("# C#\n", 1, "C#")]
+    [InlineData("# a#\n", 1, "a#")]
+    public void OnlySpacedClosingHashesAreNotPartOfTheTitle(string source, int level, string title)
     {
-        var items = OutlineService.Parse("notes.md", "## 節 ##\n");
+        var items = OutlineService.Parse("notes.md", source);
 
-        Assert.Equal([new(2, "節", 1)], items);
+        Assert.Equal([new(level, title, 1)], items);
+    }
+
+    [Fact]
+    public void ALongRunOfSpacesInAHeadingIsParsedToTheEnd()
+    {
+        var title = "a" + new string(' ', 40_000) + "b";
+
+        Assert.Equal([new(1, title, 1)], OutlineService.Parse("notes.md", "# " + title));
+    }
+
+    [Theory]
+    [InlineData("```npm i```\n# visible", 2)]
+    [InlineData("```a`b\n# visible", 2)]
+    [InlineData("~~~ a`b\n# hidden\n~~~\n# visible", 4)]
+    public void ABacktickInTheInfoStringDisqualifiesOnlyBacktickFences(string source, int visibleLine)
+    {
+        var items = OutlineService.Parse("notes.md", source);
+
+        Assert.Equal([new(1, "visible", visibleLine)], items);
     }
 
     [Fact]
@@ -45,6 +61,10 @@ public sealed class OutlineServiceTests
     [Theory]
     [InlineData("####### 七つ\n")]
     [InlineData("#空白がない\n")]
+    [InlineData("    # コード\n")]
+    [InlineData("\t# コード\n")]
+    [InlineData("  \t# コード\n")]
+    [InlineData("## ###\n")]
     public void HashLinesThatAreNotHeadingsAreIgnored(string source)
     {
         Assert.Empty(OutlineService.Parse("notes.md", source));
@@ -66,7 +86,6 @@ public sealed class OutlineServiceTests
         Assert.Equal([new(1, "本物", 6)], items);
     }
 
-    /// <summary>終端は開始以上の本数が要る。短い柵は閉じず、長い柵は閉じる。</summary>
     [Theory]
     [InlineData("````\n```\n# hidden\n````\n# visible", 5)]
     [InlineData("````\n~~~\n# hidden\n`````\n# visible", 5)]
@@ -99,6 +118,8 @@ public sealed class OutlineServiceTests
     [InlineData("表題\n=\n")]
     [InlineData("- 項目\n----\n")]
     [InlineData("> 引用\n====\n")]
+    [InlineData("1. foo\n---\n")]
+    [InlineData("12) foo\n===\n")]
     public void LinesThatOnlyLookLikeSetextHeadingsAreIgnored(string source)
     {
         Assert.Empty(OutlineService.Parse("notes.md", source));
@@ -135,8 +156,6 @@ public sealed class OutlineServiceTests
 
         Assert.Equal([new(1, "visible", 4), new(1, "Setext", 5)], items);
     }
-
-    // ===== 波括弧で入れ子を作る言語 =====
 
     [Fact]
     public void TypesAndMembersNestByBraceDepth()
@@ -185,6 +204,8 @@ public sealed class OutlineServiceTests
     [InlineData("public record Person(string Name)", "Person")]
     [InlineData("public sealed record class Person(string Name)", "Person")]
     [InlineData("public class Box<T>", "Box<T>")]
+    [InlineData("enum class Color", "Color")]
+    [InlineData("enum struct Color", "Color")]
     public void TypeKindsAreReadAsTheirName(string declaration, string expected)
     {
         var items = OutlineService.Parse("Widget.cs", declaration + "\n{\n}\n");
@@ -216,6 +237,9 @@ public sealed class OutlineServiceTests
     [InlineData("var widget = new Widget(scale);")]
     [InlineData(".Where(item => item.Ready)")]
     [InlineData("#region 表示")]
+    [InlineData("&& Foo(b)")]
+    [InlineData("|| Bar(c)")]
+    [InlineData("?? Baz(d);")]
     public void ControlFlowAndCallsAreNotDeclarations(string line)
     {
         var source = "public class Widget\n{\n    " + line + "\n}\n";
@@ -308,7 +332,39 @@ public sealed class OutlineServiceTests
         Assert.Equal([new(1, "render", 1)], items);
     }
 
-    // ===== 対応しない入力 =====
+    [Theory]
+    [InlineData("A.java", "<T> T first(List<T> items) {", "first")]
+    [InlineData("A.java", "<T extends Comparable<? super T>> void sort(List<T> items) {", "sort")]
+    [InlineData("a.js", "* values() {", "values")]
+    [InlineData("a.ts", "* values(): Generator<number>\n{", "values")]
+    [InlineData("a.jsx", "* values(first,\n second) {", "values")]
+    [InlineData("a.js", "!function boot() {", "boot")]
+    [InlineData("a.c", "* duplicate(const char *text)\n{", "duplicate")]
+    [InlineData("a.cpp", "& instance() noexcept {", "instance")]
+    [InlineData("a.hpp", "> void swap(T& left) {", "swap")]
+    [InlineData("a.php", "<?php function render() {", "render")]
+    [InlineData("a.rs", "$vis fn build() -> Self {", "build")]
+    public void DeclarationsMayStartWithTheSymbolsOfTheirLanguage(string path, string source, string name)
+    {
+        var items = OutlineService.Parse(path, source);
+
+        Assert.Equal([new(1, name, 1)], items);
+    }
+
+    [Theory]
+    [InlineData("a.js", "/*\n * values(bar) {\n */")]
+    [InlineData("a.js", "const area = width\n* Foo(b);\n{\n}")]
+    [InlineData("a.ts", "if (total\n* scale(b)) {\n}")]
+    [InlineData("a.c", "total = width\n* Foo(b);")]
+    [InlineData("a.c", "if (ready\n&& Foo(b)) {\n}")]
+    [InlineData("A.java", "< limit && size > compute (b)")]
+    [InlineData("a.cs", "<= Compute (b)")]
+    [InlineData("a.cs", ">= Compute (b) => true")]
+    [InlineData("a.cs", "* values() {")]
+    public void ContinuationLinesThatStartWithASymbolAreNotDeclarations(string path, string source)
+    {
+        Assert.Empty(OutlineService.Parse(path, source));
+    }
 
     [Fact]
     public void UnsupportedExtensionsReturnNothing()
@@ -331,8 +387,6 @@ public sealed class OutlineServiceTests
         Assert.Empty(OutlineService.Parse("notes.md", null));
     }
 
-    // ===== 上限 =====
-
     [Fact]
     public void TooManyHeadingsAreCutOffAtTheLimit()
     {
@@ -341,7 +395,6 @@ public sealed class OutlineServiceTests
         Assert.Equal(OutlineService.MaximumItems, OutlineService.Parse("notes.md", source).Count);
     }
 
-    /// <summary>前書き・コードの柵・Setext を飛ばしたうえで、先頭から 2000 件を残す。</summary>
     [Fact]
     public void MarkdownKeepsTheFirstTwoThousandHeadingsAfterFrontMatterAndFences()
     {

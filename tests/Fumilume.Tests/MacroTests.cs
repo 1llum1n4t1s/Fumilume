@@ -1,15 +1,52 @@
+using System.Reflection;
+using Avalonia.Controls;
+using Avalonia.Threading;
+using AvaloniaEdit;
 using Fumilume.Models;
 using Fumilume.Services;
 using Fumilume.ViewModels;
+using Fumilume.Views;
+using static Fumilume.Tests.MainWindowE2ETestHelper;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// キーボードマクロ。記録した操作を当て直す作りなので、「記録が意味どおりに積まれること」と
-/// 「再生が記録どおりの結果になること」を別々に確かめる。
-/// </summary>
-public sealed class MacroTests
+[Collection(HeadlessAppCollection.Name)]
+public sealed class MacroTests(HeadlessAppFixture fixture) : IDisposable
 {
+    private readonly TemporaryStorage _storage = new();
+    private readonly List<MainWindow> _windows = [];
+
+    public void Dispose()
+    {
+        fixture.Run(() =>
+        {
+            foreach (var window in _windows)
+            {
+                var model = (MainWindowViewModel)window.DataContext!;
+                foreach (var document in model.Documents) document.MarkSaved(Path.Combine(_storage.Path, "closed.txt"));
+                model.Options.RestoreSession = false;
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+        _storage.Dispose();
+    }
+
+    private MainWindowViewModel OpenViewModel(StubDialogService? dialogs = null)
+    {
+        var window = new MainWindow(new AppSettings { RestoreSession = false, CheckUpdatesOnStartup = false });
+        var model = (MainWindowViewModel)window.DataContext!;
+        typeof(MainWindowViewModel).GetField("_dialogs", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(model, dialogs ?? new StubDialogService());
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        _windows.Add(window);
+        return model;
+    }
+
+    private static void Replay(MainWindowViewModel viewModel, params MacroStep[] steps)
+        => Pump(viewModel.RunSavedMacroCommand.ExecuteAsync(new KeyboardMacro { Name = "replay", Steps = [.. steps] }));
+
     [Fact]
     public void TypingIsRecordedAsOneStep()
     {
@@ -38,9 +75,9 @@ public sealed class MacroTests
     }
 
     [Fact]
-    public async Task ReplayAppliesEveryStepInOrder()
+    public void ReplayAppliesEveryStepInOrder() => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel();
+        var viewModel = OpenViewModel();
         var document = viewModel.Documents.Single();
         document.Text = "one";
         document.CaretIndex = document.Text.Length;
@@ -52,20 +89,20 @@ public sealed class MacroTests
 
         document.Text = "two";
         document.CaretIndex = document.Text.Length;
-        await viewModel.RunMacroCommand.ExecuteAsync(null);
+        Pump(viewModel.RunMacroCommand.ExecuteAsync(null));
 
         Assert.Equal("> two", document.Text);
-    }
+    });
 
     [Theory]
     [InlineData("sample.cs", "class C\n{", "class C\n{\n    ")]
     [InlineData("sample.json", "{\n  \"items\": [", "{\n  \"items\": [\n    ")]
-    public async Task ReplayedNewLineUsesTheDocumentIndentation(
+    public void ReplayedNewLineUsesTheDocumentIndentation(
         string path,
         string before,
-        string expected)
+        string expected) => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel();
+        var viewModel = OpenViewModel();
         viewModel.Options.ConvertTabsToSpaces = true;
         var document = viewModel.Documents.Single();
         document.Load(path, new TextDocumentContent(before, DocumentEncoding.Utf8, "\n"));
@@ -74,16 +111,16 @@ public sealed class MacroTests
         viewModel.ToggleMacroRecordingCommand.Execute(null);
         viewModel.RecordMacroStep(new MacroStep { Kind = MacroStepKind.InsertNewLine });
         viewModel.ToggleMacroRecordingCommand.Execute(null);
-        await viewModel.RunMacroCommand.ExecuteAsync(null);
+        Pump(viewModel.RunMacroCommand.ExecuteAsync(null));
 
         Assert.Equal(expected, document.Text);
         Assert.Equal(expected.Length, document.CaretIndex);
-    }
+    });
 
     [Fact]
-    public async Task ReplayedTabFollowsTheSettingsAtReplayTimeNotRecordingTime()
+    public void ReplayedTabFollowsTheSettingsAtReplayTimeNotRecordingTime() => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel();
+        var viewModel = OpenViewModel();
         viewModel.Options.ConvertTabsToSpaces = false;
         var document = viewModel.Documents.Single();
         document.Text = "a";
@@ -98,15 +135,15 @@ public sealed class MacroTests
         viewModel.Options.IndentationSize = 2;
         document.Text = "a";
         document.CaretIndex = 0;
-        await viewModel.RunMacroCommand.ExecuteAsync(null);
+        Pump(viewModel.RunMacroCommand.ExecuteAsync(null));
 
         Assert.Equal("  a", document.Text);
-    }
+    });
 
     [Fact]
-    public async Task ReplayedIndentAndUnindentApplyToSelectedLinesWithCurrentSettings()
+    public void ReplayedIndentAndUnindentApplyToSelectedLinesWithCurrentSettings() => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel();
+        var viewModel = OpenViewModel();
         viewModel.Options.ConvertTabsToSpaces = true;
         viewModel.Options.IndentationSize = 4;
         var document = viewModel.Documents.Single();
@@ -123,29 +160,28 @@ public sealed class MacroTests
         document.Text = "a\nb";
         document.SelectionStart = 0;
         document.SelectionLength = document.Text.Length;
-        await viewModel.RunMacroCommand.ExecuteAsync(null);
+        Pump(viewModel.RunMacroCommand.ExecuteAsync(null));
 
         Assert.Equal("    a\n    b", document.Text);
-    }
+    });
 
-    /// <summary>縦移動と選択削除は、サロゲートペアの途中や CRLF の間へ落ちず、文字の境目で止まる。</summary>
     [Theory]
-    [InlineData("a\n😀z", 1, MacroMotion.LineDown, false, "a\nX😀z")]
-    [InlineData("😀z\na", 5, MacroMotion.LineUp, false, "X😀z\na")]
-    [InlineData("a\n😀z", 1, MacroMotion.LineDown, true, "aX😀z")]
-    [InlineData("😀z\nab", 5, MacroMotion.LineUp, true, "Xb")]
+    [InlineData("a\n😀z", 1, MacroMotion.LineDown, false, "a\n😀Xz")]
+    [InlineData("😀z\na", 5, MacroMotion.LineUp, false, "😀Xz\na")]
+    [InlineData("a\n😀z", 1, MacroMotion.LineDown, true, "aXz")]
+    [InlineData("😀z\nab", 5, MacroMotion.LineUp, true, "😀Xb")]
     [InlineData("ab\ncd", 1, MacroMotion.LineDown, false, "ab\ncXd")]
     [InlineData("abc\nx", 3, MacroMotion.LineDown, false, "abc\nxX")]
-    [InlineData("a\r\n😀z", 1, MacroMotion.LineDown, false, "a\r\nX😀z")]
-    [InlineData("a\néz", 1, MacroMotion.LineDown, false, "a\nXéz")] // 結合文字（e + U+0301）の手前
-    public async Task MacroVerticalEditingKeepsCharacterBoundaries(
+    [InlineData("a\r\n😀z", 1, MacroMotion.LineDown, false, "a\r\n😀Xz")]
+    [InlineData("a\néz", 1, MacroMotion.LineDown, false, "a\ne\u0301Xz")]
+    public void MacroVerticalEditingKeepsCharacterBoundaries(
         string text,
         int caret,
         MacroMotion motion,
         bool select,
-        string expected)
+        string expected) => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel();
+        var viewModel = OpenViewModel();
         var document = viewModel.Documents.Single();
         document.Load(
             @"C:\tmp\macro.txt",
@@ -164,25 +200,25 @@ public sealed class MacroTests
 
         steps.Add(new MacroStep { Kind = MacroStepKind.InsertText, Text = "X" });
 
-        await viewModel.RunSavedMacroCommand.ExecuteAsync(new KeyboardMacro { Name = "vertical", Steps = steps });
+        Pump(viewModel.RunSavedMacroCommand.ExecuteAsync(new KeyboardMacro { Name = "vertical", Steps = steps }));
 
         Assert.Equal(expected, document.EditorDocument.Text);
         document.EditorDocument.UndoStack.Undo();
         Assert.Equal(text, document.EditorDocument.Text);
         document.EditorDocument.UndoStack.Redo();
         Assert.Equal(expected, document.EditorDocument.Text);
-    }
+    });
 
     [Fact]
-    public async Task CsvAppendCommandsReplayWithoutDependingOnThePreview()
+    public void CsvAppendCommandsReplayWithoutDependingOnThePreview() => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel();
+        var viewModel = OpenViewModel();
         var document = viewModel.Documents.Single();
         document.MarkSaved(@"C:\tmp\macro.csv");
         document.Text = "a,b";
         viewModel.ToggleMacroRecordingCommand.Execute(null);
-        await viewModel.RunEditorCommandCommand.ExecuteAsync(EditorCommandId.AppendCsvRow);
-        await viewModel.RunEditorCommandCommand.ExecuteAsync(EditorCommandId.AppendCsvColumn);
+        Pump(viewModel.RunEditorCommandCommand.ExecuteAsync(EditorCommandId.AppendCsvRow));
+        Pump(viewModel.RunEditorCommandCommand.ExecuteAsync(EditorCommandId.AppendCsvColumn));
         viewModel.ToggleMacroRecordingCommand.Execute(null);
         var changed = document.Text;
         Assert.Equal(2, viewModel.RecordedStepCount);
@@ -190,15 +226,15 @@ public sealed class MacroTests
         Assert.Equal(3, CsvDocumentParser.Parse(changed, TestContext.Current.CancellationToken).TotalColumnCount);
         document.Text = "a,b";
         document.IsCsvPreview = true;
-        await viewModel.RunMacroCommand.ExecuteAsync(null);
+        Pump(viewModel.RunMacroCommand.ExecuteAsync(null));
         Assert.Equal(changed, document.Text);
         Assert.True(document.IsCsvPreview);
-    }
+    });
 
     [Fact]
-    public async Task RejectedCsvCommandStopsFollowingMacroSteps()
+    public void RejectedCsvCommandStopsFollowingMacroSteps() => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel();
+        var viewModel = OpenViewModel();
         var document = viewModel.Documents.Single();
         document.MarkSaved(@"C:\tmp\broken.csv");
         document.Text = "a,\"broken";
@@ -211,10 +247,10 @@ public sealed class MacroTests
                 new MacroStep { Kind = MacroStepKind.InsertText, Text = "unexpected" },
             ],
         };
-        await viewModel.RunSavedMacroCommand.ExecuteAsync(macro);
+        Pump(viewModel.RunSavedMacroCommand.ExecuteAsync(macro));
         Assert.Equal("a,\"broken", document.Text);
         Assert.Contains("引用符", viewModel.StatusMessage);
-    }
+    });
 
     [Theory]
     [InlineData(EditorCommandId.SortCsvAscending)]
@@ -232,9 +268,9 @@ public sealed class MacroTests
     }
 
     [Fact]
-    public async Task TextMacroLeavesCsvPreviewBeforeReplayingEveryStep()
+    public void TextMacroLeavesCsvPreviewBeforeReplayingEveryStep() => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel();
+        var viewModel = OpenViewModel();
         var document = viewModel.Documents.Single();
         document.MarkSaved(@"C:\tmp\macro.csv");
         document.Text = "a,b";
@@ -249,24 +285,24 @@ public sealed class MacroTests
                 new MacroStep { Kind = MacroStepKind.Command, Command = EditorCommandId.DuplicateLine },
             ],
         };
-        await viewModel.RunSavedMacroCommand.ExecuteAsync(macro);
+        Pump(viewModel.RunSavedMacroCommand.ExecuteAsync(macro));
         Assert.False(document.IsCsvPreview);
         Assert.Equal("xa,b\r\nxa,b", document.Text);
         document.EditorDocument.UndoStack.Undo();
         Assert.Equal("a,b", document.Text);
-    }
+    });
 
     [Fact]
-    public async Task CommandsAreRecordedAndReplayed()
+    public void CommandsAreRecordedAndReplayed() => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel();
+        var viewModel = OpenViewModel();
         var document = viewModel.Documents.Single();
         document.Text = "abc";
 
         viewModel.ToggleMacroRecordingCommand.Execute(null);
         document.SelectionStart = 0;
         document.SelectionLength = 3;
-        await viewModel.RunEditorCommandCommand.ExecuteAsync(EditorCommandId.ToUpper);
+        Pump(viewModel.RunEditorCommandCommand.ExecuteAsync(EditorCommandId.ToUpper));
         viewModel.ToggleMacroRecordingCommand.Execute(null);
 
         Assert.Equal("ABC", document.Text);
@@ -275,12 +311,11 @@ public sealed class MacroTests
         document.Text = "xyz";
         document.SelectionStart = 0;
         document.SelectionLength = 3;
-        await viewModel.RunMacroCommand.ExecuteAsync(null);
+        Pump(viewModel.RunMacroCommand.ExecuteAsync(null));
 
         Assert.Equal("XYZ", document.Text);
-    }
+    });
 
-    /// <summary>入力を尋ねるコマンドは、記録できても再生で止まる。記録の時点で弾く。</summary>
     [Fact]
     public async Task CommandsThatAskForInputAreNotRecorded()
     {
@@ -293,11 +328,10 @@ public sealed class MacroTests
         Assert.Contains("記録できません", viewModel.StatusMessage);
     }
 
-    /// <summary>100 回流したマクロを Ctrl+Z 100 回で戻すのは、取り消せないのと変わらない。</summary>
     [Fact]
-    public async Task OneUndoTakesBackTheWholeRun()
+    public void OneUndoTakesBackTheWholeRun() => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel(new StubDialogService { Answer = "3" });
+        var viewModel = OpenViewModel(new StubDialogService { Answer = "3" });
         var document = viewModel.Documents.Single();
         document.Text = "one\ntwo\nthree";
 
@@ -309,19 +343,18 @@ public sealed class MacroTests
 
         document.CaretIndex = 0;
         var before = document.Text;
-        await viewModel.RunMacroRepeatedlyCommand.ExecuteAsync(null);
+        Pump(viewModel.RunMacroRepeatedlyCommand.ExecuteAsync(null));
         Assert.NotEqual(before, document.Text);
 
         document.EditorDocument.UndoStack.Undo();
 
         Assert.Equal(before, document.Text);
-    }
+    });
 
-    /// <summary>再生を記録へ積むと、マクロが自分自身を書き足して際限なく伸びる。</summary>
     [Fact]
-    public async Task ReplayingWhileRecordingDoesNotGrowTheMacro()
+    public void ReplayingWhileRecordingDoesNotGrowTheMacro() => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel();
+        var viewModel = OpenViewModel();
         var document = viewModel.Documents.Single();
         document.Text = "seed";
 
@@ -329,16 +362,16 @@ public sealed class MacroTests
         Type(viewModel, "x");
         var recorded = viewModel.RecordedStepCount;
 
-        await viewModel.RunMacroCommand.ExecuteAsync(null);
+        Pump(viewModel.RunMacroCommand.ExecuteAsync(null));
 
         Assert.Equal(recorded, viewModel.RecordedStepCount);
         Assert.True(viewModel.IsRecordingMacro);
-    }
+    });
 
     [Fact]
-    public async Task RepeatRunsTheMacroThatManyTimes()
+    public void RepeatRunsTheMacroThatManyTimes() => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel(new StubDialogService { Answer = "4" });
+        var viewModel = OpenViewModel(new StubDialogService { Answer = "4" });
         var document = viewModel.Documents.Single();
         document.Text = string.Empty;
 
@@ -348,15 +381,15 @@ public sealed class MacroTests
 
         document.Text = string.Empty;
         document.CaretIndex = 0;
-        await viewModel.RunMacroRepeatedlyCommand.ExecuteAsync(null);
+        Pump(viewModel.RunMacroRepeatedlyCommand.ExecuteAsync(null));
 
         Assert.Equal("abababab", document.Text);
-    }
+    });
 
     [Fact]
-    public async Task ARepeatCountThatIsNotANumberIsRefused()
+    public void ARepeatCountThatIsNotANumberIsRefused() => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel(new StubDialogService { Answer = "たくさん" });
+        var viewModel = OpenViewModel(new StubDialogService { Answer = "たくさん" });
         var document = viewModel.Documents.Single();
         document.Text = string.Empty;
         viewModel.ToggleMacroRecordingCommand.Execute(null);
@@ -364,17 +397,16 @@ public sealed class MacroTests
         viewModel.ToggleMacroRecordingCommand.Execute(null);
         document.Text = string.Empty;
 
-        await viewModel.RunMacroRepeatedlyCommand.ExecuteAsync(null);
+        Pump(viewModel.RunMacroRepeatedlyCommand.ExecuteAsync(null));
 
         Assert.Empty(document.Text);
         Assert.Contains("1 以上の数", viewModel.StatusMessage);
-    }
+    });
 
-    /// <summary>桁を打ち間違えても戻ってこられなくならないよう、回数には上限を置く。</summary>
     [Fact]
-    public async Task ARepeatCountIsCapped()
+    public void ARepeatCountIsCapped() => fixture.Run(() =>
     {
-        var viewModel = CreateViewModel(new StubDialogService { Answer = "99999" });
+        var viewModel = OpenViewModel(new StubDialogService { Answer = "99999" });
         var document = viewModel.Documents.Single();
         document.Text = string.Empty;
         viewModel.ToggleMacroRecordingCommand.Execute(null);
@@ -382,10 +414,10 @@ public sealed class MacroTests
         viewModel.ToggleMacroRecordingCommand.Execute(null);
         document.Text = string.Empty;
 
-        await viewModel.RunMacroRepeatedlyCommand.ExecuteAsync(null);
+        Pump(viewModel.RunMacroRepeatedlyCommand.ExecuteAsync(null));
 
         Assert.Equal(MainWindowViewModel.MaximumMacroRepeat, document.Text.Length);
-    }
+    });
 
     [Fact]
     public void RecordingStopsAtTheStepLimit()
@@ -393,7 +425,6 @@ public sealed class MacroTests
         var viewModel = CreateViewModel();
         viewModel.ToggleMacroRecordingCommand.Execute(null);
 
-        // 文字入力は 1 手へまとまるので、まとまらない手で上限まで積む。
         for (var index = 0; index < MacroStore.MaximumSteps + 20; index++)
         {
             viewModel.RecordMacroStep(Motion(MacroMotion.CharacterRight));
@@ -421,8 +452,6 @@ public sealed class MacroTests
 
         Assert.Equal(0, viewModel.RecordedStepCount);
     }
-
-    // ===== 保存 =====
 
     [Fact]
     public async Task SavedMacrosComeBackInANewWindow()
@@ -462,6 +491,34 @@ public sealed class MacroTests
     }
 
     [Fact]
+    public async Task AFullListStillAllowsReplacingButNotAdding()
+    {
+        using var storage = new TemporaryStorage();
+        var dialogs = new StubDialogService();
+        var viewModel = CreateViewModel(dialogs);
+        viewModel.ToggleMacroRecordingCommand.Execute(null);
+        Type(viewModel, "x");
+        viewModel.ToggleMacroRecordingCommand.Execute(null);
+        for (var index = 0; index < MacroStore.MaximumMacros; index++)
+        {
+            dialogs.Answer = $"m{index}";
+            await viewModel.SaveMacroAsCommand.ExecuteAsync(null);
+        }
+
+        viewModel.ToggleMacroRecordingCommand.Execute(null);
+        Type(viewModel, "yy");
+        viewModel.ToggleMacroRecordingCommand.Execute(null);
+        dialogs.Answer = "m3";
+        await viewModel.SaveMacroAsCommand.ExecuteAsync(null);
+        dialogs.Answer = "extra";
+        await viewModel.SaveMacroAsCommand.ExecuteAsync(null);
+
+        Assert.Equal(MacroStore.MaximumMacros, viewModel.SavedMacros.Count);
+        Assert.Equal("yy", Assert.Single(viewModel.SavedMacros[3].Steps).Text);
+        Assert.DoesNotContain(viewModel.SavedMacros, macro => macro.Name == "extra");
+    }
+
+    [Fact]
     public async Task DeletingASavedMacroSticks()
     {
         using var storage = new TemporaryStorage();
@@ -477,7 +534,6 @@ public sealed class MacroTests
         Assert.Empty(CreateViewModel().SavedMacros);
     }
 
-    /// <summary>保存した手は写しを持つ。次の記録で中身が書き換わってはいけない。</summary>
     [Fact]
     public async Task SavedStepsAreNotChangedByLaterRecording()
     {
@@ -496,92 +552,102 @@ public sealed class MacroTests
     }
 
     [Fact]
-    public void ABrokenLibraryReadsAsNoMacros()
+    public void MotionsMoveAndExtendTheSelection() => fixture.Run(() =>
     {
-        using var storage = new TemporaryStorage();
-        File.WriteAllText(Path.Combine(storage.Path, "macros.json"), "{ これは JSON ではない");
-
-        Assert.Empty(MacroStore.Load().Macros);
-    }
-
-    // ===== 文書側のプリミティブ =====
-
-    [Fact]
-    public void MotionsMoveAndExtendTheSelection()
-    {
-        var document = CreateViewModel().Documents.Single();
+        var viewModel = OpenViewModel();
+        var document = viewModel.Documents.Single();
         document.Text = "alpha beta";
         document.CaretIndex = 0;
 
-        document.MoveCaret(MacroMotion.LineEnd, extendSelection: false);
+        Replay(viewModel, new MacroStep { Kind = MacroStepKind.MoveCaret, Motion = MacroMotion.LineEnd });
         Assert.Equal(10, document.CaretIndex);
         Assert.False(document.HasSelection);
 
-        document.MoveCaret(MacroMotion.WordLeft, extendSelection: true);
+        Replay(viewModel, new MacroStep { Kind = MacroStepKind.MoveCaret, Motion = MacroMotion.WordLeft, ExtendSelection = true });
         Assert.Equal("beta", document.SelectedText);
 
-        document.MoveCaret(MacroMotion.DocumentStart, extendSelection: false);
+        Replay(viewModel, new MacroStep { Kind = MacroStepKind.MoveCaret, Motion = MacroMotion.DocumentStart });
         Assert.Equal(0, document.CaretIndex);
         Assert.False(document.HasSelection);
-    }
+    });
 
     [Fact]
-    public void DeleteRemovesOneCharacterOnEachSide()
+    public void DeleteRemovesOneCharacterOnEachSide() => fixture.Run(() =>
     {
-        var document = CreateViewModel().Documents.Single();
+        var viewModel = OpenViewModel();
+        var document = viewModel.Documents.Single();
         document.Text = "abcd";
         document.CaretIndex = 2;
 
-        document.DeleteBack();
+        Replay(viewModel, new MacroStep { Kind = MacroStepKind.DeleteBack });
         Assert.Equal("acd", document.Text);
 
-        document.DeleteForward();
+        Replay(viewModel, new MacroStep { Kind = MacroStepKind.DeleteForward });
         Assert.Equal("ad", document.Text);
-    }
+    });
 
     [Fact]
-    public void DeleteTakesTheSelectionWhenThereIsOne()
+    public void DeleteTakesTheSelectionWhenThereIsOne() => fixture.Run(() =>
     {
-        var document = CreateViewModel().Documents.Single();
+        var viewModel = OpenViewModel();
+        var document = viewModel.Documents.Single();
         document.Text = "abcd";
         document.SelectionStart = 1;
         document.SelectionLength = 2;
 
-        document.DeleteBack();
+        Replay(viewModel, new MacroStep { Kind = MacroStepKind.DeleteBack });
 
         Assert.Equal("ad", document.Text);
         Assert.False(document.HasSelection);
-    }
+    });
 
     [Fact]
-    public void FindNextSelectsTheMatchAndWrapsAround()
+    public void FindNextSelectsTheMatchAndWrapsAround() => fixture.Run(() =>
     {
-        var document = CreateViewModel().Documents.Single();
+        var viewModel = OpenViewModel();
+        var document = viewModel.Documents.Single();
         document.Text = "one two one";
         document.CaretIndex = 0;
+        var find = new MacroStep { Kind = MacroStepKind.FindNext, Text = "one" };
 
-        Assert.True(document.FindNext("one", matchCase: false, useRegex: false));
+        foreach (var expected in new[] { 0, 8, 0 })
+        {
+            Replay(viewModel, find);
+            Assert.Equal(expected, document.SelectionStart);
+            Assert.Equal(3, document.SelectionLength);
+        }
+
+        Replay(viewModel, new MacroStep { Kind = MacroStepKind.FindNext, Text = "見つからない" });
         Assert.Equal(0, document.SelectionStart);
-
-        Assert.True(document.FindNext("one", matchCase: false, useRegex: false));
-        Assert.Equal(8, document.SelectionStart);
-
-        // 末尾まで行ったら先頭へ 1 度だけ回り込む。
-        Assert.True(document.FindNext("one", matchCase: false, useRegex: false));
-        Assert.Equal(0, document.SelectionStart);
-
-        Assert.False(document.FindNext("見つからない", matchCase: false, useRegex: false));
-    }
+    });
 
     [Fact]
-    public void ABrokenRegexDoesNotChangeTheDocument()
+    public void ABrokenRegexDoesNotChangeTheDocument() => fixture.Run(() =>
     {
-        var document = CreateViewModel().Documents.Single();
+        var viewModel = OpenViewModel();
+        var document = viewModel.Documents.Single();
         document.Text = "abc";
 
-        Assert.False(document.FindNext("[", matchCase: false, useRegex: true));
+        Replay(viewModel, new MacroStep { Kind = MacroStepKind.FindNext, Text = "[", UseRegex = true });
+
         Assert.Equal("abc", document.Text);
-    }
+        Assert.False(document.HasSelection);
+    });
+
+    [Theory]
+    [InlineData(MacroMotion.LineUp, 1)]
+    [InlineData(MacroMotion.LineDown, 5)]
+    public void MacroVerticalMotionStaysPutAtTheEdge(MacroMotion motion, int caret) => fixture.Run(() =>
+    {
+        var viewModel = OpenViewModel();
+        var document = viewModel.Documents.Single();
+        document.Text = "abc\ndef";
+        document.CaretIndex = caret;
+
+        Replay(viewModel, new MacroStep { Kind = MacroStepKind.MoveCaret, Motion = motion });
+
+        Assert.Equal(caret, document.CaretIndex);
+    });
 
     [Fact]
     public void InsertedNewLinesFollowTheDocument()
@@ -606,7 +672,6 @@ public sealed class MacroTests
 
     private sealed class StubDialogService : IEditorDialogService
     {
-        /// <summary>名前や回数を尋ねられたときに返す答え。</summary>
         public string? Answer { get; set; }
 
         public Task<IReadOnlyList<string>> PickOpenPathsAsync()

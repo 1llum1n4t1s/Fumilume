@@ -20,9 +20,6 @@ using static Fumilume.Tests.MainWindowTestKit;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// エディタ本体（設定の反映・フォント・テーマ色・右クリックメニュー・改行時のインデント・括弧・整形・選択）。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class MainWindowEditorTests(HeadlessAppFixture fixture)
 {
@@ -66,15 +63,9 @@ public sealed class MainWindowEditorTests(HeadlessAppFixture fixture)
         Assert.True(uiPicker.IsEditable);
         Assert.True(editorPicker.IsEditable);
 
-        // 一覧のフォントはすべて Avalonia で書体を解決できる。
         Assert.All(settings.FontFamilies, fontFamily =>
             Assert.True(FontManager.Current.TryGetGlyphTypeface(new Typeface(fontFamily), out _),
                 $"書体を解決できないフォントが候補に含まれています: 「{fontFamily.Name}」"));
-        // 「Eras  ITC」のような連続空白を含む実在名は、Avalonia 12.1.4 以前では正規化で
-        // FormatException になり、描画できても候補から外れていた。12.1.5 の Typeface.Normalize
-        // 修正（AvaloniaUI/Avalonia#22487）以降は名前を加工せずに照会できる。そのフォントが
-        // 入っているかは環境次第なので、照会が例外にならないことだけを確かめ、依存を戻して
-        // 実在フォントが黙って消える退行を検出する。
         Assert.Null(Record.Exception(() => FontManager.Current.SystemFonts.TryGetGlyphTypeface(
             "Eras  ITC", FontStyle.Normal, FontWeight.Normal, FontStretch.Normal, out _)));
 
@@ -178,10 +169,6 @@ public sealed class MainWindowEditorTests(HeadlessAppFixture fixture)
         }
     });
 
-    /// <summary>
-    /// 設定画面に並ぶ項目は、すべて実際にエディタへ効かなければならない。
-    /// 効かないチェックボックスは「設定できたつもり」を作るぶん、無いより悪い。
-    /// </summary>
     [Fact]
     public void EveryEditorOptionReachesTheEditor() => fixture.Run(() =>
     {
@@ -241,7 +228,6 @@ public sealed class MainWindowEditorTests(HeadlessAppFixture fixture)
             new TextDocumentContent(source, DocumentEncoding.Utf8, DocumentNewLines.Lf));
         var editor = scope.Window.FindControl<TextEditor>("Editor")!;
         var options = scope.ViewModel.Options;
-        // 選択範囲の前景指定があっても、透明が勝つことを確かめる。
         editor.TextArea.SelectionForeground = Brushes.Red;
         scope.Window.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
@@ -298,11 +284,6 @@ public sealed class MainWindowEditorTests(HeadlessAppFixture fixture)
         Assert.False(acrylic.IsVisible);
     });
 
-    /// <summary>
-    /// sakura の「変換」「編集」メニュー相当。ツールバーから右クリックメニューへ移したので、
-    /// エディタの <c>ContextFlyout</c> にカタログ全体が載っているかを実ツリーで確かめる。
-    /// データバインドではなくコードビハインドで組んでいる（PublishAot でリフレクション束縛が落ちるため）。
-    /// </summary>
     [Fact]
     public void EditorContextMenuIsBuiltFromTheCatalog() => fixture.Run(() =>
     {
@@ -312,7 +293,6 @@ public sealed class MainWindowEditorTests(HeadlessAppFixture fixture)
         Assert.NotNull(editor);
         var flyout = Assert.IsType<MenuFlyout>(editor.ContextFlyout);
 
-        // 切り取り・コピー・貼り付け・すべて選択は葉なので、子を持つ項目がカタログの区分に対応する。
         var parents = flyout.Items.OfType<MenuItem>().Where(item => item.Items.Count > 0).ToList();
         Assert.Equal(
             EditorCommandCatalog.Groups.Select(group => group.Category),
@@ -327,7 +307,6 @@ public sealed class MainWindowEditorTests(HeadlessAppFixture fixture)
             leaves.AddRange(items);
         }
 
-        // 区分を合わせるとカタログ全体を覆う（どこからも呼べないコマンドを残さない）。
         Assert.Equal(EditorCommandCatalog.All.Count, leaves.Count);
         Assert.All(leaves, leaf =>
         {
@@ -336,11 +315,6 @@ public sealed class MainWindowEditorTests(HeadlessAppFixture fixture)
         });
     });
 
-    /// <summary>
-    /// キー割り当ての引数は機能番号でなければならない。<c>CommandParameter</c> の型は object なので、
-    /// XAML に <c>"ToUpper"</c> と書くと文字列のまま渡り、<c>RelayCommand&lt;EditorCommandId&gt;</c> の
-    /// キャストで落ちる（押した瞬間まで気付けない）。
-    /// </summary>
     [Fact]
     public void EditorCommandKeyBindingsCarryCommandIds() => fixture.Run(() =>
     {
@@ -535,7 +509,6 @@ public sealed class MainWindowEditorTests(HeadlessAppFixture fixture)
         Assert.Equal(source, document.Text);
     });
 
-    /// <summary>エディタ側の選択が文書へ渡り、コマンドの対象になる。</summary>
     [Fact]
     public void EditorSelectionReachesTheDocument() => fixture.Run(() =>
     {
@@ -555,7 +528,6 @@ public sealed class MainWindowEditorTests(HeadlessAppFixture fixture)
         Dispatcher.UIThread.RunJobs();
 
         Assert.Equal("HELLO world", document.Text);
-        // 変換後も同じ範囲が選ばれたままで、続けて別の変換を掛けられる。
         Assert.Equal(5, editor.SelectionLength);
     });
 

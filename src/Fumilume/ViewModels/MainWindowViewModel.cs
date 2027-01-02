@@ -9,7 +9,6 @@ namespace Fumilume.ViewModels;
 
 public sealed partial class MainWindowViewModel : ObservableObject
 {
-    /// <summary>2 枚目以降の未保存文書に付く名前の前置き（採番の読み書きで共有する）。</summary>
     private const string UntitledPrefix = "無題 ";
 
     private readonly IDocumentFileService _files;
@@ -17,9 +16,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly IGrepService _grep;
     private readonly IExternalFileChangeMonitor? _fileChangeMonitor;
     private readonly HashSet<string> _reportedExternalReloadErrors = new(StringComparer.OrdinalIgnoreCase);
-    // 開く・復元・保存先の確定を直列化し、同一パスを複数タブへ割り当てない。
-    private readonly SemaphoreSlim _openPathsGate = new(1, 1);
     private int _untitledSequence;
+    private int _openSequence;
 
     private readonly record struct DocumentEditState(object Version, DocumentEncoding Encoding, string NewLine)
     {
@@ -32,7 +30,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 && string.Equals(NewLine, document.NewLine, StringComparison.Ordinal);
     }
 
-    /// <summary>起動時の復元処理。終了時はこれの完了を待ってからセッションを書き直す。</summary>
     private Task? _initialization;
 
     public MainWindowViewModel(
@@ -46,10 +43,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _files = files;
         _dialogs = dialogs;
         ShellFiles = shellFiles ?? new UnavailableShellFileService();
-        // 検索は読み込みの経路を文書と揃えたいので、既定では同じファイルサービスの上に組む。
         _grep = grep ?? new GrepService(files);
         _fileChangeMonitor = fileChangeMonitor;
         Options = new AppOptionsViewModel(settings ?? new AppSettings());
+        Order.Announce = Announce;
 
         SidePanel = new SidePanelViewModel(Options.SidePanel, Options.SidePanelOpen);
         SidePanel.KindChanged += Options.RememberSidePanel;
@@ -61,16 +58,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         NewDocument();
     }
 
-    /// <summary>ファイル・フォルダへのシェル操作（改名・削除・クリップボード・表示・ターミナル）。</summary>
     internal IShellFileService ShellFiles { get; }
 
-    /// <summary>タブ一覧。文書タブと設定タブが同じ並びに入る。</summary>
     public ObservableCollection<WorkspaceTabViewModel> Tabs { get; } = [];
 
-    /// <summary>エディタ本体と設定タブが共有するオプション。</summary>
     public AppOptionsViewModel Options { get; }
 
-    /// <summary>面の選択・解析・選択文書の購読をまとめて所有する。</summary>
     public SidePanelViewModel SidePanel { get; }
 
     [ObservableProperty]
@@ -88,12 +81,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     private string _statusMessage = "準備完了";
 
-    /// <summary>開かれている設定タブ（無ければ null）。設定ビューの DataContext をここへ直接
-    /// 差し込むことで、文書タブを選んでいる間に設定ビューが文書へバインドされるのを避ける。</summary>
     [ObservableProperty]
     private SettingsTabViewModel? _settingsTab;
 
-    /// <summary>選択中のタブが文書ならそれ。設定タブのときは null。</summary>
     public DocumentViewModel? SelectedDocument => SelectedTab as DocumentViewModel;
 
     public bool IsDocumentSelected => SelectedTab is DocumentViewModel;
@@ -108,7 +98,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public bool IsGrepSelected => SelectedTab is GrepResultTabViewModel;
 
-    /// <summary>開いている文書だけを取り出す（未保存確認や重複オープンの判定に使う）。</summary>
     public IEnumerable<DocumentViewModel> Documents => Tabs.OfType<DocumentViewModel>();
 
     public bool CanUndo => SelectedDocument?.CanUndo == true;
@@ -122,20 +111,31 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ?? SelectedGrep?.Query.Describe()
         ?? "新しいテキスト文書";
 
-    /// <summary>起動時の復元と引数のオープン。戻り値は <see cref="PersistSessionStateAsync"/> が待つ。</summary>
     public Task InitializeAsync(IEnumerable<string> startupArgs)
-        => _initialization = InitializeCoreAsync(startupArgs);
+        => _initialization = InitializeCoreAsync(startupArgs, ++_openSequence);
 
-    /// <summary>別プロセスから転送された起動引数を、初回復元の完了後に開く。</summary>
     public async Task OpenForwardedPathsAsync(IEnumerable<string> startupArgs)
     {
+        var request = ++_openSequence;
         await WaitForInitializationAsync();
-        await OpenPathsAsync(startupArgs.Where(File.Exists));
+        await OpenPassedPathsAsync(startupArgs, request);
     }
 
-    private async Task InitializeCoreAsync(IEnumerable<string> startupArgs)
+    private async Task OpenPassedPathsAsync(IEnumerable<string> arguments, int request)
     {
-        // 前回終了時のタブを先に戻し、起動引数のファイルはその上へ開く（引数のタブが前面に来る）。
+        var missing = new List<string>();
+        await OpenRequestedPathsAsync(arguments.ToArray(), request, missing);
+        if (missing.Count > 0)
+        {
+            await _dialogs.ShowErrorAsync(
+                "ファイルが見つかりません",
+                $"次のファイルは見つかりませんでした。\n\n{string.Join('\n', missing)}");
+        }
+    }
+
+    private async Task InitializeCoreAsync(IEnumerable<string> startupArgs, int request)
+    {
+        _sessionHeld = Options.RestoreSession;
         var sessionLoad = Options.RestoreSession
             ? SessionStateService.LoadWithStatus()
             : new SessionLoadResult(new SessionState(), Failed: false);
@@ -150,7 +150,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ? Math.Clamp(session.SidebarSplitRatio, 0.1, 0.9) : 0.5;
         if (!string.IsNullOrWhiteSpace(session.FolderPath))
         {
-            // フォルダを開くとエクスプローラー面へ切り替わるので、前回の選択（設定の SidePanel）を覚えておく。
             var savedKind = SidePanel.Kind;
             await OpenFolderPathCoreAsync(session.FolderPath, openSidePanel: false);
             if (!(session.FolderTreeVisible && HasFolder))
@@ -159,13 +158,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
         }
 
-        var paths = startupArgs.Where(File.Exists).ToArray();
-        if (paths.Length > 0)
-        {
-            await OpenPathsAsync(paths);
-        }
+        await OpenPassedPathsAsync(startupArgs, request);
 
-        // 前回終了時に設定タブを開いていたなら同じ状態へ戻す（選択は文書のまま）。
         if (session.SettingsTabOpen)
         {
             EnsureSettingsTab(select: false);
@@ -182,54 +176,154 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    public async Task<bool> CanCloseAsync()
+    private readonly record struct CloseState(
+        object Version, DocumentEncoding Encoding, string NewLine, bool Missing, bool Conflicts, bool Modified)
     {
-        // タブを復元する設定なら、未保存でもそのまま閉じられる（内容は次回起動時に戻る）。
-        // 個別のタブを閉じるときは今までどおり確認する（そのタブは復元対象から外れるため）。
+        public static CloseState Capture(DocumentViewModel document)
+            => new(
+                document.EditorDocument.Version,
+                document.Encoding,
+                document.NewLine,
+                document.IsMissingOnDisk,
+                document.ConflictsWithDisk,
+                document.IsModified);
+    }
+
+    internal sealed class CloseConfirmation
+    {
+        internal Dictionary<DocumentViewModel, object> Discarded { get; } = [];
+
+        internal UnseenSession AcceptedUnseen { get; set; }
+    }
+
+    private readonly Dictionary<DocumentViewModel, CloseState> _storedInSession = [];
+
+    internal bool LosesContentWithoutConfirmation => !Options.RestoreSession && !IsCovered(new CloseConfirmation());
+
+    internal bool HoldsUnstoredContent => Documents.Any(HasContentToLose);
+
+    private static bool IsUnsaved(DocumentViewModel document)
+        => document.IsModified || document.IsMissingOnDisk || document.ConflictsWithDisk;
+
+    private bool HasContentToLose(DocumentViewModel document)
+        => IsUnsaved(document) || Order.HasPendingWrite(document);
+
+    internal bool IsCovered(CloseConfirmation confirmation)
+        => Documents.All(document => IsCovered(confirmation, document))
+            && (Options.RestoreSession || FindUnseenSession().IsWithin(confirmation.AcceptedUnseen));
+
+    private bool IsCovered(CloseConfirmation confirmation, DocumentViewModel document)
+    {
+        if (!HasContentToLose(document) || Options.RestoreSession && _initialization is null)
+        {
+            return true;
+        }
+
+        var current = CloseState.Capture(document);
+        return Options.RestoreSession && _storedInSession.TryGetValue(document, out var stored) && stored == current
+            || confirmation.Discarded.TryGetValue(document, out var discarded) && (CloseState)discarded == current;
+    }
+
+    internal TimeSpan SaveSettleLimit { get; set; } = TimeSpan.FromSeconds(3);
+
+    public Task<bool> CanCloseAsync() => CanCloseAsync(new CloseConfirmation());
+
+    internal async Task<bool> CanCloseAsync(CloseConfirmation confirmation)
+    {
         if (Options.RestoreSession)
         {
             return true;
         }
 
-        var closingStates = Documents.ToDictionary(document => document, DocumentEditState.Capture);
-        foreach (var document in closingStates.Keys.Where(item => item.IsModified).ToArray())
+        var awaited = new HashSet<Task>();
+        while (true)
         {
-            if (!await ResolveUnsavedAsync(document))
+            if (Documents.FirstOrDefault(item => !IsCovered(confirmation, item)) is { } document)
+            {
+                Task? saving = null;
+                var answered = await ResolveUnsavedAsync(
+                    document,
+                    () =>
+                    {
+                        if (!Tabs.Contains(document) || IsCovered(confirmation, document))
+                        {
+                            return false;
+                        }
+
+                        saving = Order.LatestSave(document) is { } save && awaited.Add(save) ? save : null;
+                        return saving is null;
+                    },
+                    shown => confirmation.Discarded[document] = shown);
+                if (answered == false && Tabs.Contains(document))
+                {
+                    return false;
+                }
+
+                if (saving is not null)
+                {
+                    await Task.WhenAny(saving, Task.Delay(SaveSettleLimit));
+                }
+
+                continue;
+            }
+
+            var unseen = FindUnseenSession();
+            if (unseen.IsWithin(confirmation.AcceptedUnseen))
+            {
+                return true;
+            }
+
+            var accepted = await _dialogs.ConfirmDiscardUnseenAsync(
+                () => unseen.Unknown ? null : unseen.Count,
+                () =>
+                {
+                    unseen = FindUnseenSession();
+                    return !unseen.IsWithin(confirmation.AcceptedUnseen);
+                });
+            if (accepted == false)
             {
                 return false;
             }
-            closingStates[document] = DocumentEditState.Capture(document);
-        }
 
-        // 別の文書への確認中に入力された内容にも、終了の許可を流用しない。
-        return Documents.All(document => closingStates.TryGetValue(document, out var state)
-            && state.Matches(document));
+            if (accepted == true)
+            {
+                confirmation.AcceptedUnseen = unseen;
+            }
+        }
     }
 
-    /// <summary>
-    /// 終了時に、次回復元したい状態を書き戻す。
-    ///
-    /// 未保存の文書は「確認せずに閉じる代わりにセッションへ預ける」約束なので、預け先へ書けなかった
-    /// ときは終了させない。書けたか（＝閉じてよいか）を戻り値で返す。
-    /// </summary>
-    public async Task<bool> PersistSessionStateAsync(bool requireSuccessfulSave = false)
+    public Task<bool> PersistSessionStateAsync(
+        bool requireSuccessfulSave = false, IReadOnlyList<string>? unopenedPaths = null)
+        => PersistSessionStateAsync(requireSuccessfulSave, unopenedPaths, confirmation: null);
+
+    internal async Task<bool> PersistSessionStateAsync(
+        bool requireSuccessfulSave, IReadOnlyList<string>? unopenedPaths, CloseConfirmation? confirmation)
     {
-        // OnOpened より前は前回セッションがまだ正本。空の初期タブで上書きしてはいけない。
         if (_initialization is null)
         {
             return !requireSuccessfulSave;
         }
 
-        // 復元の途中で書くと、まだ戻していないタブの控えを「使われていない」と判断して消してしまう。
-        await WaitForInitializationAsync();
+        if (unopenedPaths is null)
+        {
+            await WaitForInitializationAsync();
+        }
 
-        if (TryPersistSessionState())
+        if (Options.RestoreSession)
+        {
+            var limit = Task.Delay(SaveSettleLimit);
+            while (Order.RunningSave is { } save && !limit.IsCompleted)
+            {
+                await Task.WhenAny(save.Done, limit);
+            }
+        }
+
+        if (PersistSessionStateForShutdown(unopenedPaths, confirmation))
         {
             return true;
         }
 
-        // 失われるものが無ければ、保存できなくても終了は妨げない。
-        if (!requireSuccessfulSave && !Documents.Any(document => document.IsModified))
+        if (!requireSuccessfulSave && !HoldsUnstoredContent)
         {
             return true;
         }
@@ -241,16 +335,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return false;
     }
 
-    /// <summary>
-    /// OS 終了ではダイアログや非同期待機を挟めないため、現在の状態を同期的に控える。
-    /// 初回復元中は、現在の編集内容へ未処理の前回タブを混ぜてどちらも欠落させない。
-    /// </summary>
-    internal bool PersistSessionStateForShutdown()
-        => _initialization is null || TryPersistSessionState();
-
-    private bool TryPersistSessionState()
+    internal bool PersistSessionStateForShutdown(
+        IReadOnlyList<string>? unopenedPaths = null, CloseConfirmation? confirmation = null)
     {
-        // 位置はメモリ上で控え、直後の Persist で 1 回だけ書き出す。
+        _unopenedPaths = unopenedPaths ?? [];
+        try
+        {
+            return _initialization is null || TryPersistSessionState(confirmation);
+        }
+        finally
+        {
+            _unopenedPaths = [];
+        }
+    }
+
+    private bool TryPersistSessionState(CloseConfirmation? confirmation)
+    {
+        _storedInSession.Clear();
+
         foreach (var document in Documents)
         {
             RecordCaretPosition(document);
@@ -260,26 +362,31 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         if (!Options.RestoreSession)
         {
-            // 復元しない設定へ切り替えたあとに古い控えが残らないようにする。
-            _sessionLoadFailed = false;
-            _sessionRecoveryDeferred = false;
-            SessionStateService.Clear();
+            if (confirmation is null ? !FindUnseenSession().Any : IsCovered(confirmation))
+            {
+                DiscardStoredSession();
+            }
+
             return true;
         }
 
-        if (_sessionLoadFailed)
+        AdoptStoredSession();
+
+        var stored = _sessionLoadFailed
+            ? SessionStateService.SaveRecovery(CaptureSession(), replaceExisting: !_sessionRecoveryDeferred)
+            : SessionStateService.Save(CaptureSession(), clearRecovery: !_sessionRecoveryDeferred);
+        if (stored)
         {
-            // 読めない主一覧と、それが参照している控えには触れず、今回の編集を別一覧へ退避する。
-            return SessionStateService.SaveRecovery(
-                CaptureSession(),
-                replaceExisting: !_sessionRecoveryDeferred);
+            foreach (var document in Documents)
+            {
+                _storedInSession[document] = CloseState.Capture(document);
+            }
         }
 
-        return SessionStateService.Save(CaptureSession(), clearRecovery: !_sessionRecoveryDeferred);
+        return stored;
     }
 
-    /// <summary>起動時の復元が終わるのを待つ。失敗していても終了処理は続ける。</summary>
-    private async Task WaitForInitializationAsync()
+    internal async Task WaitForInitializationAsync()
     {
         if (_initialization is not { } initialization)
         {
@@ -307,28 +414,45 @@ public sealed partial class MainWindowViewModel : ObservableObject
         StatusMessage = "新しい文書を作成しました";
     }
 
-    /// <summary>設定タブを開く（既に開いていればそれを選ぶ）。</summary>
     [RelayCommand]
     private void OpenSettings() => EnsureSettingsTab(select: true);
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task OpenAsync()
     {
-        var paths = await _dialogs.PickOpenPathsAsync();
+        if (_pickingOpenPaths)
+        {
+            StatusMessage = "開くファイルは選択中です";
+            return;
+        }
+
+        IReadOnlyList<string> paths;
+        _pickingOpenPaths = true;
+        try
+        {
+            paths = await _dialogs.PickOpenPathsAsync();
+        }
+        finally
+        {
+            _pickingOpenPaths = false;
+        }
+
         await OpenPathsAsync(paths);
     }
 
-    /// <summary>フォルダを横断して探す（秀丸の grep 相当）。結果は専用のタブへ並べる。</summary>
+    private bool _pickingOpenPaths;
+
+    private readonly HashSet<DocumentViewModel> _pickingSavePaths = [];
+
     [RelayCommand]
     private async Task GrepAsync()
     {
-        var query = await _dialogs.PickGrepQueryAsync(CreateInitialGrepQuery());
+        var query = await _dialogs.PickGrepQueryAsync(await CreateInitialGrepQueryAsync());
         if (query is null)
         {
             return;
         }
 
-        // 次に開くときの初期値として、条件をそのまま覚えておく。
         Options.RememberGrepQuery(query);
 
         var tab = new GrepResultTabViewModel(query, _grep, OpenGrepMatchAsync, CloseTabCoreAsync);
@@ -338,8 +462,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         StatusMessage = tab.Status;
     }
 
-    /// <summary>探す文字列は選択中の語、探す場所は今の文書のフォルダを初期値にする。</summary>
-    private GrepQuery CreateInitialGrepQuery()
+    private async Task<GrepQuery> CreateInitialGrepQueryAsync()
     {
         var settings = Options.Settings;
         var pattern = SelectedDocument?.SelectedText is { Length: > 0 } selected && !selected.Contains('\n')
@@ -348,7 +471,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var folder = FolderPath ?? (SelectedDocument?.FilePath is { } path
             ? Path.GetDirectoryName(path) ?? settings.GrepFolder
             : settings.GrepFolder);
-        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+        if (string.IsNullOrWhiteSpace(folder) || !await _files.DirectoryExistsAsync(folder))
         {
             folder = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         }
@@ -362,11 +485,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Options.SearchUseRegex);
     }
 
-    /// <summary>検索結果の 1 行からファイルを開き、その行を選択して見せる。</summary>
     private async Task OpenGrepMatchAsync(GrepMatch match)
     {
         await OpenPathsAsync([match.FilePath]);
-        if (SelectedDocument is not { } document)
+        if (await UsablePathAsync(match.FilePath) is not { } opened
+            || FindOpenFileTab(opened) is not DocumentViewModel document)
         {
             return;
         }
@@ -375,219 +498,325 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var lineNumber = Math.Clamp(match.LineNumber, 1, editorDocument.LineCount);
         var line = editorDocument.GetLineByNumber(lineNumber);
 
-        // 一致した桁へカーソルを置き、行全体を選択して目で追えるようにする。
         document.CaretIndex = Math.Clamp(line.Offset + match.Column - 1, line.Offset, line.EndOffset);
         document.SelectionStart = line.Offset;
         document.SelectionLength = line.Length;
+        document.RequestReveal();
         StatusMessage = $"{Path.GetFileName(match.FilePath)} の {lineNumber:N0} 行目へ移動しました";
     }
 
-    public async Task OpenPathsAsync(IEnumerable<string> paths)
+    public Task OpenPathsAsync(IEnumerable<string> paths)
+        => OpenRequestedPathsAsync(paths.ToArray(), ++_openSequence, missing: null);
+
+    private sealed class OpenBatch(int request)
     {
-        // 起動引数・ファイル選択・grep・別プロセス転送が同時に来ても、
-        // 先行する読み込みがタブへ反映されてから重複判定できるよう直列化する。
-        await _openPathsGate.WaitAsync();
-        try
-        {
-            await OpenPathsCoreAsync(paths);
-        }
-        finally
-        {
-            _openPathsGate.Release();
-        }
+        public int Request { get; } = request;
+        public bool SkipLargeFileConfirm { get; init; }
+        public bool RecordRecent { get; init; } = true;
+        public bool Selected { get; set; }
+        public bool Recorded { get; set; }
+        public List<string> Visited { get; } = [];
     }
 
-    /// <param name="recordRecent">開いたファイルの履歴へ記録するか。利用者が開いた経路だけ true にする
-    /// （ファイル操作後の開き直し・一時タブは記録しない）。</param>
-    private async Task OpenPathsCoreAsync(IEnumerable<string> paths, bool skipLargeFileConfirm = false, bool recordRecent = true)
+    private static readonly TimeSpan SlowDiskThreshold = TimeSpan.FromMilliseconds(200);
+
+    private sealed record LoadedFile(TextDocumentContent? Content, PdfDocumentViewModel? Pdf);
+
+    private static bool IsPdfPath(string path)
+        => string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase);
+
+    private async Task OpenRequestedPathsAsync(IReadOnlyList<string> paths, int request, List<string>? missing)
     {
-        BeginDeferMonitoredFilesRefresh();
-        try
+        var batch = new OpenBatch(request);
+        var deferred = false;
+        async Task FlushBefore(Task pending)
         {
-            await OpenEachPathAsync(paths, skipLargeFileConfirm, recordRecent);
+            if (!pending.IsCompleted && deferred
+                && await Task.WhenAny(pending, Task.Delay(SlowDiskThreshold)) != pending)
+            {
+                deferred = false;
+                EndDeferMonitoredFilesRefresh();
+            }
+
+            await pending;
         }
-        finally
+
+        async Task<T> FlushingWhileWaiting<T>(Task<T> pending)
+        {
+            await FlushBefore(pending);
+            return await pending;
+        }
+
+        foreach (var path in paths)
+        {
+            if (missing is not null && path.StartsWith('-') && !await FlushingWhileWaiting(_files.FileExistsAsync(path)))
+            {
+                AppLogger.For<MainWindowViewModel>().Warn($"起動引数を無視しました: {path}");
+                continue;
+            }
+
+            if (await FlushingWhileWaiting(UsablePathAsync(path)) is not { } fullPath
+                || await WasVisitedAsync(batch.Visited, fullPath))
+            {
+                continue;
+            }
+
+            batch.Visited.Add(fullPath);
+            if (missing is not null && !await FlushingWhileWaiting(_files.FileExistsAsync(fullPath)))
+            {
+                missing.Add(Path.GetFileName(fullPath));
+                continue;
+            }
+
+            var (responded, loaded) = await FlushingWhileWaiting(ProbeAsync(fullPath));
+            if (!responded)
+            {
+                continue;
+            }
+
+            using var work = AcceptRead(() => fullPath);
+            await FlushBefore(work.StartAsync());
+            if (!deferred)
+            {
+                deferred = true;
+                BeginDeferMonitoredFilesRefresh();
+            }
+
+            await OpenResolvedAsync(fullPath, batch, loaded);
+        }
+
+        if (deferred)
         {
             EndDeferMonitoredFilesRefresh();
         }
+
+        FinishOpening(batch);
     }
 
-    private async Task OpenEachPathAsync(IEnumerable<string> paths, bool skipLargeFileConfirm, bool recordRecent)
+    private async Task<(bool Responded, LoadedFile? Loaded)> ProbeAsync(string fullPath)
     {
-        // 実際にタブを開いた・既存タブを選んだときだけ、空の初期文書を押し出す（取り消し・失敗では利用者の空タブを残す）。
-        var selectedOpenedTab = false;
-        var recorded = false;
-        foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
+        if (FindOpenFileTab(fullPath) is not null)
         {
-            var fullPath = Path.GetFullPath(path);
-            var existing = FindOpenFileTab(fullPath);
-            if (existing is not null)
-            {
-                existing.IsPreview = false;
-                SelectedTab = existing;
-                selectedOpenedTab = true;
-                RecordRecentFile(fullPath, recordRecent);
-                recorded = true;
-                StatusMessage = $"{Path.GetFileName(fullPath)} は既に開かれています";
-                continue;
-            }
-
-            var isPdf = string.Equals(Path.GetExtension(fullPath), ".pdf", StringComparison.OrdinalIgnoreCase);
-            if (!skipLargeFileConfirm && !await ConfirmLargeFileAsync(fullPath, requireTextReader: !isPdf))
-            {
-                continue;
-            }
-
-            try
-            {
-                if (isPdf)
-                {
-                    var pdf = await PdfDocumentViewModel.OpenAsync(fullPath, CloseTabCoreAsync);
-                    InsertContentTab(pdf);
-                    SelectedTab = pdf;
-                    selectedOpenedTab = true;
-                    RecordRecentFile(fullPath, recordRecent);
-                    recorded = true;
-                    StatusMessage = $"{Path.GetFileName(fullPath)} を開きました（{pdf.PageCount:N0} ページ）";
-                    continue;
-                }
-
-                var content = await _files.ReadAsync(fullPath);
-                var document = new DocumentViewModel(Path.GetFileName(fullPath), CloseTabCoreAsync);
-                document.Load(fullPath, content);
-                RestoreCaretPosition(document, fullPath);
-                document.PropertyChanged += OnDocumentPropertyChanged;
-                InsertContentTab(document);
-                SelectedTab = document;
-                selectedOpenedTab = true;
-                RecordRecentFile(fullPath, recordRecent);
-                recorded = true;
-                StatusMessage = $"{Path.GetFileName(fullPath)} を開きました";
-            }
-            catch (Exception ex)
-            {
-                AppLogger.For<MainWindowViewModel>().Error($"ファイルを開けませんでした: {fullPath}", ex);
-                await _dialogs.ShowErrorAsync(
-                    "ファイルを開けません",
-                    $"{fullPath}\n\n{ex.Message}");
-            }
+            return (true, null);
         }
 
-        if (selectedOpenedTab)
+        try
+        {
+            if (await _files.GetLengthAsync(fullPath) is not null)
+            {
+                return (true, null);
+            }
+
+            return (true, IsPdfPath(fullPath)
+                ? new LoadedFile(null, await PdfDocumentViewModel.OpenAsync(fullPath, CloseTabCoreAsync))
+                : new LoadedFile(await _files.ReadAsync(fullPath), null));
+        }
+        catch (Exception ex)
+        {
+            await ReportOpenFailureAsync(fullPath, ex);
+            return (false, null);
+        }
+    }
+
+    private async Task ReportOpenFailureAsync(string fullPath, Exception ex)
+    {
+        AppLogger.For<MainWindowViewModel>().Error($"ファイルを開けませんでした: {fullPath}", ex);
+        await _dialogs.ShowErrorAsync("ファイルを開けません", $"{fullPath}\n\n{ex.Message}");
+    }
+
+    private async Task ReopenInGateAsync(string fullPath)
+    {
+        var batch = new OpenBatch(_openSequence) { SkipLargeFileConfirm = true, RecordRecent = false };
+        await OpenResolvedAsync(fullPath, batch, loaded: null);
+    }
+
+    private void FinishOpening(OpenBatch batch)
+    {
+        if (batch.Selected)
         {
             RemovePristineInitialDocument();
         }
 
-        // 複数ファイルをまとめて開いても、履歴の保存は最後に 1 回だけ。
-        if (recorded && recordRecent)
+        if (batch.Recorded && batch.RecordRecent)
         {
             Options.Persist();
         }
     }
 
-    [RelayCommand(CanExecute = nameof(IsDocumentSelected))]
-    private Task SaveAsync()
-        => SelectedDocument is null ? Task.CompletedTask : SaveDocumentAsync(SelectedDocument, saveAs: false);
-
-    [RelayCommand(CanExecute = nameof(IsDocumentSelected))]
-    private Task SaveAsAsync()
-        => SelectedDocument is null ? Task.CompletedTask : SaveDocumentAsync(SelectedDocument, saveAs: true);
-
-    private bool CanSaveAll() => Documents.Any(document => document.IsModified);
-
-    /// <summary>sakura の F_FILESAVEALL 相当。未保存文書の保存先選択を含めて順番に保存する。</summary>
-    [RelayCommand(CanExecute = nameof(CanSaveAll))]
-    private async Task SaveAllAsync()
+    private void SelectOpened(WorkspaceTabViewModel tab, OpenBatch batch)
     {
-        var targets = Documents.Where(document => document.IsModified).ToArray();
-        var saved = 0;
-        foreach (var document in targets)
+        if (batch.Request == _openSequence)
         {
-            if (!Tabs.Contains(document))
+            SelectedTab = tab;
+            batch.Selected = true;
+        }
+    }
+
+    private async Task OpenResolvedAsync(string fullPath, OpenBatch batch, LoadedFile? loaded)
+    {
+        if (FindOpenFileTab(fullPath) is { } existing)
+        {
+            if (await RefuseOtherItemAsync(existing, fullPath))
             {
-                continue;
-            }
-            if (!await SaveDocumentAsync(document, saveAs: false))
-            {
-                StatusMessage = $"{saved:N0} 件を保存し、残りを中止しました";
                 return;
             }
 
-            saved++;
+            existing.IsPreview = false;
+            SelectOpened(existing, batch);
+            RecordRecentFile(fullPath, batch.RecordRecent);
+            batch.Recorded = true;
+            StatusMessage = $"{Path.GetFileName(fullPath)} は既に開かれています";
+            return;
         }
 
-        StatusMessage = $"{saved:N0} 件の文書を保存しました";
+        var isPdf = IsPdfPath(fullPath);
+        if (!batch.SkipLargeFileConfirm && !await ConfirmLargeFileAsync(fullPath, requireTextReader: !isPdf))
+        {
+            return;
+        }
+
+        try
+        {
+            if (isPdf)
+            {
+                var pdf = loaded?.Pdf ?? await PdfDocumentViewModel.OpenAsync(fullPath, CloseTabCoreAsync);
+                InsertContentTab(pdf);
+                SelectOpened(pdf, batch);
+                RecordRecentFile(fullPath, batch.RecordRecent);
+                batch.Recorded = true;
+                StatusMessage = $"{Path.GetFileName(fullPath)} を開きました（{pdf.PageCount:N0} ページ）";
+                return;
+            }
+
+            var content = loaded?.Content ?? await _files.ReadAsync(fullPath);
+            var document = new DocumentViewModel(Path.GetFileName(fullPath), CloseTabCoreAsync);
+            document.Load(fullPath, content);
+            RestoreCaretPosition(document, fullPath);
+            document.PropertyChanged += OnDocumentPropertyChanged;
+            InsertContentTab(document);
+            SelectOpened(document, batch);
+            RecordRecentFile(fullPath, batch.RecordRecent);
+            batch.Recorded = true;
+            StatusMessage = $"{Path.GetFileName(fullPath)} を開きました";
+        }
+        catch (Exception ex)
+        {
+            await ReportOpenFailureAsync(fullPath, ex);
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(IsDocumentSelected), AllowConcurrentExecutions = true)]
+    private Task SaveAsync()
+        => SelectedDocument is null
+            ? Task.CompletedTask
+            : SaveDocumentAsync(SelectedDocument, saveAs: false, revealConflict: true);
+
+    [RelayCommand(CanExecute = nameof(IsDocumentSelected), AllowConcurrentExecutions = true)]
+    private Task SaveAsAsync()
+        => SelectedDocument is null
+            ? Task.CompletedTask
+            : SaveDocumentAsync(SelectedDocument, saveAs: true, revealConflict: true);
+
+    private bool CanSaveAll() => Documents.Any(document => document.IsModified);
+
+    [RelayCommand(CanExecute = nameof(CanSaveAll), AllowConcurrentExecutions = true)]
+    private async Task SaveAllAsync()
+    {
+        var targets = new List<DocumentViewModel>();
+        foreach (var document in Documents.Where(document => document.IsModified))
+        {
+            if (Order.JoinableSave(document) is { } earlier)
+            {
+                earlier.Joined = true;
+            }
+            else
+            {
+                targets.Add(document);
+            }
+        }
+
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        var (saved, stopped) = await RunInTurnsAsync(
+            targets,
+            document => AcceptSave(document, saveAs: false),
+            (document, work) => SaveDocumentAsync(document, saveAs: false, onlyIfUnsaved: true, accepted: work));
+        StatusMessage = stopped ? $"{saved:N0} 件を保存し、残りを中止しました" : $"{saved:N0} 件の文書を保存しました";
     }
 
     private bool CanReload() => SelectedDocument?.FilePath is not null;
 
-    /// <summary>sakura の F_FILE_REOPEN 相当。現在と同じ文字コード判定でディスクから読み直す。</summary>
-    [RelayCommand(CanExecute = nameof(CanReload))]
+    [RelayCommand(CanExecute = nameof(CanReload), AllowConcurrentExecutions = true)]
     private async Task ReloadAsync()
     {
-        if (SelectedDocument is { } document)
+        if (SelectedDocument is { } document && !Order.JoinsPending(document, WorkKind.Reload))
         {
             await ReloadDocumentAsync(document);
         }
     }
 
-    /// <summary>
-    /// 指定文書をディスクから読み直す。未保存の変更は確認してから破棄する。
-    /// 利用者が確認で「いいえ」を選んだときだけ false（読み込みの失敗やタブが無い場合は true）。
-    /// </summary>
-    private async Task<bool> ReloadDocumentAsync(DocumentViewModel document)
+    private async Task<SaveOutcome> ReloadDocumentAsync(DocumentViewModel document, Work? accepted = null)
     {
-        await _openPathsGate.WaitAsync();
+        using var own = accepted is null ? AcceptReload(document) : null;
+        var work = accepted ?? own!;
+        if (!await work.StartAsync())
+        {
+            return SaveOutcome.Stopped;
+        }
+
+        if (!Tabs.Contains(document) || document.FilePath is not { } path)
+        {
+            return SaveOutcome.Gone;
+        }
+
+        var reloadState = DocumentEditState.Capture(document);
+        if (document.IsModified && await _dialogs.ConfirmAsync(
+                "ファイルを開き直す",
+                $"{document.DisplayName} の未保存の変更を破棄して、ディスクから開き直しますか？",
+                () =>
+                {
+                    reloadState = DocumentEditState.Capture(document);
+                    return Tabs.Contains(document) && document.IsModified;
+                }) == false)
+        {
+            return SaveOutcome.Stopped;
+        }
+
+        if (!Tabs.Contains(document))
+        {
+            return SaveOutcome.Gone;
+        }
+
         try
         {
-            if (!Tabs.Contains(document) || document.FilePath is not { } path)
+            var content = await _files.ReadPreferringAsync(path, document.Encoding);
+            if (!Tabs.Contains(document) || document.FilePath != path
+                || !reloadState.Matches(document))
             {
-                return true;
+                StatusMessage = $"{document.DisplayName} の開き直しを中止しました（処理中の編集を保持しています）";
+                return SaveOutcome.Gone;
             }
-
-            var reloadState = DocumentEditState.Capture(document);
-            if (document.IsModified && !await _dialogs.ConfirmAsync(
-                    "ファイルを開き直す",
-                    $"{document.DisplayName} の未保存の変更を破棄して、ディスクから開き直しますか？"))
-            {
-                return false;
-            }
-
-            var caret = document.CaretIndex;
-            try
-            {
-                var content = await _files.ReadAsync(path);
-                if (!Tabs.Contains(document) || document.FilePath != path
-                    || !reloadState.Matches(document))
-                {
-                    StatusMessage = $"{document.DisplayName} の開き直しを中止しました（処理中の編集を保持しています）";
-                    return true;
-                }
-                document.Load(path, content);
-                document.CaretIndex = Math.Clamp(caret, 0, document.EditorDocument.TextLength);
-                StatusMessage = $"{document.DisplayName} を開き直しました";
-            }
-            catch (Exception ex)
-            {
-                // 開き直しでは、消えていたときもダイアログで伝える（外部変更の経路は状態の表示だけ）。
-                if (ex is FileNotFoundException or DirectoryNotFoundException)
-                {
-                    MarkDocumentMissing(document);
-                }
-
-                AppLogger.For<MainWindowViewModel>().Error($"ファイルを開き直せませんでした: {path}", ex);
-                await _dialogs.ShowErrorAsync("ファイルを開き直せません", $"{path}\n\n{ex.Message}");
-            }
-
-            return true;
+            document.Load(path, content);
+            StatusMessage = $"{document.DisplayName} を開き直しました";
+            return SaveOutcome.Saved;
         }
-        finally
+        catch (Exception ex)
         {
-            _openPathsGate.Release();
+            if (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                MarkDocumentMissing(document);
+            }
+
+            AppLogger.For<MainWindowViewModel>().Error($"ファイルを開き直せませんでした: {path}", ex);
+            await _dialogs.ShowErrorAsync("ファイルを開き直せません", $"{path}\n\n{ex.Message}");
         }
+
+        return SaveOutcome.Gone;
     }
 
-    /// <summary>ディスクから消えた文書を「ディスク上から削除」の状態にし、編集中の内容は保持することを伝える。</summary>
     private void MarkDocumentMissing(DocumentViewModel document)
     {
         document.MarkMissingOnDisk();
@@ -631,21 +860,49 @@ public sealed partial class MainWindowViewModel : ObservableObject
         StatusMessage = $"改行コードを {document.NewLineLabel} に変更しました";
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private Task CloseTabAsync(WorkspaceTabViewModel? tab)
-        => tab is null ? Task.CompletedTask : CloseTabCoreAsync(tab);
+    {
+        return tab is null ? Task.CompletedTask : CloseTabCoreAsync(tab);
+    }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private Task CheckForUpdatesAsync()
         => _dialogs.CheckForUpdatesAsync(manually: true);
 
     [RelayCommand(CanExecute = nameof(CanUndo))]
     private void Undo()
-        => SelectedDocument?.EditorDocument.UndoStack.Undo();
+    {
+        if (SelectedDocument is not { } document)
+        {
+            return;
+        }
+
+        document.EditorDocument.UndoStack.Undo();
+        ShowHistoryResult(document);
+        ReportNotRecorded("元に戻す・やり直すは再生できません");
+    }
 
     [RelayCommand(CanExecute = nameof(CanRedo))]
     private void Redo()
-        => SelectedDocument?.EditorDocument.UndoStack.Redo();
+    {
+        if (SelectedDocument is not { } document)
+        {
+            return;
+        }
+
+        document.EditorDocument.UndoStack.Redo();
+        ShowHistoryResult(document);
+        ReportNotRecorded("元に戻す・やり直すは再生できません");
+    }
+
+    private static void ShowHistoryResult(DocumentViewModel document)
+    {
+        if (document.IsEditorVisible)
+        {
+            document.RequestReveal();
+        }
+    }
 
     [RelayCommand(CanExecute = nameof(IsDocumentSelected))]
     private async Task GoToLineAsync()
@@ -663,10 +920,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         document.CaretIndex = document.GetLineStartOffset(line.Value);
+        document.RequestReveal();
         StatusMessage = $"行 {line.Value:N0} へ移動しました";
+        ReportNotRecorded("行番号の入力が必要です");
     }
 
-    /// <summary>ピン留めを先頭、通常タブをその後、設定タブを末尾に置く。</summary>
     private void InsertContentTab(WorkspaceTabViewModel tab)
     {
         tab.PinStateChanged += OnTabPinStateChanged;
@@ -691,14 +949,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         RefreshMonitoredFiles();
     }
 
-    /// <summary>監視で検出した外部変更を反映する。編集中の本文は確認なしに破棄しない。</summary>
     internal async Task<bool> ProcessExternalFileChangeAsync(string changedPath)
     {
-        var fullPath = Path.GetFullPath(changedPath);
-        await _openPathsGate.WaitAsync();
+        var fullPath = changedPath;
+        using var work = AcceptRead(() => fullPath, FindOpenFileTab(fullPath) as DocumentViewModel);
+        await work.StartAsync();
         try
         {
-            if (FindOpenFileTab(fullPath) is not DocumentViewModel document)
+            if (FindOpenFileTab(fullPath) is not DocumentViewModel document
+                || await IsOtherItemAsync(document, fullPath))
             {
                 return CompleteExternalFileChange(fullPath);
             }
@@ -706,7 +965,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             TextDocumentContent content;
             try
             {
-                content = await _files.ReadAsync(fullPath);
+                content = await _files.ReadPreferringAsync(fullPath, document.DiskEncoding);
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
@@ -714,14 +973,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 return CompleteExternalFileChange(fullPath);
             }
 
-            // 未保存バッファを復元した文書の初回通知。控えた時点のディスク状態と食い違うときだけ、
-            // 閉じている間の外部更新として通常の確認へ進める（基準を黙って置き換えない）。
             var closedWhileChanged = false;
             if (!document.HasSavedContentBaseline)
             {
-                if (document.RestoredDiskStamp is not { } recorded
-                    || DiskStamp.TryRead(fullPath) is not { } current
-                    || recorded == current)
+                if (document.TryMatchUnsavedWithDisk(content) is { } alreadySaved)
+                {
+                    document.Load(document.FilePath!, alreadySaved);
+                    return CompleteExternalFileChange(fullPath);
+                }
+
+                if (!document.ChangedSinceRestore(content))
                 {
                     document.RememberSavedContentBaseline(content);
                     return CompleteExternalFileChange(fullPath);
@@ -730,51 +991,68 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 closedWhileChanged = true;
             }
 
-            // FileSystemWatcher はアプリ自身の原子的な保存にも反応する。保存時の基準値と同じなら何もしない。
-            if (document.MatchesSavedContent(content))
+            if (document.MatchesDiskBytes(content) || document.MatchesSavedContent(content))
             {
-                document.MarkSavedContentPresent();
+                document.MarkSavedContentPresent(content);
+                return CompleteExternalFileChange(fullPath);
+            }
+
+            if (document.ConflictsWithDisk && document.RefusedDiskStamp is { } refused && content.DiskStamp == refused)
+            {
                 return CompleteExternalFileChange(fullPath);
             }
 
             var reloadState = DocumentEditState.Capture(document);
-            if (document.IsModified && !await _dialogs.ConfirmAsync(
-                    "ファイルが外部で変更されました",
-                    closedWhileChanged
-                        ? $"{document.DisplayName} は前回の終了後に別のプログラムで変更されました。\n\n"
-                            + "復元した未保存の編集を破棄して、ディスクの内容を読み込みますか？\n"
-                            + "「いいえ」を選ぶと復元した編集を維持し、保存するとディスクの内容を上書きします。"
-                        : $"{document.DisplayName} は別のプログラムで変更されました。\n\n"
-                            + "未保存の編集を破棄して、ディスクの内容を読み込みますか？"))
-            {
-                // 維持の選択は、保存でディスクの内容を上書きする明示の承認とする。以後の外部変更は通常どおり確認する。
-                if (closedWhileChanged && !document.HasSavedContentBaseline
-                    && Tabs.Contains(document) && document.FilePath == fullPath)
+            var asks = document.IsModified;
+            var answer = !asks ? null : await _dialogs.ConfirmAsync(
+                "ファイルが外部で変更されました",
+                closedWhileChanged
+                    ? $"{document.DisplayName} は前回の終了後に別のプログラムで変更されました。\n\n"
+                        + "復元した未保存の編集を破棄して、ディスクの内容を読み込みますか？\n"
+                        + "「いいえ」を選ぶと復元した編集を維持し、保存するとディスクの内容を上書きします。"
+                    : $"{document.DisplayName} は別のプログラムで変更されました。\n\n"
+                        + "未保存の編集を破棄して、ディスクの内容を読み込みますか？\n"
+                        + "「いいえ」を選ぶと編集を維持し、保存するとディスクの内容を上書きします。",
+                () =>
                 {
-                    document.RememberSavedContentBaseline(content);
+                    reloadState = DocumentEditState.Capture(document);
+                    return Tabs.Contains(document) && IsDocumentAt(document, fullPath) && document.IsModified;
+                });
+            if (answer is null && (!Tabs.Contains(document) || !IsDocumentAt(document, fullPath)))
+            {
+                return CompleteExternalFileChange(fullPath);
+            }
+
+            if (asks && answer is null)
+            {
+                content = await _files.ReadPreferringAsync(fullPath, document.DiskEncoding);
+                if (document.MatchesDiskBytes(content) || document.MatchesSavedContent(content))
+                {
+                    document.MarkSavedContentPresent(content);
+                    return CompleteExternalFileChange(fullPath);
+                }
+            }
+
+            if (answer == false)
+            {
+                if (Tabs.Contains(document) && IsDocumentAt(document, fullPath))
+                {
+                    document.KeepOverDiskContent(content);
                 }
 
                 StatusMessage = $"{document.DisplayName} の外部変更は保留しました（編集中の内容を保持しています）";
                 return CompleteExternalFileChange(fullPath);
             }
 
-            if (!Tabs.Contains(document) || document.FilePath != fullPath
+            if (!Tabs.Contains(document) || !IsDocumentAt(document, fullPath)
                 || !reloadState.Matches(document))
             {
+                document.MarkConflictingWithDisk();
                 StatusMessage = $"{document.DisplayName} の外部変更は保留しました（確認中の編集を保持しています）";
                 return CompleteExternalFileChange(fullPath);
             }
 
-            var caret = document.CaretIndex;
-            var selectionStart = document.SelectionStart;
-            var selectionLength = document.SelectionLength;
-            document.Load(fullPath, content);
-            document.SelectionStart = Math.Clamp(selectionStart, 0, document.EditorDocument.TextLength);
-            document.SelectionLength = Math.Clamp(
-                selectionLength,
-                0,
-                document.EditorDocument.TextLength - document.SelectionStart);
-            document.CaretIndex = Math.Clamp(caret, 0, document.EditorDocument.TextLength);
+            document.Load(document.FilePath!, content);
             StatusMessage = $"{document.DisplayName} の外部変更を読み込みました";
             return CompleteExternalFileChange(fullPath);
         }
@@ -792,11 +1070,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
             return false;
         }
-        finally
-        {
-            _openPathsGate.Release();
-        }
     }
+
+    private static bool IsDocumentAt(DocumentViewModel document, string fullPath)
+        => document.FilePath is { } path && FileNameRules.ArePathsEqual(path, fullPath);
 
     private bool CompleteExternalFileChange(string fullPath)
     {
@@ -804,7 +1081,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return true;
     }
 
-    /// <summary>ピン操作後も各グループ内の順序を保ったまま、境界へタブを移す。</summary>
     private void OnTabPinStateChanged(object? sender, EventArgs args)
     {
         if (sender is not WorkspaceTabViewModel tab || tab.IsSettingsTab)
@@ -829,7 +1105,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             .Count();
         if (targetIndex != oldIndex)
         {
-            Tabs.Move(oldIndex, targetIndex);
+            MoveTab(tab, targetIndex);
         }
 
         StatusMessage = tab.IsPinned
@@ -870,14 +1146,34 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private Task CloseTabCoreAsync(WorkspaceTabViewModel tab) => CloseTabCoreAsync(tab, recordClosed: true);
 
-    /// <summary>
-    /// 未保存の確認（必要なら保存）を経て閉じる。確認で取り消されたら何もしない。
-    /// <paramref name="recordClosed"/> が true のとき、パス付きの文書・PDF を閉じた履歴へ残す。
-    /// 確認を出すので、<c>_openPathsGate</c> を保持したまま呼んではならない（保存がゲートを取り直す）。
-    /// </summary>
     private async Task CloseTabCoreAsync(WorkspaceTabViewModel tab, bool recordClosed)
     {
-        if (tab is DocumentViewModel { IsModified: true } modified && !await ResolveUnsavedAsync(modified))
+        StopMacro();
+        if (!_closingTabs.Add(tab))
+        {
+            return;
+        }
+
+        try
+        {
+            await CloseClaimedTabAsync(tab, recordClosed);
+        }
+        finally
+        {
+            _closingTabs.Remove(tab);
+        }
+    }
+
+    private readonly HashSet<WorkspaceTabViewModel> _closingTabs = [];
+
+    private bool IsAwaitingWrite(DocumentViewModel document)
+        => document.IsModified || Order.HasPendingWrite(document);
+
+    private async Task CloseClaimedTabAsync(WorkspaceTabViewModel tab, bool recordClosed)
+    {
+        if (tab is DocumentViewModel modified && IsAwaitingWrite(modified)
+            && (await ResolveUnsavedAsync(modified, () => Tabs.Contains(modified) && IsAwaitingWrite(modified)) == false
+                || !Tabs.Contains(modified)))
         {
             return;
         }
@@ -887,9 +1183,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             RecordClosedTab(closedPath);
         }
 
-        // 最後の 1 枚（文書・PDF・検索結果）を利用者が閉じ、設定タブも残っていないときは、アプリも閉じる。
-        // 設定タブが残るなら閉じず、設定タブを選ぶ。空文書の補充は終了の確認（ConfirmOnExit）で
-        // 取り消されたときと設定タブだけが残るときの受け皿として残す。
         var wasLastContentTab = IsContentTab(tab)
             && !Tabs.Any(item => !ReferenceEquals(item, tab) && IsContentTab(item));
         var wasSelected = ReferenceEquals(SelectedTab, tab);
@@ -911,17 +1204,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         LastTabClosed?.Invoke();
     }
 
-    /// <summary>利用者が最後のタブを閉じたとき。ウィンドウが受けてアプリを閉じる。</summary>
     internal event Action? LastTabClosed;
 
     private static bool IsContentTab(WorkspaceTabViewModel tab)
         => tab is DocumentViewModel or PdfDocumentViewModel or GrepResultTabViewModel;
 
-    /// <summary>
-    /// 確認なしでタブを外す。カーソル位置の控え・購読解除・破棄・選択の移動（隣へ）・
-    /// 表示できるタブが無くなったときの空文書の補充を行う。閉じた履歴には残さない。
-    /// 確認を出さないので、<c>_openPathsGate</c> を保持したまま呼んでよい。
-    /// </summary>
     internal void RemoveTabCore(WorkspaceTabViewModel tab)
     {
         if (!Tabs.Contains(tab))
@@ -940,7 +1227,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         else if (tab is GrepResultTabViewModel grep)
         {
-            // 検索中に閉じられたら、走っている検索も止める。
             grep.Dispose();
         }
         else if (tab is SettingsTabViewModel)
@@ -953,7 +1239,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Tabs.Remove(tab);
         RefreshMonitoredFiles();
 
-        // 表示できるタブが 1 つも無い状態は作らない（設定タブだけになったら空文書を用意する）。
         if (!Tabs.Any(IsContentTab))
         {
             NewDocument();
@@ -967,73 +1252,190 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private async Task<bool> ResolveUnsavedAsync(DocumentViewModel document)
+    private async Task<bool?> ResolveUnsavedAsync(
+        DocumentViewModel document, Func<bool> stillNeeded, Action<CloseState>? discarded = null)
     {
-        var confirmedState = DocumentEditState.Capture(document);
-        var decision = await _dialogs.ConfirmUnsavedAsync(document.DisplayName);
+        DocumentEditState confirmedState = default;
+        CloseState shown = default;
+        var answer = await _dialogs.ConfirmUnsavedAsync(
+            () => document.DisplayName,
+            () =>
+            {
+                if (!stillNeeded())
+                {
+                    return false;
+                }
+
+                confirmedState = DocumentEditState.Capture(document);
+                shown = CloseState.Capture(document);
+                return true;
+            });
+        if (answer is not { } decision)
+        {
+            return null;
+        }
+
+        if (decision == UnsavedDocumentDecision.Discard)
+        {
+            discarded?.Invoke(shown);
+        }
+
         return decision switch
         {
-            UnsavedDocumentDecision.Save => await SaveDocumentAsync(document, saveAs: false) && !document.IsModified,
+            UnsavedDocumentDecision.Save => await SaveBeforeClosingAsync(document),
             UnsavedDocumentDecision.Discard => confirmedState.Matches(document),
             _ => false,
         };
     }
 
-    private async Task<bool> SaveDocumentAsync(DocumentViewModel document, bool saveAs)
+    private async Task<bool> SaveBeforeClosingAsync(DocumentViewModel document)
     {
+        StatusMessage = $"{document.DisplayName} の保存を待っています";
+        var outcome = await SaveDocumentAsync(document, saveAs: false, onlyIfUnsaved: true);
+        return outcome is SaveOutcome.Saved or SaveOutcome.Unneeded && !document.IsModified;
+    }
+
+    private async Task<SaveOutcome> SaveDocumentAsync(
+        DocumentViewModel document,
+        bool saveAs,
+        bool revealConflict = false,
+        bool onlyIfUnsaved = false,
+        Work? accepted = null)
+    {
+        if (!saveAs && accepted is null && (document.FilePath is not null || !_pickingSavePaths.Contains(document))
+            && Order.JoinableSave(document) is { } earlier)
+        {
+            earlier.Joined = true;
+            await earlier.Done;
+            return !Tabs.Contains(document) ? SaveOutcome.Gone
+                : document.IsModified ? SaveOutcome.Stopped
+                : SaveOutcome.Saved;
+        }
+
+        using var own = accepted is null ? AcceptSave(document, saveAs) : null;
+        var work = accepted ?? own!;
         if (!Tabs.Contains(document))
         {
-            return false;
+            return SaveOutcome.Gone;
         }
-        // 保存開始時に確定し、別ファイルの読込待ちでプレビューが置換されるのを防ぐ。
-        document.IsPreview = false;
-        var path = saveAs ? null : document.FilePath;
-        if (path is null)
+
+        var revealFrom = revealConflict && ReferenceEquals(SelectedTab, document) ? document : null;
+        if ((saveAs || document.FilePath is null) && _pickingSavePaths.Contains(document))
         {
-            path = await _dialogs.PickSavePathAsync(document.DisplayName);
-            if (path is null)
+            StatusMessage = $"{document.DisplayName} の保存先は選択中です";
+            return SaveOutcome.Stopped;
+        }
+
+        if (!saveAs && document.FilePath is null)
+        {
+            if (!await work.TurnAsync() || !Tabs.Contains(document))
             {
-                StatusMessage = "保存をキャンセルしました";
-                return false;
+                return NotStarted(document, work);
+            }
+
+            if (onlyIfUnsaved && !IsUnsaved(document))
+            {
+                return SaveOutcome.Unneeded;
             }
         }
 
-        await _openPathsGate.WaitAsync();
+        var path = saveAs ? null : document.FilePath;
+        var freeWhenPicked = false;
+        if (path is null)
+        {
+            _pickingSavePaths.Add(document);
+            try
+            {
+                path = await _dialogs.PickSavePathAsync(document.DisplayName);
+            }
+            finally
+            {
+                _pickingSavePaths.Remove(document);
+            }
+
+            if (path is null)
+            {
+                StatusMessage = "保存をキャンセルしました";
+                return SaveOutcome.Stopped;
+            }
+
+            work.Add(path);
+            freeWhenPicked = !await _files.FileExistsAsync(path);
+            var picked = await _files.ResolvePathAsync(path);
+            if (picked.UnusableName is { } unusable)
+            {
+                await _dialogs.ShowErrorAsync("この名前は扱えません", FileNameRules.UnusableNameMessage(unusable));
+                return SaveOutcome.Stopped;
+            }
+
+            path = picked.FullPath;
+            work.Add(path);
+        }
+
+        if (!await work.StartAsync() || !Tabs.Contains(document))
+        {
+            return NotStarted(document, work);
+        }
+
+        if (onlyIfUnsaved && !IsUnsaved(document))
+        {
+            return SaveOutcome.Unneeded;
+        }
+
+        if (!saveAs && document.FilePath is { } currentPath)
+        {
+            path = currentPath;
+        }
+
         try
         {
-            // 保存先の選択・先行保存の待機中に閉じられた文書は書き戻さない。
-            if (!Tabs.Contains(document))
-            {
-                return false;
-            }
-            // ゲート待ちの間にシェル操作で改名・移動されたかもしれないので、上書き保存は今のパスへ書く。
-            if (!saveAs && document.FilePath is { } currentPath)
-            {
-                path = currentPath;
-            }
-            path = Path.GetFullPath(path);
             if (FindOpenFileTab(path, document) is { } existing)
             {
-                SelectedTab = existing;
+                if (revealFrom is not null && ReferenceEquals(SelectedTab, revealFrom))
+                {
+                    SelectedTab = existing;
+                }
+
                 StatusMessage = $"{Path.GetFileName(path)} は別のタブで開かれているため保存できません";
                 await _dialogs.ShowErrorAsync("保存先は既に開かれています",
                     "別の保存先を選ぶか、保存先のタブを閉じてからもう一度保存してください。編集内容は保持しています。");
-                return false;
+                return SaveOutcome.Stopped;
+            }
+
+            if (document.FilePath is { } ownPath && FileNameRules.ArePathsEqual(ownPath, path))
+            {
+                if (!await ConfirmOverwritingExternalChangeAsync(document))
+                {
+                    return SaveOutcome.Stopped;
+                }
+            }
+            else if (freeWhenPicked && await _files.FileExistsAsync(path)
+                && !await ConfirmOverwritingAppearedFileAsync(document, path))
+            {
+                return SaveOutcome.Stopped;
+            }
+
+            if (!Tabs.Contains(document))
+            {
+                return SaveOutcome.Gone;
             }
 
             var savedContent = document.CreateSaveContent();
             var savedVersion = document.EditorDocument.Version;
-            await _files.WriteAsync(path, savedContent, Options.CreateBackupOnSave);
-            document.MarkSaved(path, savedContent, savedVersion);
+            var writing = DocumentEditState.Capture(document);
+            work.HasNewerText = () => !writing.Matches(document);
+            var written = await _files.WriteStampedAsync(path, savedContent, Options.CreateBackupOnSave);
+            document.MarkSaved(path, written, savedVersion);
             RememberCaretPosition(document);
-            if (Tabs.Contains(document))
-            {
-                SelectedTab = document;
-            }
             StatusMessage = document.IsModified
                 ? $"{document.DisplayName} を保存しました（保存中の変更は未保存です）"
                 : $"{document.DisplayName} を保存しました";
-            return true;
+            if (saveAs)
+            {
+                Order.Supersede(work);
+            }
+
+            return SaveOutcome.Saved;
         }
         catch (Exception ex)
         {
@@ -1041,43 +1443,108 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await _dialogs.ShowErrorAsync(
                 "ファイルを保存できません",
                 $"{path}\n\n{ex.Message}");
-            return false;
-        }
-        finally
-        {
-            _openPathsGate.Release();
+            return SaveOutcome.Stopped;
         }
     }
 
-    private WorkspaceTabViewModel? FindOpenFileTab(string fullPath, WorkspaceTabViewModel? except = null)
-        => Tabs.FirstOrDefault(tab => !ReferenceEquals(tab, except)
-            && string.Equals(GetTabFilePath(tab), fullPath, StringComparison.OrdinalIgnoreCase));
+    private SaveOutcome NotStarted(DocumentViewModel document, Work work)
+        => !Tabs.Contains(document) ? SaveOutcome.Gone
+            : work.Superseded ? SaveOutcome.Saved
+            : SaveOutcome.Stopped;
 
-    /// <summary>終了時の確認（sakura の m_bExitConfirm）。設定が OFF ならビュー側から呼ばれない。</summary>
-    public Task<bool> ConfirmExitAsync()
-        => _dialogs.ConfirmAsync("Fumilume の終了", "Fumilume を終了しますか？");
-
-    // ===== ファイル設定（sakura の共通設定『ファイル』相当） =====
-
-    /// <summary>
-    /// 大きなファイルを開く前に尋ね、テキスト読込能力を超える場合は確認せず拒否する
-    /// （sakura の m_bAlertIfLargeFile / m_nAlertFileSize）。
-    /// サイズが読めないときは黙って開く（存在しないファイルは後段のエラーで扱う）。
-    /// </summary>
-    private async Task<bool> ConfirmLargeFileAsync(string fullPath, bool requireTextReader = false)
+    private async Task<bool> ConfirmOverwritingExternalChangeAsync(DocumentViewModel document)
     {
-        long length;
+        string problem;
         try
         {
-            var info = new FileInfo(fullPath);
-            if (!info.Exists)
+            if (!await document.DiffersFromDiskAsync(_files))
             {
                 return true;
             }
 
-            length = info.Length;
+            problem = "最後に確認した後に、別のプログラムで変更されています。";
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLogger.For<MainWindowViewModel>().Warn($"保存先の内容を確認できませんでした: {document.FilePath}", ex);
+            problem = "ディスクの内容を確認できません。";
+        }
+
+        var checkedPath = document.FilePath;
+        var seen = checkedPath is null ? null : await Task.Run(() => DiskStamp.TryRead(checkedPath));
+
+        if (await _dialogs.ConfirmAsync(
+                "ファイルが外部で変更されました",
+                $"{document.DisplayName} は{problem}\n\n上書きして保存しますか？\n"
+                + "「いいえ」を選ぶと保存せず、編集中の内容を保持します（ディスクの内容は「開き直し」で読み込めます）。",
+                () => Tabs.Contains(document)) != false)
+        {
+            return true;
+        }
+
+        document.MarkConflictingWithDisk(seen);
+        StatusMessage = $"{document.DisplayName} は保存しませんでした（ディスクの内容を保持しています）";
+        return false;
+    }
+
+    private async Task<bool> ConfirmOverwritingAppearedFileAsync(DocumentViewModel document, string path)
+    {
+        var name = Path.GetFileName(path);
+        if (await _dialogs.ConfirmAsync(
+                "同じ名前のファイルがあります",
+                $"保存先を選んだ後に {name} が作られました。\n\n上書きして保存しますか？\n"
+                + "「いいえ」を選ぶと保存せず、編集中の内容を保持します。",
+                () => Tabs.Contains(document)) != false)
+        {
+            return true;
+        }
+
+        StatusMessage = $"{document.DisplayName} は保存しませんでした（{name} は変えていません）";
+        return false;
+    }
+
+    private WorkspaceTabViewModel? FindOpenFileTab(string fullPath, WorkspaceTabViewModel? except = null)
+        => Tabs.FirstOrDefault(tab => !ReferenceEquals(tab, except)
+            && GetTabFilePath(tab) is { } tabPath
+            && FileNameRules.ArePathsEqual(tabPath, fullPath));
+
+    private async Task<bool> IsOtherItemAsync(WorkspaceTabViewModel tab, string fullPath)
+        => GetTabFilePath(tab) is { } tabPath
+            && !string.Equals(tabPath, fullPath, StringComparison.Ordinal)
+            && !await _files.IsSameItemAsync(tabPath, fullPath);
+
+    private async Task<bool> RefuseOtherItemAsync(WorkspaceTabViewModel tab, string fullPath)
+    {
+        if (!await IsOtherItemAsync(tab, fullPath))
+        {
+            return false;
+        }
+
+        await _dialogs.ShowErrorAsync(
+            "ファイルを開けません",
+            $"{fullPath}\n\n大文字と小文字だけが違う別のファイルが開いています。そのタブを閉じてから開いてください。");
+        return true;
+    }
+
+    private async Task<bool> WasVisitedAsync(List<string> visited, string fullPath)
+    {
+        foreach (var other in visited)
+        {
+            if (await _files.IsSameItemAsync(other, fullPath))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public Task<bool> ConfirmExitAsync()
+        => _dialogs.ConfirmAsync("Fumilume の終了", "Fumilume を終了しますか？");
+
+    private async Task<bool> ConfirmLargeFileAsync(string fullPath, bool requireTextReader = false)
+    {
+        if (await _files.GetLengthAsync(fullPath) is not { } length)
         {
             return true;
         }
@@ -1108,19 +1575,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
             $"{Path.GetFileName(fullPath)} は {length / 1024.0 / 1024.0:N1} MB あります。\n開くまで時間がかかることがあります。続けますか？");
     }
 
-    /// <summary>前回のカーソル位置へ戻す（sakura の m_bRestoreCurPosition）。</summary>
     private void RestoreCaretPosition(DocumentViewModel document, string fullPath)
     {
         if (!Options.RestoreCaretPosition ||
-            !Options.Settings.CaretPositions.TryGetValue(fullPath, out var offset))
+            !Options.Settings.TryGetCaretPosition(fullPath, out var offset))
         {
             return;
         }
 
         document.CaretIndex = Math.Clamp(offset, 0, document.EditorDocument.TextLength);
+        document.RequestReveal();
     }
 
-    /// <summary>閉じる・保存のたびにカーソル位置を控え、settings.json へ書き出す。</summary>
     private void RememberCaretPosition(DocumentViewModel document)
     {
         if (RecordCaretPosition(document))
@@ -1129,11 +1595,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// カーソル位置を設定（メモリ上）へ控えるだけで、保存はしない。控えたら <see langword="true"/>。
-    /// 終了時のように複数文書をまとめて控える経路は、最後に 1 回だけ保存する。
-    /// 1 回の保存は JSON 生成・fsync・置換を伴うため、文書ごとに書き直さない。
-    /// </summary>
     private bool RecordCaretPosition(DocumentViewModel document)
     {
         if (!Options.RestoreCaretPosition || document.FilePath is not { } path)
@@ -1141,7 +1602,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return false;
         }
 
-        Options.Settings.CaretPositions[path] = document.CaretIndex;
+        Options.Settings.RememberCaretPosition(path, document.CaretIndex);
         return true;
     }
 
@@ -1152,7 +1613,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             newPdf.PropertyChanged += OnPdfSelectionPropertyChanged;
             newPdf.CopyCommand = CopyPdfSelectionCommand;
-            // 共有の ScrollViewer へ、この PDF の位置を当て直す要求を出す。
             newPdf.Activate();
         }
         CopyPdfSelectionCommand.NotifyCanExecuteChanged();
@@ -1161,6 +1621,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         NotifyDocumentCommandsChanged();
         SidePanel.ConnectDocument(SelectedDocument);
         OnFolderSelectedTabChanged();
+        StopMacroWaitingForAnotherDocument(newValue);
     }
 
     private void OnDocumentPropertyChanged(object? sender, PropertyChangedEventArgs args)
@@ -1217,10 +1678,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// 監視対象の更新を保留している深さ。複数のタブを続けて挿入する間（セッション復元・複数パスを開く）は、
-    /// 1 枚ごとに全フォルダーの監視を張り直さず、最後に 1 回だけ反映する。
-    /// </summary>
     private int _monitoredFilesRefreshDeferrals;
 
     private bool _monitoredFilesRefreshPending;
@@ -1250,7 +1707,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             .ToArray();
         _reportedExternalReloadErrors.RemoveWhere(path =>
             !paths.Contains(path, StringComparer.OrdinalIgnoreCase));
-        _fileChangeMonitor?.SetPaths(paths);
+        try
+        {
+            _fileChangeMonitor?.SetPaths(paths);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     private void NotifyDocumentCommandsChanged()
@@ -1268,7 +1731,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void RemovePristineInitialDocument()
     {
-        // 内容タブ（文書・PDF・検索結果）で数える。PDF だけを開いたときも空文書を押し出す。
         if (Tabs.Count(IsContentTab) <= 1)
         {
             return;
@@ -1290,14 +1752,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Tabs.Remove(pristine);
     }
 
-    /// <summary>一度も触られていない空の新規文書か（開いた文書に押し出してよい相手）。</summary>
-    private static bool IsPristine(DocumentViewModel document)
+    private bool IsPristine(DocumentViewModel document)
+        => IsBlankUntitled(document)
+            && Order.LatestSave(document) is null
+            && !document.CanUndo
+            && !document.CanRedo;
+
+    private static bool IsBlankUntitled(DocumentViewModel document)
         => document.FilePath is null
             && !document.IsModified
             && !document.IsPinned
             && document.EditorDocument.TextLength == 0;
 
-    /// <summary>一覧から外す文書の購読を解く。</summary>
     private void DetachDocument(DocumentViewModel document)
         => document.PropertyChanged -= OnDocumentPropertyChanged;
 

@@ -3,10 +3,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 右クリックメニューの組み立て（項目・順序・文言・有効/無効・表示条件）。
-/// 実際の画面での表示は <see cref="MainWindowIntegrationTests"/> が確かめる。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class ContextMenuTests(HeadlessAppFixture fixture)
 {
@@ -72,7 +68,6 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
         Assert.Contains("ピン留めを解除", Layout(menu));
         Assert.DoesNotContain("タブをピン留め", Layout(menu));
 
-        // ピン留めだけのとき、ほかのタブを閉じる対象は無い。
         TabOf(vm, paths[1]).IsPinned = true;
         Assert.Contains("他のタブを閉じる", Disabled(vm.BuildTabContextMenu(pinned, false)));
     });
@@ -99,18 +94,17 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
     });
 
     [Fact]
-    public void DocumentMissingFromDiskKeepsOnlyCopyPathEnabled() => RunWithFiles(1, async (vm, dialogs, shell, paths) =>
+    public void TheMenuIsBuiltWithoutTouchingTheDiskAndAMissingFileIsReportedWhenRun() => RunWithFiles(1, async (vm, dialogs, shell, paths) =>
     {
         await vm.OpenPathsAsync(paths);
         shell.CanShowProperties = true;
         File.Delete(paths[0]);
 
         var menu = vm.BuildTabContextMenu(TabOf(vm, paths[0]), false);
-        Assert.Equal(
-            ["右側のタブを閉じる", "他のタブを閉じる", "切り取り", "コピー", "名前の変更", "削除", "プロパティ",
-                "ターミナルで開く", "エクスプローラーで表示"],
-            Disabled(menu));
-        Assert.True(Entry(menu, "パスのコピー").IsEnabled);
+        Assert.Equal(["右側のタブを閉じる", "他のタブを閉じる"], Disabled(menu));
+        await vm.DeleteTabFileAsync(TabOf(vm, paths[0]));
+        Assert.Single(dialogs.Errors);
+        Assert.Empty(shell.Calls);
     });
 
     [Fact]
@@ -129,7 +123,6 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
         var settingsMenu = Layout(vm.BuildTabContextMenu(settings, false));
         Assert.DoesNotContain("タブをピン留め", settingsMenu);
         Assert.DoesNotContain("切り取り", settingsMenu);
-        // 区切りが連続せず、先頭・末尾にも付かない。
         Assert.NotEqual(Separator, settingsMenu[0]);
         Assert.NotEqual(Separator, settingsMenu[^1]);
         Assert.DoesNotContain(Enumerable.Range(1, settingsMenu.Length - 1), i => settingsMenu[i] == Separator && settingsMenu[i - 1] == Separator);
@@ -165,7 +158,6 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
         Assert.Contains(vm.Documents, document => document.FilePath == paths[11]);
         Assert.DoesNotContain(paths[11], vm.RecentClosedTabPaths);
 
-        // 空でも「閉じたタブを開く」は有効で、何も起こさない。
         while (vm.RecentClosedTabPaths.Count > 0)
         {
             await vm.ReopenClosedTabAsync();
@@ -189,7 +181,6 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
         var sub = root.Children.Single(node => node.IsDirectory);
         var blank = new[] { "最新の情報に更新", "すべて折りたたむ" };
 
-        // ファイル。
         var fileMenu = vm.BuildFolderTreeContextMenu(file, canPaste: true);
         Assert.Equal(
             ["切り取り", "コピー", "パスのコピー", "名前の変更", "削除", Separator,
@@ -199,7 +190,6 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
         Assert.Equal("Enter", Entry(fileMenu, "開く").Gesture);
         Assert.Empty(Disabled(fileMenu));
 
-        // フォルダ。貼り付けはクリップボードにファイルがあるときだけ有効。
         var folderMenu = vm.BuildFolderTreeContextMenu(sub, canPaste: false);
         Assert.Equal(
             ["切り取り", "コピー", "パスのコピー", "名前の変更", "削除", Separator,
@@ -209,25 +199,21 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
         Assert.Equal(["貼り付け"], Disabled(folderMenu));
         Assert.True(Entry(vm.BuildFolderTreeContextMenu(sub, canPaste: true), "貼り付け").IsEnabled);
 
-        // フォルダツリーの根は切り取り・名前の変更・削除が無効（コピーはできる）。
         Assert.Equal(
             ["切り取り", "名前の変更", "削除", "貼り付け"],
             Disabled(vm.BuildFolderTreeContextMenu(root, canPaste: false)));
 
-        // ドライブ直下はコピーも無効。
         var drive = new FolderTreeNode(
-            new FolderTreeEntry(Path.GetPathRoot(folder)!, Path.GetPathRoot(folder)!, true, false), _ => { });
+            new FolderTreeEntry(Path.GetPathRoot(folder)!, Path.GetPathRoot(folder)!, true, false), null, _ => { });
         Assert.Equal(
             ["切り取り", "コピー", "名前の変更", "削除", "貼り付け"],
             Disabled(vm.BuildFolderTreeContextMenu(drive, canPaste: false)));
 
-        // 読み込み中の行と対象なしは余白のメニュー。
         var placeholder = sub.Children.Single(node => node.IsPlaceholder);
         Assert.Equal(blank, Layout(vm.BuildFolderTreeContextMenu(placeholder, true)));
         Assert.Equal(blank, Layout(vm.BuildFolderTreeContextMenu(null, true)));
         Assert.Equal(blank, Layout(vm.BuildFolderTreeBlankMenu()));
 
-        // プロパティは対応する OS だけ。Mac は Finder の文言。
         shell.CanShowProperties = true;
         vm.UsesMacMenuText = true;
         Assert.Equal("プロパティ", Layout(vm.BuildFolderTreeContextMenu(file, false)).SkipWhile(item => item != "削除").ElementAt(1));
@@ -243,7 +229,6 @@ public sealed class ContextMenuTests(HeadlessAppFixture fixture)
         await vm.RunMenuEntryAsync(failing);
 
         Assert.Equal(["理由"], dialogs.Errors);
-        // 無効な項目は実行しない。
         var ran = false;
         await vm.RunMenuEntryAsync(new ContextMenuEntry("無効", () =>
         {

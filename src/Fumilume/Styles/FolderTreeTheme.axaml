@@ -1,0 +1,81 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:v="using:Fumilume.Views"
+                    xmlns:vm="using:Fumilume.ViewModels">
+
+    <ControlTheme x:Key="{x:Type v:FolderTreeList}" TargetType="v:FolderTreeList">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+        <Setter Property="ItemsPanel">
+            <ItemsPanelTemplate>
+                <VirtualizingStackPanel />
+            </ItemsPanelTemplate>
+        </Setter>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <ScrollViewer Name="PART_ScrollViewer"
+                              Background="{TemplateBinding Background}"
+                              HorizontalScrollBarVisibility="{TemplateBinding (ScrollViewer.HorizontalScrollBarVisibility)}"
+                              VerticalScrollBarVisibility="{TemplateBinding (ScrollViewer.VerticalScrollBarVisibility)}"
+                              AllowAutoHide="{TemplateBinding (ScrollViewer.AllowAutoHide)}">
+                    <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                </ScrollViewer>
+            </ControlTemplate>
+        </Setter>
+    </ControlTheme>
+
+    <ControlTheme x:Key="FolderTreeChevron" TargetType="ToggleButton">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="Transparent" Width="12" Height="12"
+                        HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Path Name="ChevronPath" Fill="{DynamicResource TreeViewItemForeground}" Stretch="Uniform"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+        <Style Selector="^ /template/ Path#ChevronPath">
+            <Setter Property="Data" Value="M 1,0 10,10 l -9,10 -1,-1 L 8,10 -0,1 Z" />
+        </Style>
+        <Style Selector="^:checked /template/ Path#ChevronPath">
+            <Setter Property="Data" Value="M0,1 L10,10 20,1 19,0 10,8 1,0 Z" />
+        </Style>
+    </ControlTheme>
+
+    <ControlTheme x:Key="{x:Type v:FolderTreeItem}" TargetType="v:FolderTreeItem" x:DataType="vm:FolderTreeNode">
+        <Setter Property="Background" Value="{DynamicResource TreeViewItemBackground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource TreeViewItemBorderBrush}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource TreeViewItemBorderThemeThickness}" />
+        <Setter Property="Foreground" Value="{DynamicResource TreeViewItemForeground}" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="PART_LayoutRoot" Focusable="True" TemplatedControl.IsTemplateFocusTarget="True"
+                        Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}" MinHeight="{TemplateBinding MinHeight}">
+                    <Grid Name="PART_Header" ColumnDefinitions="36,*" Margin="{TemplateBinding Indent}">
+                        <ToggleButton Name="PART_ExpandCollapseChevron" Width="12" Height="12" Focusable="False"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      Theme="{StaticResource FolderTreeChevron}"
+                                      IsVisible="{Binding HasChildren}"
+                                      IsChecked="{Binding IsExpanded, Mode=TwoWay}" />
+                        <ContentPresenter Name="PART_HeaderPresenter" Grid.Column="1" Background="Transparent"
+                                          Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+        <Style Selector="^ /template/ Border#PART_LayoutRoot:pointerover">
+            <Setter Property="Background" Value="{DynamicResource TreeViewItemBackgroundPointerOver}" />
+        </Style>
+        <Style Selector="^:pressed /template/ Border#PART_LayoutRoot:pointerover">
+            <Setter Property="Background" Value="{DynamicResource TreeViewItemBackgroundPressed}" />
+        </Style>
+        <Style Selector="^:disabled /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{DynamicResource TreeViewItemBackgroundDisabled}" />
+        </Style>
+    </ControlTheme>
+</ResourceDictionary>

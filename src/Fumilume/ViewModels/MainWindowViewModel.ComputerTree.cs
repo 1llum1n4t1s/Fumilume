@@ -1,14 +1,9 @@
-using System.Collections.ObjectModel;
+using Avalonia.Collections;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Fumilume.Services;
 
 namespace Fumilume.ViewModels;
 
-/// <summary>
-/// フォルダツリー面（<see cref="SidePanelKind.FolderTree"/>）。「フォルダを開く」の根を持つエクスプローラーとは別に、
-/// ドライブ（macOS はルート）から辿る PC 全体のツリーを出す。初めて面を出すときに根を読み、監視は持たない
-/// （ドライブ全体の監視は重いので、シェル操作の後・手動の更新で読み直す）。
-/// </summary>
 public sealed partial class MainWindowViewModel
 {
     private CancellationTokenSource _computerLifetime = new();
@@ -20,12 +15,19 @@ public sealed partial class MainWindowViewModel
     private Task? _computerRootsTask;
     private Task? _computerRefreshTask;
 
-    public ObservableCollection<FolderTreeNode> ComputerRoots { get; } = [];
+    public FolderTreeRows ComputerRows { get; } = new();
+    public AvaloniaList<FolderTreeNode> ComputerRoots => ComputerRows.Roots;
 
     [ObservableProperty] private FolderTreeNode? _selectedComputerNode;
 
-    private FolderTreeNode CreateComputerNode(FolderTreeEntry entry)
-        => new(entry, node => _ = LoadComputerNodeAsync(node, _computerGeneration));
+    private FolderTreeNode CreateComputerNode(FolderTreeEntry entry, FolderTreeNode? parent)
+        => new(entry, parent, node =>
+        {
+            ComputerRows.OnExpansionChanged(node);
+            if (!node.IsExpanded) return;
+            var generation = _computerGeneration;
+            StartWhenIdle(ComputerRows, () => _ = LoadComputerNodeAsync(node, generation));
+        });
 
     private void OnComputerTreeKindChanged(bool visible)
     {
@@ -45,10 +47,10 @@ public sealed partial class MainWindowViewModel
     private void OnComputerTreeSelectedTabChanged()
     {
         _computerRevealStale = true;
-        if (SidePanel.IsFolderTreePanel && !_folderDisposed) _ = RevealInComputerTreeAsync();
+        if (SidePanel.IsFolderTreePanel && !_folderDisposed && !SelectedAnotherNodeWhileOpening(computer: true))
+            _ = RevealInComputerTreeAsync();
     }
 
-    /// <summary>根を一度だけ読み込む。起動時に前回の面がフォルダツリーだったときにも呼ぶ。</summary>
     private void EnsureComputerTree()
     {
         if (_computerLoaded || _folderDisposed) return;
@@ -63,16 +65,15 @@ public sealed partial class MainWindowViewModel
         {
             var entries = await _folderTreeService.ListRootsAsync(_computerLifetime.Token);
             if (generation != _computerGeneration || _folderDisposed) return;
-            MergeNodes(ComputerRoots, entries, CreateComputerNode);
+            ComputerRows.Merge(null, entries, CreateComputerNode);
         }
         catch (OperationCanceledException) { }
     }
 
     private TreeLoader? _computerLoader;
 
-    /// <summary>PC 全体のツリー。システム項目を隠し、一覧エラーはノードにだけ持たせる（ステータスへは出さない）。</summary>
     private TreeLoader ComputerLoader => _computerLoader ??= new(
-        () => _computerGeneration, () => _computerLifetime.Token, HideSystem: true, ReportListError: false, CreateComputerNode);
+        () => _computerGeneration, () => _computerLifetime.Token, HideSystem: true, ReportListError: false, ComputerRows, CreateComputerNode);
 
     private Task LoadComputerNodeAsync(FolderTreeNode node, long generation, bool refresh = false)
         => LoadTreeNodeAsync(ComputerLoader, node, generation, refresh);
@@ -81,7 +82,6 @@ public sealed partial class MainWindowViewModel
     {
         if (_folderDisposed || !_computerLoaded) return Task.CompletedTask;
         _computerRefreshPending = true;
-        // 連続した要求は、進行中の読み直しが追加要求まで反映し終えるまでの完了を共有する。
         if (_computerRefreshTask is { IsCompleted: false } running) return running;
         return _computerRefreshTask = RefreshComputerCoreAsync();
     }
@@ -95,21 +95,18 @@ public sealed partial class MainWindowViewModel
                 _computerRefreshPending = false;
                 var generation = _computerGeneration;
                 if (_computerRootsTask is { } rootsTask) await rootsTask;
-                var selectedPath = SelectedComputerNode?.FullPath;
                 var entries = await _folderTreeService.ListRootsAsync(_computerLifetime.Token);
                 if (generation != _computerGeneration || _folderDisposed) return;
-                MergeNodes(ComputerRoots, entries, CreateComputerNode);
+                ComputerRows.Merge(null, entries, CreateComputerNode);
                 foreach (var root in ComputerRoots.Where(root => root.IsLoaded || root.IsExpanded).ToArray())
                     await LoadComputerNodeAsync(root, generation, refresh: true);
-                // 折りたたみ状態は維持し、同じ世代の選択だけを引き継ぐ。
-                if (generation == _computerGeneration && selectedPath is not null)
-                    SelectedComputerNode = FindLoadedNode(ComputerRoots, selectedPath);
+                if (generation == _computerGeneration && SelectedComputerNode is { } selected)
+                    SelectedComputerNode = ComputerRows.Current(selected);
             } while (_computerRefreshPending && !_folderDisposed);
         }
         catch (OperationCanceledException) { }
     }
 
-    /// <summary>選択中の文書・PDF をツリー上で展開して選ぶ。ツリー外（UNC など）や見つからないときは何もしない。</summary>
     private async Task RevealInComputerTreeAsync()
     {
         _computerRevealStale = false;
@@ -121,7 +118,8 @@ public sealed partial class MainWindowViewModel
         {
             if (_computerRootsTask is { } rootsTask) await rootsTask;
             if (generation != _computerGeneration || revealGeneration != _computerRevealGeneration || _folderDisposed) return;
-            var fullPath = Path.GetFullPath(filePath);
+            var fullPath = (await _files.ResolvePathAsync(filePath)).FullPath;
+            if (generation != _computerGeneration || revealGeneration != _computerRevealGeneration || _folderDisposed) return;
             var rootPath = Path.GetPathRoot(fullPath);
             if (string.IsNullOrEmpty(rootPath)) return;
             var node = ComputerRoots.FirstOrDefault(root => FileNameRules.ArePathsEqual(root.FullPath, rootPath));
@@ -130,7 +128,7 @@ public sealed partial class MainWindowViewModel
                 .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
             var target = await WalkToNodeAsync(ComputerLoader, node, segments, generation,
                 () => generation != _computerGeneration || revealGeneration != _computerRevealGeneration || _folderDisposed);
-            if (target is not null) SelectedComputerNode = target;
+            if (target is not null) SelectedComputerNode = _followedNode = target;
         }
         catch (Exception ex) when (FolderTreeService.IsFileSystemError(ex)) { }
     }

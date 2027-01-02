@@ -4,10 +4,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 「保存していないタブがあってもそのまま閉じられ、次に開くと前回終了時の状態から続けられる」契約。
-/// 保存側（<c>PersistSessionState</c>）と復元側（<c>InitializeAsync</c>）を実際に往復させて確かめる。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class SessionRestoreTests(HeadlessAppFixture fixture)
 {
@@ -307,7 +303,6 @@ public sealed class SessionRestoreTests(HeadlessAppFixture fixture)
         Assert.NotNull(second.SettingsTab);
         Assert.Contains(second.Tabs, tab => tab.IsSettingsTab);
 
-        // 復元した「無題 2」と同じ名前を次の新規文書へ振らない。
         second.NewDocumentCommand.Execute(null);
         Assert.Equal("無題 3", second.SelectedDocument!.DisplayName);
     }
@@ -341,6 +336,21 @@ public sealed class SessionRestoreTests(HeadlessAppFixture fixture)
         Assert.Equal(["固定 1", "固定 2", "通常"], restored.Documents.Select(tab => tab.Text));
         Assert.Equal([true, true, false], restored.Documents.Select(tab => tab.IsPinned));
         Assert.Equal("固定 2", restored.SelectedDocument!.Text);
+    }
+
+    [Fact]
+    public async Task AnEmptiedUntitledDocumentIsNotRestored()
+    {
+        using var storage = new TemporaryStorage();
+        var first = CreateViewModel();
+        await first.InitializeAsync([]);
+        var typed = first.SelectedDocument!;
+        typed.EditorDocument.Insert(0, "draft");
+        typed.EditorDocument.UndoStack.Undo();
+
+        Assert.True(await first.PersistSessionStateAsync());
+
+        Assert.Empty(SessionStateService.Load().Tabs);
     }
 
     [Fact]
@@ -494,7 +504,6 @@ public sealed class SessionRestoreTests(HeadlessAppFixture fixture)
         Assert.Equal("一覧破損後の新しい編集", recovered.Text);
         Assert.True(recovered.IsModified);
 
-        // 主一覧が取り除かれた次の起動では回復一覧を通常セッションへ昇格し、専用の控えを片付ける。
         File.Delete(sessionPath);
         var fourth = CreateViewModel();
         await fourth.InitializeAsync([]);
@@ -604,7 +613,6 @@ public sealed class SessionRestoreTests(HeadlessAppFixture fixture)
         first.SelectedDocument!.Text = "もう 1 枚の書きかけ";
         await first.PersistSessionStateAsync();
 
-        // 1 枚目の読み込みで止めたまま閉じ始める（起動直後に閉じたときの状況）。
         var gate = new TaskCompletionSource();
         var second = new MainWindowViewModel(
             new FakeFileService { ReadText = "ディスクの内容", ReadGate = gate.Task },
@@ -803,7 +811,6 @@ public sealed class SessionRestoreTests(HeadlessAppFixture fixture)
     public async Task ClosingIsRefusedWhenTheUnsavedContentCannotBeStored()
     {
         using var storage = new TemporaryStorage();
-        // 主一覧と回復一覧の両方を書けない状態にして、未保存本文を預けられない場合を再現する。
         Directory.CreateDirectory(Path.Combine(storage.Path, "session.json"));
         File.WriteAllText(Path.Combine(storage.Path, "session-recovery"), "回復領域を作れないようにする");
 
@@ -853,16 +860,10 @@ public sealed class SessionRestoreTests(HeadlessAppFixture fixture)
         using var storage = new TemporaryStorage();
         Assert.True(SessionStateService.Save(SingleTabSession("1 回目")));
 
-        // 一覧の確定だけを失敗させる。控えを固定名で先に上書きしていると、ここで前回分が失われる。
         var sessionPath = Path.Combine(storage.Path, "session.json");
-        File.SetAttributes(sessionPath, FileAttributes.ReadOnly);
-        try
+        using (new FileStream(sessionPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             Assert.False(SessionStateService.Save(SingleTabSession("2 回目")));
-        }
-        finally
-        {
-            File.SetAttributes(sessionPath, FileAttributes.Normal);
         }
 
         Assert.Equal("1 回目", SessionStateService.Load().Tabs.Single().Text);
@@ -964,14 +965,13 @@ public sealed class SessionRestoreTests(HeadlessAppFixture fixture)
         SelectedTabIndex = 0,
     };
 
-    /// <summary>未保存編集を持つファイル付き文書を終了時のセッションとして保存し、控えたディスク状態を返す。</summary>
     private static async Task<string> PersistUnsavedFileTabAsync(TemporaryStorage storage, string diskText)
     {
         var path = Path.Combine(storage.Path, "closed.txt");
         File.WriteAllText(path, diskText);
         var first = CreateViewModel(diskText);
         await first.InitializeAsync([]);
-        first.SelectedDocument!.MarkSaved(path);
+        first.SelectedDocument!.Load(path, new TextDocumentContent(diskText, DocumentEncoding.Utf8, "\r\n") { DiskStamp = DiskStamp.TryRead(path) });
         first.SelectedDocument.Text = "local unsaved edits";
         Assert.True(await first.PersistSessionStateAsync());
         return path;
@@ -1072,7 +1072,6 @@ public sealed class SessionRestoreTests(HeadlessAppFixture fixture)
         Assert.Equal("local unsaved edits", viewModel.SelectedDocument!.Text);
         Assert.True(viewModel.SelectedDocument.HasSavedContentBaseline);
 
-        // 以降の外部変更は通常どおり確認される。
         files.ReadText = "disk v3 changed while running";
         await viewModel.ProcessExternalFileChangeAsync(path);
         Assert.Equal(1, dialogs.Confirmations);
@@ -1139,7 +1138,6 @@ public sealed class SessionRestoreTests(HeadlessAppFixture fixture)
 
         public int Reads { get; private set; }
 
-        /// <summary>読み込みをここで止める（復元の途中で閉じられた状況を作る）。</summary>
         public Task? ReadGate { get; init; }
 
         public async Task<TextDocumentContent> ReadAsync(string path, CancellationToken cancellationToken = default)
@@ -1150,7 +1148,7 @@ public sealed class SessionRestoreTests(HeadlessAppFixture fixture)
                 await gate;
             }
 
-            return new TextDocumentContent(ReadText, DocumentEncoding.Utf8, "\r\n");
+            return new TextDocumentContent(ReadText, DocumentEncoding.Utf8, "\r\n") { DiskStamp = DiskStamp.TryRead(path) };
         }
 
         public Task WriteAsync(
@@ -1163,10 +1161,8 @@ public sealed class SessionRestoreTests(HeadlessAppFixture fixture)
 
     private sealed class StubDialogService : IEditorDialogService
     {
-        /// <summary>未保存の確認を出した回数。復元が有効なら 0 のままになる。</summary>
         public int UnsavedPrompts { get; private set; }
 
-        /// <summary>エラーを知らせた回数。</summary>
         public int Errors { get; private set; }
 
         public int Confirmations { get; private set; }

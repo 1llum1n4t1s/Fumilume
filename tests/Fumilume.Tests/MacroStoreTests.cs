@@ -2,10 +2,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 保存したマクロの読み書き。読み込みは常に成功し、壊れた保存は「マクロ無し」として扱う。
-/// 実ファイルは隔離した保存先（<see cref="TemporaryStorage"/>）の macros.json だけを使う。
-/// </summary>
 public sealed class MacroStoreTests
 {
     private static string LibraryFile(TemporaryStorage storage) => Path.Combine(storage.Path, "macros.json");
@@ -47,7 +43,6 @@ public sealed class MacroStoreTests
             loaded.Steps.Select(step => (step.Kind, step.Text, step.Motion)));
     }
 
-    /// <summary>JSON として読めない・形が違う・null を含む保存は、一部だけ拾わずライブラリ全体を捨てる。</summary>
     [Theory]
     [InlineData("{ これは JSON ではない")]
     [InlineData("null")]
@@ -57,6 +52,9 @@ public sealed class MacroStoreTests
     [InlineData("{\"Macros\":[{\"Name\":\"破損\",\"Steps\":[null]}]}")]
     [InlineData("{\"Macros\":[{\"Name\":\"破損\",\"Steps\":[{\"Kind\":\"InsertText\",\"Text\":null}]}]}")]
     [InlineData("{\"Macros\":[{\"Name\":\"途中まで有効\",\"Steps\":[{\"Kind\":\"InsertText\",\"Text\":\"混入\"}]},{\"Name\":\"破損\",\"Steps\":[null]}]}")]
+    [InlineData("{\"Macros\":[{\"Name\":\"破損\",\"Steps\":[{\"Kind\":99}]}]}")]
+    [InlineData("{\"Macros\":[{\"Name\":\"破損\",\"Steps\":[{\"Kind\":\"MoveCaret\",\"Motion\":99}]}]}")]
+    [InlineData("{\"Macros\":[{\"Name\":\"破損\",\"Steps\":[{\"Kind\":\"Command\",\"Command\":9999}]}]}")]
     [InlineData("{\"Macros\":{}}")]
     [InlineData("{\"Macros\":[{\"Name\":\"破損\",\"Steps\":{}}]}")]
     public void ABrokenLibraryReadsAsNoMacros(string json)
@@ -65,6 +63,43 @@ public sealed class MacroStoreTests
         File.WriteAllText(LibraryFile(storage), json);
 
         Assert.Empty(MacroStore.Load().Macros);
+    }
+
+    private static MacroLibrary LibraryOf(string name)
+        => new() { Macros = [new KeyboardMacro { Name = name }] };
+
+    [Fact]
+    public void ABrokenLibraryIsRecoveredFromTheBackupAndKeptAside()
+    {
+        using var storage = new TemporaryStorage();
+        Assert.True(MacroStore.Save(LibraryOf("first")));
+        Assert.True(MacroStore.Save(LibraryOf("second")));
+        File.WriteAllText(LibraryFile(storage), "broken");
+
+        var recovered = MacroStore.Load();
+
+        Assert.Equal("first", Assert.Single(recovered.Macros).Name);
+        Assert.True(MacroStore.Save(recovered));
+        Assert.Equal("broken", File.ReadAllText(LibraryFile(storage) + ".broken"));
+        File.WriteAllText(LibraryFile(storage), "broken again");
+        Assert.Equal("first", Assert.Single(MacroStore.Load().Macros).Name);
+        Assert.True(MacroStore.Save(LibraryOf("third")));
+        Assert.Equal("broken", File.ReadAllText(LibraryFile(storage) + ".broken"));
+        Assert.Equal("broken again", File.ReadAllText(LibraryFile(storage) + ".broken2"));
+    }
+
+    [Fact]
+    public void SavingFailsWhenTheBrokenLibraryCannotBeKeptAside()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "共有違反でコピーを失敗させるのは Windows のみ。");
+        using var storage = new TemporaryStorage();
+        File.WriteAllText(LibraryFile(storage), "broken");
+        using (new FileStream(LibraryFile(storage), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.False(MacroStore.Save(LibraryOf("new")));
+        }
+
+        Assert.Equal("broken", File.ReadAllText(LibraryFile(storage)));
     }
 
     [Fact]
@@ -78,7 +113,6 @@ public sealed class MacroStoreTests
         Assert.Equal("{\"Macros\":[null]}", File.ReadAllText(LibraryFile(storage)));
     }
 
-    /// <summary>名前が空のものと上限を超えた分は読んだ時点で落とし、落とした側の壊れた手は検証しない。</summary>
     [Fact]
     public void BlankNamesAndMacrosBeyondTheLimitAreDroppedBeforeTheirStepsAreChecked()
     {
@@ -126,7 +160,6 @@ public sealed class MacroStoreTests
         Assert.Equal(first, File.ReadAllText(LibraryFile(storage)));
     }
 
-    /// <summary>保存先が使えなくても例外にせず、保存できなかったことだけを返す。</summary>
     [Fact]
     public void SavingFailsQuietlyWhenTheStorageFolderIsNotAFolder()
     {
@@ -139,4 +172,78 @@ public sealed class MacroStoreTests
 
         Assert.False(saved);
     }
+
+    [Theory]
+    [InlineData("none", "none")]
+    [InlineData("none", "valid")]
+    [InlineData("none", "broken")]
+    [InlineData("valid", "none")]
+    [InlineData("valid", "valid")]
+    [InlineData("valid", "broken")]
+    [InlineData("broken", "none")]
+    [InlineData("broken", "valid")]
+    [InlineData("broken", "broken")]
+    [InlineData("empty", "valid")]
+    public void EveryLibraryAndBackupCombinationKeepsItsContents(string main, string backup)
+    {
+        using var storage = new TemporaryStorage();
+        var path = LibraryFile(storage);
+        Write(path, main, "main");
+        Write(path + ".bak", backup, "backup");
+
+        var loaded = MacroStore.Load();
+
+        var expected = main switch
+        {
+            "valid" => "main",
+            "empty" => null,
+            _ => backup == "valid" ? "backup" : null,
+        };
+        Assert.Equal(expected, loaded.Macros.SingleOrDefault()?.Name);
+        loaded.Macros.Add(LibraryOf("added").Macros[0]);
+        Assert.True(MacroStore.Save(loaded));
+        var remaining = string.Concat(Directory.EnumerateFiles(storage.Path).Select(File.ReadAllText));
+        Assert.Contains("added", remaining, StringComparison.Ordinal);
+        if (expected is not null)
+        {
+            Assert.Contains(expected, MacroStore.Load().Macros.Select(macro => macro.Name));
+        }
+
+        if (main == "broken")
+        {
+            Assert.Contains("broken-main", remaining, StringComparison.Ordinal);
+        }
+
+        if (backup == "broken")
+        {
+            Assert.Contains("broken-backup", remaining, StringComparison.Ordinal);
+        }
+    }
+
+    private static void Write(string path, string kind, string name)
+    {
+        if (kind == "none")
+        {
+            return;
+        }
+
+        if (kind == "broken")
+        {
+            File.WriteAllText(path, "{ broken-" + name);
+            return;
+        }
+
+        var directory = Path.GetDirectoryName(path)!;
+        var current = LibraryFile(directory);
+        var previous = File.Exists(current) ? File.ReadAllBytes(current) : null;
+        File.Delete(current);
+        Assert.True(MacroStore.Save(kind == "empty" ? new MacroLibrary() : LibraryOf(name)));
+        File.Move(current, path, overwrite: true);
+        if (previous is not null && path != current)
+        {
+            File.WriteAllBytes(current, previous);
+        }
+    }
+
+    private static string LibraryFile(string directory) => Path.Combine(directory, "macros.json");
 }

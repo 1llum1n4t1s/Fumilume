@@ -2,10 +2,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// FolderTreeService の一覧取得を、実ディスクの一時フォルダーで確認する（ディスクを読むことがこのサービスの仕事で、置き換える依存はない）。
-/// Watch は 250 ms のまとめ待ちを伴う実監視で、FolderExplorerIntegrationTests の外部変更の反映が覆う。
-/// </summary>
 public sealed class FolderTreeServiceTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"Fumilume-tree-{Guid.NewGuid():N}");
@@ -32,8 +28,6 @@ public sealed class FolderTreeServiceTests : IDisposable
 
     private Task<FolderTreeListing> ListAsync(bool hideSystem = false)
         => _service.ListAsync(_root, TestContext.Current.CancellationToken, hideSystem);
-
-    // ---- ListAsync ----
 
     [Fact]
     public async Task AnEmptyFolderHasNoEntries()
@@ -139,8 +133,6 @@ public sealed class FolderTreeServiceTests : IDisposable
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.ListAsync(_root, cancelled.Token));
     }
-
-    // ---- ListRootsAsync ----
 
     [Fact]
     public async Task TheRootsIncludeTheDriveOfTheTemporaryFolder()

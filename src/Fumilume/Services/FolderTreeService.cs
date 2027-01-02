@@ -3,23 +3,32 @@ namespace Fumilume.Services;
 public sealed record FolderTreeEntry(string FullPath, string Name, bool IsDirectory, bool IsReparsePoint);
 public sealed record FolderTreeListing(IReadOnlyList<FolderTreeEntry> Entries, string? ErrorMessage);
 
-/// <summary>フォルダー一覧のディスクアクセスを UI スレッドから分離する。</summary>
 public sealed class FolderTreeService
 {
+    private static readonly TimeSpan DefaultWatchQuietPeriod = TimeSpan.FromMilliseconds(250);
+
+    private readonly TimeSpan _watchQuietPeriod;
+
+    public FolderTreeService()
+        : this(DefaultWatchQuietPeriod)
+    {
+    }
+
+    internal FolderTreeService(TimeSpan watchQuietPeriod) => _watchQuietPeriod = watchQuietPeriod;
+
     public Task<string> ValidateFolderAsync(string path, CancellationToken cancellationToken)
         => Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            var resolved = FileNameRules.Resolve(path);
+            if (resolved.UnusableName is { } unusable)
+                throw new IOException(FileNameRules.UnusableNameMessage(unusable));
+            var fullPath = Path.TrimEndingDirectorySeparator(resolved.FullPath);
             if (!Directory.Exists(fullPath))
                 throw new DirectoryNotFoundException("フォルダーが見つからないか、アクセスできません。");
             return fullPath;
         }, cancellationToken);
 
-    /// <summary>
-    /// PC 全体のツリーの根。Windows はドライブ、それ以外はルート（/）。
-    /// 切断されたネットワークドライブで待たないよう、ボリューム名は固定・リムーバブルだけで引く。
-    /// </summary>
     public Task<IReadOnlyList<FolderTreeEntry>> ListRootsAsync(CancellationToken cancellationToken)
         => Task.Run<IReadOnlyList<FolderTreeEntry>>(() =>
         {
@@ -49,10 +58,11 @@ public sealed class FolderTreeService
             return roots;
         }, cancellationToken);
 
-    /// <param name="hideSystem">システム属性の項目（$Recycle.Bin、pagefile.sys など）を除く。</param>
     public Task<FolderTreeListing> ListAsync(string path, CancellationToken cancellationToken, bool hideSystem = false)
         => Task.Run(() =>
         {
+            if (FileNameRules.FindUnusableName(path) is { } unusable)
+                return new FolderTreeListing([], FileNameRules.UnusableNameMessage(unusable));
             var entries = new List<FolderTreeEntry>();
             string? error = null;
             try
@@ -83,7 +93,7 @@ public sealed class FolderTreeService
                 .ThenBy(entry => entry.Name, StringComparer.Ordinal).ToArray(), error);
         }, cancellationToken);
 
-    public IDisposable Watch(string path, Action changed) => new FolderTreeWatch(path, changed);
+    public IDisposable Watch(string path, Action changed) => new FolderTreeWatch(path, changed, _watchQuietPeriod);
 
     internal static bool IsFileSystemError(Exception ex)
         => ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
@@ -94,10 +104,12 @@ public sealed class FolderTreeService
         private readonly object _gate = new();
         private readonly FileSystemWatcher _watcher;
         private readonly Timer _timer;
+        private readonly TimeSpan _quietPeriod;
         private bool _disposed;
 
-        public FolderTreeWatch(string path, Action changed)
+        public FolderTreeWatch(string path, Action changed, TimeSpan quietPeriod)
         {
+            _quietPeriod = quietPeriod;
             _timer = new Timer(_ =>
             {
                 lock (_gate)
@@ -124,7 +136,7 @@ public sealed class FolderTreeService
         {
             lock (_gate)
             {
-                if (!_disposed) _timer.Change(250, Timeout.Infinite);
+                if (!_disposed) _timer.Change(_quietPeriod, Timeout.InfiniteTimeSpan);
             }
         }
 

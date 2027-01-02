@@ -5,29 +5,9 @@
              x:Class="Fumilume.Views.SettingsView"
              x:Name="SettingsRoot"
              x:DataType="vm:SettingsTabViewModel">
-    <!-- 設定タブの中身。DataContext は SettingsTabViewModel で閉じており、
-         $parent[Window] を辿って MainWindowViewModel を掘り返さない
-         （必要なコマンドはタブ側が受け取って公開している）。
-
-         タブの分け方は「その設定が何に効くか」で切っている:
-           表示       … エディタに出るもの（行番号・折り返し・空白・カーソル行・フォント）
-           編集       … 入力したときの振る舞い（インデント）
-           外観       … 見た目そのもの（テーマ・ウィンドウの質感）
-           ファイル   … Fumilume の外（拡張子の関連付け）
-           更新と情報 … 版と更新
-         本文幅は TabControl.settingsnav のテンプレート（MaxWidth 960）で頭打ちにしているので、
-         各タブ側では幅を指定しない。体裁は Styles/SettingsStyles.axaml。
-
-         項目が増えるとタブ分けだけでは辿り着けなくなるため、上の検索欄でカード単位に
-         絞り込める（照合はコードビハインドの SettingsSearch）。新しいカードを足すときは
-         Classes="settingscard" を付けておけば、検索の対象に自動で入る。 -->
     <Border Background="{DynamicResource SettingsPageBg}">
         <Grid Margin="24" RowDefinitions="Auto,*">
 
-            <!-- ===== 設定を名前で探す =====
-                 6 タブ 20 枚のカードを端から開いて回るのが唯一の探し方になっていたので、
-                 見出し・項目名・補足文を通しで照合して、当たったカードだけを残す。
-                 左の 180px は TabControl.settingsnav の見出し列（右の余白 12 を含む）ぶん。 -->
             <Grid Grid.Row="0" ColumnDefinitions="180,*" Margin="0,0,0,14">
                 <Grid Grid.Column="1" MaxWidth="960" ColumnDefinitions="*,Auto"
                       HorizontalAlignment="Stretch">
@@ -45,7 +25,6 @@
 
             <TabControl x:Name="SettingsTabs" Grid.Row="1" Classes="settingsnav">
 
-                <!-- ===== 表示 ===== -->
                 <TabItem>
                     <TabItem.Header>
                         <StackPanel Orientation="Horizontal" Spacing="10">
@@ -78,7 +57,6 @@
                                 </StackPanel>
                             </HeaderedContentControl>
 
-                            <!-- sakura のタイプ別設定『スクリーン』にあたる。sakura と同じく種類ごとに切れる。 -->
                             <HeaderedContentControl Classes="settingscard" Header="記号の表示">
                                 <StackPanel Classes="settingsfields">
                                     <CheckBox Content="半角空白を表示"
@@ -130,7 +108,7 @@
                             <HeaderedContentControl Classes="settingscard" Header="UIフォント">
                                 <StackPanel Spacing="8">
                                     <TextBlock Classes="settingscaption" Margin="0" Text="メニュー・タブ・設定画面" />
-                                    <ComboBox x:Name="UiFontFamilyPicker"
+                                    <ComboBox x:Name="UiFontFamilyPicker" AutomationProperties.Name="UIフォント"
                                               Classes="settingsfield" MinWidth="400" HorizontalAlignment="Left"
                                               IsEditable="True" MaxDropDownHeight="320"
                                               PlaceholderText="Inter"
@@ -162,7 +140,7 @@
                             <HeaderedContentControl Classes="settingscard" Header="エディタフォント">
                                 <StackPanel Spacing="8">
                                     <TextBlock Classes="settingscaption" Margin="0" Text="本文・行番号" />
-                                    <ComboBox x:Name="EditorFontFamilyPicker"
+                                    <ComboBox x:Name="EditorFontFamilyPicker" AutomationProperties.Name="エディタフォント"
                                               Classes="settingsfield" MinWidth="400" HorizontalAlignment="Left"
                                               IsEditable="True" MaxDropDownHeight="320"
                                               PlaceholderText="'Cascadia Code', Consolas, monospace"
@@ -194,7 +172,6 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!-- ===== 編集 ===== -->
                 <TabItem>
                     <TabItem.Header>
                         <StackPanel Orientation="Horizontal" Spacing="10">
@@ -212,6 +189,7 @@
                                 <StackPanel Spacing="8">
                                     <TextBlock Classes="settingscaption" Margin="0" Text="タブ幅（文字数）" />
                                     <ComboBox Classes="settingsfield" MinWidth="140" HorizontalAlignment="Left"
+                                              AutomationProperties.Name="タブ幅（文字数）"
                                               ItemsSource="{Binding IndentationSizeOptions}"
                                               SelectedItem="{Binding Options.IndentationSize, Mode=TwoWay}" />
                                     <CheckBox Content="Tab キーでスペースを入れる" Margin="0,8,0,0"
@@ -256,7 +234,6 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!-- ===== 検索 ===== -->
                 <TabItem>
                     <TabItem.Header>
                         <StackPanel Orientation="Horizontal" Spacing="10">
@@ -293,7 +270,6 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!-- ===== 外観 ===== -->
                 <TabItem>
                     <TabItem.Header>
                         <StackPanel Orientation="Horizontal" Spacing="10">
@@ -310,12 +286,13 @@
                             <HeaderedContentControl Classes="settingscard" Header="テーマ">
                                 <StackPanel Spacing="8">
                                     <ComboBox Classes="settingsfield" MinWidth="240" HorizontalAlignment="Left"
+                                              AutomationProperties.Name="テーマ"
                                               ItemsSource="{Binding ThemeModeOptions}"
                                               DisplayMemberBinding="{Binding DisplayName, x:DataType=vm:ThemeModeOption}"
                                               SelectedValueBinding="{Binding Value, x:DataType=vm:ThemeModeOption}"
                                               SelectedValue="{Binding Options.ThemeMode, Mode=TwoWay}" />
                                     <TextBlock Classes="settingscaption" TextWrapping="Wrap" Margin="0,6,0,0"
-                                               Text="「システムに合わせる」は Windows のライト / ダーク設定に追従します。" />
+                                               Text="「システムに合わせる」は OS のライト / ダーク設定に追従します。" />
                                 </StackPanel>
                             </HeaderedContentControl>
 
@@ -335,7 +312,6 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!-- ===== ファイル ===== -->
                 <TabItem>
                     <TabItem.Header>
                         <StackPanel Orientation="Horizontal" Spacing="10">
@@ -354,7 +330,7 @@
                                     <CheckBox Content="前回開いていたタブを復元する"
                                               IsChecked="{Binding Options.RestoreSession, Mode=TwoWay}" />
                                     <TextBlock Classes="settingscaption" Margin="28,2,0,4" TextWrapping="Wrap"
-                                               Text="ON のときは未保存の内容も引き継ぐので、保存していないタブがあっても確認せずに終了できます。" />
+                                               Text="ON のときは未保存の内容も引き継ぐので、保存していないタブがあっても確認せずに終了できます。OFF のときは、未保存の内容があると OS のログオフやシャットダウンも止めて確認します（強制終了は防げません）。" />
                                     <CheckBox Content="前回のカーソル位置を復元する"
                                               IsChecked="{Binding Options.RestoreCaretPosition, Mode=TwoWay}" />
                                     <CheckBox Content="大きなファイルを開く前に確認する" Margin="0,4,0,0"
@@ -392,7 +368,6 @@
                                         <TextBlock Classes="settingscaption" Margin="0,4,0,10" TextWrapping="Wrap"
                                                    Text="ダブルクリックで Fumilume が開く拡張子を選びます。切り替えるとすぐ反映され、変更は現在のユーザーにだけ適用されます。" />
 
-                                        <!-- 全選択 / 全解除 -->
                                         <StackPanel Margin="0,0,0,12" Orientation="Horizontal" Spacing="8">
                                             <Button Classes="cmd" Content="全選択"
                                                     Command="{Binding SelectAllAssociationsCommand}" />
@@ -400,8 +375,6 @@
                                                     Command="{Binding DeselectAllAssociationsCommand}" />
                                         </StackPanel>
 
-                                        <!-- カード内リスト。行ごとに下線を引き、外周だけを角丸で囲う。
-                                             カードの左右パディング 4 は、行の下線が角丸の縁へ噛まないようにするための逃げ。 -->
                                         <Border Padding="4,0"
                                                 Background="{DynamicResource SettingsCardBg}"
                                                 BorderBrush="{DynamicResource SettingsCardBorder}"
@@ -436,7 +409,6 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!-- ===== 更新と情報 ===== -->
                 <TabItem>
                     <TabItem.Header>
                         <StackPanel Orientation="Horizontal" Spacing="10">

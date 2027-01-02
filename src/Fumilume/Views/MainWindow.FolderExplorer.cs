@@ -11,9 +11,8 @@ namespace Fumilume.Views;
 
 public sealed partial class MainWindow
 {
-    private bool _openingFolderNode;
+    private int _openingFolderNodeCount;
 
-    /// <summary>左ペインを閉じる直前の幅。開き直すときにここへ戻す（閉じている間も設定へ保存する値）。</summary>
     private double _sidePanelOpenWidth = AppSettingsDefaults.SidePanelWidth;
 
     private void InitializeFolderExplorer()
@@ -23,7 +22,6 @@ public sealed partial class MainWindow
             AppSettingsDefaults.MinimumSidePanelWidth,
             AppSettingsDefaults.MaximumSidePanelWidth);
         ApplySidePanelOpen();
-        // 非表示にした後ではフォーカスの有無が分からないので、閉じる直前に控える。
         var focusWasInSidePanel = false;
         _viewModel.SidePanel.PropertyChanging += (_, args) =>
         {
@@ -37,7 +35,6 @@ public sealed partial class MainWindow
             ApplySidePanelOpen();
             if (_viewModel.SidePanel.IsOpen || !focusWasInSidePanel) return;
             focusWasInSidePanel = false;
-            // 本文を出していないタブ（PDF・設定・CSV プレビュー）では、開閉ボタンへ移す。
             if (!_viewModel.IsDocumentSelected || !_editor.TextArea.Focus())
             {
                 this.FindControl<Button>("SidePanelToggleButton")?.Focus();
@@ -49,12 +46,12 @@ public sealed partial class MainWindow
         };
         foreach (var name in new[] { "FolderTree", "ComputerTree" })
         {
-            this.FindControl<TreeView>(name)?.AddHandler(KeyDownEvent,
-                FolderTree_KeyDown, RoutingStrategies.Tunnel);
+            if (this.FindControl<FolderTreeList>(name) is not { } tree) continue;
+            tree.AddHandler(KeyDownEvent, FolderTree_KeyDown, RoutingStrategies.Tunnel);
+            tree.UserSelected += _viewModel.KeepTreeSelection;
         }
     }
 
-    /// <summary>左ペインは 1 面だけを全高で使うので、残すのは幅の上限だけ。</summary>
     private void ApplySidebarLayout()
     {
         if (!_viewModel.SidePanel.IsOpen)
@@ -64,8 +61,6 @@ public sealed partial class MainWindow
         }
 
         var windowWidth = Bounds.Width > 0 ? Bounds.Width : Width;
-        // 本文列520px、幅分割線4px、右端余白6pxを残す。狭い窓では上限だけを下げ、
-        // 列の Width（利用者が決めた幅）は変えないので、窓を広げれば元の幅へ戻る。
         _sidePanelColumn.MaxWidth = Math.Clamp(
             windowWidth - 530, NarrowSidePanelWidth, AppSettingsDefaults.MaximumSidePanelWidth);
     }
@@ -102,7 +97,6 @@ public sealed partial class MainWindow
             return;
         }
 
-        // ActualWidth は狭い窓の上限で縮むので、利用者が決めた Width を控える。
         if (_sidePanelColumn.Width.Value > 0)
         {
             _sidePanelOpenWidth = Math.Clamp(
@@ -122,8 +116,7 @@ public sealed partial class MainWindow
             || !args.GetCurrentPoint(this).Properties.IsLeftButtonPressed
             || node.IsPlaceholder) return;
         args.Handled = true;
-        _viewModel.SelectedTreeNode = node;
-        control.FindAncestorOfType<TreeViewItem>()?.Focus();
+        control.FindAncestorOfType<FolderTreeList>()?.Select(node, NavigationMethod.Pointer);
         if (node.IsDirectory && args.ClickCount > 1) return;
         await OpenFolderNodeFromViewAsync(node, args.ClickCount > 1);
     }
@@ -132,19 +125,20 @@ public sealed partial class MainWindow
     {
         if (args.Key != Key.Enter || _viewModel.SelectedTreeNode is not { } node) return;
         args.Handled = true;
+        (sender as FolderTreeList)?.ShowSelection();
         await OpenFolderNodeFromViewAsync(node, permanent: true);
     }
 
     private async Task OpenFolderNodeFromViewAsync(FolderTreeNode node, bool permanent)
     {
-        _openingFolderNode = true;
+        _openingFolderNodeCount++;
         try
         {
             await _viewModel.OpenFolderNodeAsync(node, permanent);
         }
         finally
         {
-            _openingFolderNode = false;
+            _openingFolderNodeCount--;
         }
         if (permanent && !node.IsDirectory && _viewModel.IsDocumentSelected) _editor.TextArea.Focus();
     }

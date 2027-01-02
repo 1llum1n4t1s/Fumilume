@@ -28,7 +28,6 @@ internal static class Program
         {
             StartupArgs = args;
             log.InfoFormat("Fumilume を起動します。引数: {0} 件", args.Length);
-            // 保存を取り消したダウンロード済み更新も、次回起動で保存確認を迂回しない。
             var velopack = VelopackApp.Build().SetAutoApplyOnStartup(false);
 #if WINDOWS
             velopack
@@ -77,13 +76,12 @@ internal static class Program
     internal static void CleanupBeforeUninstall(Func<bool>? disassociateAllFileTypes = null)
         => _ = (disassociateAllFileTypes ?? FileAssociationService.DisassociateAllFileTypes)();
 
-    /// <summary>後続プロセスの作業フォルダーを基準に解決し、既存プロセスへ曖昧な相対パスを渡さない。</summary>
     internal static string[] NormalizeForwardedArguments(IEnumerable<string> arguments)
         => arguments.Select(argument =>
         {
             try
             {
-                return Path.GetFullPath(argument);
+                return FileNameRules.Resolve(argument).FullPath;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
@@ -91,7 +89,6 @@ internal static class Program
             }
         }).ToArray();
 
-    /// <summary>後続起動の転送失敗を無言で捨てず、利用者へ再実行が必要だと知らせる。</summary>
     internal static void ForwardArgumentsOrReport(
         SingleInstanceCoordinator singleInstance,
         IEnumerable<string> arguments,
@@ -109,7 +106,8 @@ internal static class Program
         }
 
         const string message = "既に起動している Fumilume へファイルを渡せませんでした。"
-            + "少し待ってから、もう一度ファイルを開いてください。";
+            + "少し待ってから、もう一度ファイルを開いてください。"
+            + "起動中の Fumilume と権限が違う（片方だけ管理者として起動している）ことが原因の場合もあります。";
         (reportFailure ?? StartupErrorReporter.Show)(message);
     }
 

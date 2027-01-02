@@ -7,20 +7,10 @@ using Fumilume.Services;
 
 namespace Fumilume.ViewModels;
 
-/// <summary>
-/// 設定タブ。文書と同じ横タブ列へ並ぶが、ファイルの実体を持たない。
-///
-/// 設定画面から呼びたいコマンド（更新確認）と、失敗をユーザーへ伝える手段は
-/// <see cref="MainWindowViewModel"/> から受け取って公開する。ビュー側で <c>$parent[Window]</c> を
-/// 辿らせないための持ち回しで、SettingsView の DataContext はこのタブだけで閉じる。
-///
-/// 関連付けは別ウィンドウを出さず、この画面のトグルを動かした時点でレジストリへ反映する。
-/// </summary>
 public sealed partial class SettingsTabViewModel : WorkspaceTabViewModel
 {
     private readonly Func<string, string, Task> _showErrorAsync;
 
-    /// <summary>一括切り替え中に 1 項目ずつ書き込まないための門。</summary>
     private bool _suppressAssociationApply;
 
     public SettingsTabViewModel(
@@ -34,7 +24,6 @@ public sealed partial class SettingsTabViewModel : WorkspaceTabViewModel
         CheckForUpdatesCommand = checkForUpdatesCommand;
         _showErrorAsync = showErrorAsync;
 
-        // 選択肢に現在値が無いとコンボボックスが空欄になるため、手書き編集された値もその場で足す。
         int[] presets = [2, 4, 8];
         IndentationSizeOptions = presets.Contains(options.IndentationSize)
             ? presets
@@ -59,7 +48,6 @@ public sealed partial class SettingsTabViewModel : WorkspaceTabViewModel
 
     public ICommand CheckForUpdatesCommand { get; }
 
-    /// <summary>関連付けの一覧。トグルを動かすとその場でレジストリへ反映する。</summary>
     public ObservableCollection<FileAssociationItemViewModel> Associations { get; }
 
     public bool IsFileAssociationAvailable => OperatingSystem.IsWindows();
@@ -70,7 +58,6 @@ public sealed partial class SettingsTabViewModel : WorkspaceTabViewModel
 
     public override bool IsSettingsTab => true;
 
-    /// <summary>テーマ選択の選択肢（表示名と保存値の対）。</summary>
     public IReadOnlyList<ThemeModeOption> ThemeModeOptions { get; } =
     [
         new("システムに合わせる", "System"),
@@ -78,7 +65,6 @@ public sealed partial class SettingsTabViewModel : WorkspaceTabViewModel
         new("ダーク", "Dark"),
     ];
 
-    /// <summary>インデント幅の選択肢。</summary>
     public IReadOnlyList<int> IndentationSizeOptions { get; }
 
     public string AppVersion => Version;
@@ -89,7 +75,6 @@ public sealed partial class SettingsTabViewModel : WorkspaceTabViewModel
     [RelayCommand]
     private void DeselectAllAssociations() => SetAllAssociations(false);
 
-    /// <summary>一括切り替え。項目ごとに書き込むとレジストリ往復が拡張子の数だけ走るので、1 回にまとめる。</summary>
     private void SetAllAssociations(bool isAssociated)
     {
         if (!IsFileAssociationAvailable)
@@ -107,7 +92,6 @@ public sealed partial class SettingsTabViewModel : WorkspaceTabViewModel
         ApplyAssociations();
     }
 
-    /// <summary>レジストリの現在値をトグルへ映す。</summary>
     private void LoadAssociationStatus()
     {
         var status = FileAssociationService.GetCurrentAssociationStatus();
@@ -143,7 +127,6 @@ public sealed partial class SettingsTabViewModel : WorkspaceTabViewModel
             return;
         }
 
-        // 失敗した拡張子はレジストリが変わっていないので、トグルを実際の状態へ戻してから知らせる。
         LoadAssociationStatus();
         _ = _showErrorAsync(
             "ファイルの関連付けを変更できません",
@@ -164,13 +147,9 @@ public sealed partial class SettingsTabViewModel : WorkspaceTabViewModel
             return assembly.GetName().Version?.ToString(3) ?? "不明";
         }
 
-        // "1.0.0+abcdef" のビルドメタデータは利用者に意味が無いので落とす。
         var plus = informational.IndexOf('+');
         return plus < 0 ? informational : informational[..plus];
     }
 }
 
-/// <summary>テーマ選択の 1 項目。</summary>
-/// <param name="DisplayName">画面に出す名前。</param>
-/// <param name="Value">settings.json へ保存する値。</param>
 public sealed record ThemeModeOption(string DisplayName, string Value);

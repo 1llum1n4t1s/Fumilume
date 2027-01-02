@@ -2,7 +2,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-/// <summary>ManagedFileTransfer.Transfer（macOS のコピー・移動）。一時フォルダで実際のファイルを使う。</summary>
 public sealed class ManagedFileTransferTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "fumilume-transfer-" + Guid.NewGuid().ToString("N"));
@@ -68,7 +67,7 @@ public sealed class ManagedFileTransferTests : IDisposable
         var result = ManagedFileTransfer.Transfer([folder], Path.Combine(_root, "dst"), move: true, renameOnCollision: false);
 
         Assert.True(result.IsSuccess);
-        Assert.Equal(new ShellTransfer(folder, Path.Combine(_root, "dst", "dir")), Assert.Single(result.Completed));
+        Assert.Equal(new ShellTransfer(folder, Path.Combine(_root, "dst", "dir"), MovedWhole: true), Assert.Single(result.Completed));
         Assert.False(Directory.Exists(folder));
         Assert.Equal("body", File.ReadAllText(Path.Combine(_root, "dst", "dir", "inner", "file.txt")));
     }
@@ -168,7 +167,7 @@ public sealed class ManagedFileTransferTests : IDisposable
         var result = ManagedFileTransfer.Transfer([source], destination, move: true, renameOnCollision: false);
 
         Assert.True(result.IsSuccess);
-        Assert.Equal(new ShellTransfer(source, Path.Combine(destination, "a.txt")), Assert.Single(result.Completed));
+        Assert.Equal(new ShellTransfer(source, Path.Combine(destination, "a.txt"), MovedWhole: true), Assert.Single(result.Completed));
         Assert.False(File.Exists(source));
         Assert.Equal("body", File.ReadAllText(Path.Combine(destination, "a.txt")));
     }
@@ -183,7 +182,7 @@ public sealed class ManagedFileTransferTests : IDisposable
             [source], Path.Combine(_root, "dst"), move: true, renameOnCollision: true);
 
         var renamed = Path.Combine(_root, "dst", "a のコピー.txt");
-        Assert.Equal(new ShellTransfer(source, renamed), Assert.Single(result.Completed));
+        Assert.Equal(new ShellTransfer(source, renamed, MovedWhole: true), Assert.Single(result.Completed));
         Assert.Equal("new", File.ReadAllText(renamed));
         Assert.Equal("old", File.ReadAllText(Path.Combine(_root, "dst", "a.txt")));
         Assert.False(File.Exists(source));
@@ -196,7 +195,7 @@ public sealed class ManagedFileTransferTests : IDisposable
 
         var result = ManagedFileTransfer.Transfer([source], _root, move: true, renameOnCollision: true);
 
-        Assert.Equal(new ShellTransfer(source, source), Assert.Single(result.Completed));
+        Assert.Equal(new ShellTransfer(source, source, MovedWhole: true), Assert.Single(result.Completed));
         Assert.Equal("body", File.ReadAllText(source));
     }
 
@@ -208,7 +207,7 @@ public sealed class ManagedFileTransferTests : IDisposable
         var result = ManagedFileTransfer.Transfer(
             [source], _root + Path.DirectorySeparatorChar, move: true, renameOnCollision: true);
 
-        Assert.Equal(new ShellTransfer(source, source), Assert.Single(result.Completed));
+        Assert.Equal(new ShellTransfer(source, source, MovedWhole: true), Assert.Single(result.Completed));
     }
 
     [Fact]
@@ -227,7 +226,7 @@ public sealed class ManagedFileTransferTests : IDisposable
         Assert.Equal(
             "1 件が失敗しました。「dir」: コピーは完了しましたが、元のフォルダを削除できませんでした。locked",
             result.ErrorMessage);
-        Assert.Equal(new ShellTransfer(folder, Path.Combine(destination, "dir")), Assert.Single(result.Completed));
+        Assert.Equal(new ShellTransfer(folder, Path.Combine(destination, "dir"), MovedWhole: true), Assert.Single(result.Completed));
         Assert.Equal("body", File.ReadAllText(Path.Combine(destination, "dir", "inner", "file.txt")));
         Assert.True(File.Exists(Path.Combine(folder, "inner", "file.txt")));
     }
@@ -249,6 +248,93 @@ public sealed class ManagedFileTransferTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(destination, "dir")));
         Assert.True(File.Exists(locked));
         Assert.True(File.Exists(Path.Combine(folder, "other.txt")));
+    }
+
+    [Fact]
+    public void MovingAFolderLinkMovesOnlyTheLink()
+    {
+        var real = Make("real/file.txt", "body");
+        var link = Path.Combine(_root, "link");
+        var destination = Directory.CreateDirectory(Path.Combine(_root, "dst")).FullName;
+        var moved = Path.Combine(destination, "link");
+        try
+        {
+            TestLinks.CreateDirectoryLink(link, Path.GetDirectoryName(real)!);
+
+            var result = ManagedFileTransfer.Transfer([link], destination, move: true, renameOnCollision: false);
+
+            Assert.True(result.IsSuccess, result.ErrorMessage);
+            Assert.False(Directory.Exists(link));
+            Assert.True((File.GetAttributes(moved) & FileAttributes.ReparsePoint) != 0);
+            Assert.Equal("body", File.ReadAllText(real));
+        }
+        finally
+        {
+            foreach (var path in new[] { link, moved })
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path);
+                }
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MovingAFileLinkRecreatesTheLinkAndKeepsTheTarget(bool targetExists)
+    {
+        var target = Path.Combine(_root, "target.txt");
+        if (targetExists)
+        {
+            File.WriteAllText(target, "body");
+        }
+
+        var link = Path.Combine(_root, "link.txt");
+        Assert.SkipUnless(TestLinks.TryCreateFileLink(link, target), "ファイルのシンボリックリンクを作る権限が無い。");
+        var destination = Directory.CreateDirectory(Path.Combine(_root, "dst")).FullName;
+        var moved = Path.Combine(destination, "link.txt");
+        try
+        {
+            var result = ManagedFileTransfer.Transfer([link], destination, move: true, renameOnCollision: false);
+
+            Assert.True(result.IsSuccess, result.ErrorMessage);
+            Assert.Null(new FileInfo(link).LinkTarget);
+            Assert.False(File.Exists(link));
+            Assert.Equal(target, new FileInfo(moved).LinkTarget);
+            Assert.Equal(targetExists, File.Exists(target));
+        }
+        finally
+        {
+            File.Delete(moved);
+            File.Delete(link);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ADestinationThatLeadsBackInsideTheSourceIsRefusedBeforeAnythingIsCopied(bool move)
+    {
+        var folder = Make(Path.Combine("src", "dir"), content: null);
+        var inner = Make("src/dir/inner", content: null);
+        Make("src/dir/file.txt", "body");
+        var link = Path.Combine(_root, "into");
+        TestLinks.CreateDirectoryLink(link, inner);
+        try
+        {
+            var result = ManagedFileTransfer.Transfer([folder], link, move, renameOnCollision: false);
+
+            Assert.False(result.IsSuccess);
+            Assert.Contains("自分自身", result.ErrorMessage);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(inner));
+            Assert.Equal("body", File.ReadAllText(Path.Combine(folder, "file.txt")));
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
     }
 
     [Fact]

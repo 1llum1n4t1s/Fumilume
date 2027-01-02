@@ -10,15 +10,15 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
 {
     private bool _isLoading;
     private bool _isMissingOnDisk;
-    private string? _savedText = string.Empty;
     private DocumentEncoding _savedEncoding = DocumentEncoding.Utf8;
     private string _savedNewLine = Environment.NewLine;
-    // 保存中に編集された場合だけ、正規化前の編集本文へ戻る位置を探す。
-    private string? _pendingSavedEditorText;
+    private string? _diskHash;
+    private DiskStamp? _baselineStamp;
+    private TextDocumentContent? _originalContent;
+    private bool _conflictsWithDisk;
     private string? _csvPreviewSource;
     private CsvDocument? _csvPreview;
 
-    /// <summary>前回終了時の未保存内容から復元した文書か（保存するまで未保存のまま扱う）。</summary>
     private bool _restoredUnsaved;
 
     public DocumentViewModel(string untitledName, Func<WorkspaceTabViewModel, Task> closeAsync)
@@ -28,11 +28,19 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
         EditorDocument.TextChanged += OnEditorDocumentTextChanged;
         EditorDocument.UpdateFinished += OnEditorDocumentUpdateFinished;
         EditorDocument.UndoStack.PropertyChanged += OnUndoStackPropertyChanged;
-        EditorDocument.UndoStack.MarkAsOriginalFile();
+        EditorDocument.Changed += OnEditorDocumentChangedForBaseline;
+        SetBaselineMatching(string.Empty);
+        _bookmarks = new DocumentBookmarks(EditorDocument);
+        EditorDocument.Changing += RememberTop;
+        EditorDocument.Changed += CarryPlaces;
         UpdateTextStatistics();
     }
 
     public string UntitledName { get; }
+
+    internal bool IsMissingOnDisk => _isMissingOnDisk;
+
+    internal bool ConflictsWithDisk => _conflictsWithDisk;
 
     public override string TabTitle => DisplayTitle;
 
@@ -114,12 +122,6 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
     private string _markdownPreviewSnapshot = string.Empty;
     private string _csvPreviewSnapshot = string.Empty;
 
-    /// <summary>
-    /// Markdown プレビューへ渡す本文。プレビューを開いている間だけ全文を組み立てて返し、閉じている間は
-    /// 最後に表示した本文をそのまま返す。全文を組み立てる <see cref="Text"/> を、非表示のプレビューが
-    /// 打鍵ごとに読まないための入口。閉じて開き直しても同じ値なら、プレビューの再描画も表示状態の
-    /// 巻き戻りも起きない。
-    /// </summary>
     public string MarkdownPreviewText
     {
         get
@@ -133,7 +135,6 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
         }
     }
 
-    /// <summary>CSV プレビューへ渡す本文。<see cref="MarkdownPreviewText"/> と同じく表示中だけ全文を読む。</summary>
     public string CsvPreviewText
     {
         get
@@ -217,24 +218,50 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
     }
 
     public TextDocumentContent CreateSaveContent()
-        => new(Text, Encoding, NewLine);
+    {
+        var content = new TextDocumentContent(Text, Encoding, NewLine);
+        return _originalContent is { } original
+            && original.Encoding == content.Encoding
+            && original.NewLine == content.NewLine
+            && string.Equals(original.Text, content.Text, StringComparison.Ordinal)
+                ? content with { OriginalBytes = original.OriginalBytes }
+                : content;
+    }
 
     public void Load(string path, TextDocumentContent content)
     {
+        LoadStarting?.Invoke(this, EventArgs.Empty);
+        var reloading = FilePath is { } current && FileNameRules.ArePathsEqual(current, path);
         _isLoading = true;
         try
         {
-            FilePath = Path.GetFullPath(path);
+            var before = RewindShrunk(path);
+            var reloadedMarks = CaptureMarksForReload(path);
+            FilePath = path;
             Encoding = content.Encoding;
             NewLine = content.NewLine;
             _savedEncoding = Encoding;
             _savedNewLine = NewLine;
-            _savedText = content.Text;
+            _baselineNeedsNormalizing = false;
+            _diskHash = content.DiskHash;
+            _baselineStamp = content.DiskStamp;
+            _originalContent = content.OriginalBytes is null ? null : content;
+            _conflictsWithDisk = false;
             RestoredDiskStamp = null;
-            Text = content.Text;
-            CaretIndex = 0;
+            if (!reloading)
+            {
+                Text = content.Text;
+                (SelectionStart, SelectionLength) = (0, 0);
+                CaretIndex = 0;
+            }
+            else
+            {
+                before = ReloadText(content.Text, before);
+            }
+
+            reloadedMarks?.Invoke();
+            KeepShrunk(before);
             _restoredUnsaved = false;
-            _pendingSavedEditorText = null;
             _isMissingOnDisk = false;
             IsModified = false;
         }
@@ -242,23 +269,18 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
         {
             _isLoading = false;
             EditorDocument.UndoStack.ClearAll();
-            EditorDocument.UndoStack.MarkAsOriginalFile();
+            SetBaselineMatching(content.Text);
             UpdateTextStatistics();
         }
     }
 
-    /// <summary>
-    /// 前回終了時の未保存の内容を、ディスクを読まずに復元する。
-    ///
-    /// 復元直後は Undo 履歴が空なので「Undo し切ったから保存済みへ戻る」とは言えない。
-    /// <see cref="_restoredUnsaved"/> を立てて、保存するまで未保存のままにしておく。
-    /// </summary>
     public void RestoreUnsaved(string? path, TextDocumentContent content)
     {
+        LoadStarting?.Invoke(this, EventArgs.Empty);
         _isLoading = true;
         try
         {
-            FilePath = path is null ? null : Path.GetFullPath(path);
+            FilePath = path;
             Encoding = content.Encoding;
             NewLine = content.NewLine;
             Text = content.Text;
@@ -269,9 +291,12 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
             _isLoading = false;
             EditorDocument.UndoStack.ClearAll();
             UpdateTextStatistics();
-            _savedText = null;
+            _diskHash = null;
+            _baselineStamp = null;
+            _originalContent = null;
+            _conflictsWithDisk = false;
             RestoredDiskStamp = null;
-            _pendingSavedEditorText = null;
+            ForgetBaseline();
             _restoredUnsaved = true;
             IsModified = true;
         }
@@ -280,83 +305,128 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
     public void MarkSaved(string path)
         => MarkSaved(path, CreateSaveContent(), EditorDocument.Version);
 
-    /// <summary>実際に書き込んだスナップショットだけを保存基準にし、保存待ちの追加入力は未保存として残す。</summary>
     internal void MarkSaved(string path, TextDocumentContent savedContent, object savedVersion)
     {
         var textUnchangedDuringSave = ReferenceEquals(EditorDocument.Version, savedVersion);
-        FilePath = Path.GetFullPath(path);
+        FilePath = path;
         _savedEncoding = savedContent.Encoding;
         _savedNewLine = savedContent.NewLine;
-        _savedText = DocumentFileService.NormalizeNewLines(savedContent.Text, savedContent.NewLine);
+        _baselineNeedsNormalizing = true;
+        _diskHash = savedContent.DiskHash;
+        _baselineStamp = savedContent.DiskStamp;
+        _originalContent = savedContent.OriginalBytes is null ? null : savedContent;
+        _conflictsWithDisk = false;
         RestoredDiskStamp = null;
         _isMissingOnDisk = false;
         _restoredUnsaved = false;
-        _pendingSavedEditorText = textUnchangedDuringSave ? null : savedContent.Text;
         if (textUnchangedDuringSave)
         {
-            EditorDocument.UndoStack.MarkAsOriginalFile();
+            SetBaselineMatching(savedContent.Text);
         }
         else
         {
-            TryRestoreSavedEditorBaseline();
+            SetBaseline(savedContent.Text);
         }
 
         UpdateModifiedState();
     }
 
-    /// <summary>監視通知が自分自身の保存に由来する場合、ディスク内容は保存時の基準値と一致する。</summary>
-    internal bool HasSavedContentBaseline => _savedText is not null;
+    internal bool HasSavedContentBaseline => _baseline is not null;
 
-    /// <summary>
-    /// セッション復元時に控えられていた、保存先ファイルの前回終了時点の状態。保存基準がまだ無い間だけ持ち、
-    /// 初回の監視通知で現在のディスクと比べて、閉じている間の外部更新を見分ける。null なら比べない。
-    /// </summary>
     internal DiskStamp? RestoredDiskStamp { get; private set; }
 
-    internal void SetRestoredDiskStamp(DiskStamp? stamp)
-        => RestoredDiskStamp = _savedText is null ? stamp : null;
+    internal void SetRestoredDiskStamp(DiskStamp? stamp, string? diskHash = null)
+    {
+        if (_baseline is null)
+        {
+            RestoredDiskStamp = _baselineStamp = stamp;
+            _diskHash = diskHash;
+        }
+    }
 
-    /// <summary>セッションへ控えるディスク側の状態。復元後まだ照合していなければ控えた値をそのまま引き継ぐ。</summary>
     internal DiskStamp? CaptureDiskStamp()
-        => !IsModified || FilePath is null
-            ? null
-            : RestoredDiskStamp ?? DiskStamp.TryRead(FilePath);
+        => FilePath is null ? null : _baselineStamp;
+
+    internal string? CaptureDiskHash()
+        => FilePath is null ? null : _diskHash;
+
+    internal DocumentEncoding DiskEncoding => _baseline is null ? Encoding : _savedEncoding;
+
+    internal bool ChangedSinceRestore(TextDocumentContent content)
+        => _diskHash is not null && content.DiskHash is not null
+            ? !MatchesDiskBytes(content)
+            : RestoredDiskStamp is { } recorded
+                && content.DiskStamp is { } current
+                && recorded != current
+                && recorded != content.LinkStamp;
+
+    internal Task<bool> DiffersFromDiskAsync(IDocumentFileService files)
+        => FilePath is { } path
+            ? files.DiskDiffersAsync(path, _diskHash, _baselineStamp)
+            : Task.FromResult(false);
+
+    internal DiskStamp? RefusedDiskStamp { get; private set; }
+
+    internal void MarkConflictingWithDisk(DiskStamp? refused = null)
+    {
+        RefusedDiskStamp = refused;
+        _conflictsWithDisk = true;
+        UpdateModifiedState();
+    }
 
     internal bool MatchesSavedContent(TextDocumentContent content)
-        => _savedText is not null
+        => _baseline is not null
             && content.Encoding == _savedEncoding
-            && string.Equals(content.Text, _savedText, StringComparison.Ordinal);
+            && string.Equals(content.Text,
+                _baselineNeedsNormalizing ? DocumentFileService.NormalizeNewLines(_baseline, _savedNewLine) : _baseline,
+                StringComparison.Ordinal);
 
-    /// <summary>
-    /// ファイルの改名・移動に合わせて保存先のパスだけを付け替える。本文・未保存状態・保存基準・Undo・
-    /// <see cref="RestoredDiskStamp"/>・ディスク消失の状態は変えない（読み直しや保存とは別の経路）。
-    /// 表示名などの派生プロパティは <see cref="FilePath"/> の変更通知で更新され、外部変更の監視先も追随する。
-    /// </summary>
-    internal void Relocate(string newPath) => FilePath = Path.GetFullPath(newPath);
+    internal bool MatchesDiskBytes(TextDocumentContent content)
+        => _diskHash is not null && string.Equals(content.DiskHash, _diskHash, StringComparison.Ordinal);
 
-    /// <summary>外部削除後の本文を、閉じる確認とセッション保存の対象として保持する。</summary>
+    internal void Relocate(string newPath) => FilePath = newPath;
+
     internal void MarkMissingOnDisk()
     {
         _isMissingOnDisk = true;
         IsModified = true;
     }
 
-    /// <summary>保存時の内容が再び存在すると確認できたら、ディスク消失状態だけを解消する。</summary>
-    internal void MarkSavedContentPresent()
+    internal void MarkSavedContentPresent(TextDocumentContent content)
     {
+        _diskHash = content.DiskHash ?? _diskHash;
+        _baselineStamp = content.DiskStamp ?? _baselineStamp;
+        _originalContent = content.OriginalBytes is null ? null : content;
+        _conflictsWithDisk &= !MatchesSavedContent(content);
         _isMissingOnDisk = false;
         UpdateModifiedState();
     }
 
-    /// <summary>未保存セッションでは本文を変えず、現在のディスク内容だけを今後の比較基準にする。</summary>
     internal void RememberSavedContentBaseline(TextDocumentContent content)
     {
-        _savedText = content.Text;
+        _baselineNeedsNormalizing = false;
+        SetBaseline(content.Text);
         _savedEncoding = content.Encoding;
         _savedNewLine = content.NewLine;
+        _diskHash = content.DiskHash;
+        _baselineStamp = content.DiskStamp;
+        _originalContent = content.OriginalBytes is null ? null : content;
         RestoredDiskStamp = null;
         _isMissingOnDisk = false;
         UpdateModifiedState();
+    }
+
+    internal void KeepOverDiskContent(TextDocumentContent content)
+    {
+        if (!HasSavedContentBaseline)
+        {
+            RememberSavedContentBaseline(content);
+        }
+
+        _diskHash = content.DiskHash ?? _diskHash;
+        _baselineStamp = content.DiskStamp ?? _baselineStamp;
+        _isMissingOnDisk = false;
+        MarkConflictingWithDisk();
     }
 
     public void TogglePreview()
@@ -371,10 +441,6 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
         }
     }
 
-    /// <summary>
-    /// CSV プレビューで確定したセル値を、表示時の本文が変わっていない場合だけ元テキストへ反映する。
-    /// 区切りと行末を保つため、CSV 全体を作り直さず対象フィールドの範囲だけを置き換える。
-    /// </summary>
     public bool TryUpdateCsvCell(
         string expectedSource,
         int rowIndex,
@@ -415,20 +481,24 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
 
         var ranges = csv.CellSourceRanges[rowIndex];
         var replacement = CsvTableEditingService.EncodeCsvField(normalizedValue);
+        CsvSourceEdit edit;
         if (columnIndex < ranges.Count)
         {
             var range = ranges[columnIndex];
-            EditorDocument.Replace(range.Offset, range.Length, replacement);
+            edit = new CsvSourceEdit(range.Offset, range.Length, replacement);
         }
         else
         {
-            // 不揃い行の欠落セルは、この行の最後のフィールドの直後に補完する。
             var last = ranges[^1];
-            EditorDocument.Insert(last.Offset + last.Length,
+            edit = new CsvSourceEdit(last.Offset + last.Length, 0,
                 new string(',', columnIndex - ranges.Count + 1) + replacement);
         }
 
-        return true;
+        var editedSource = string.Concat(
+            expectedSource.AsSpan(0, edit.Offset),
+            edit.Replacement,
+            expectedSource.AsSpan(edit.Offset + edit.Length));
+        return ApplyCsvSourceEdits(expectedSource, editedSource, [edit], null);
     }
 
     internal bool TryGetCsvPreview(string source, out CsvDocument parsed)
@@ -506,42 +576,27 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
         UpdateTextStatistics();
         OnPropertyChanged(nameof(LineColumnText));
         OnPropertyChanged(nameof(CurrentLine));
-        if (!_isLoading)
-        {
-            IsModified = true;
-        }
     }
 
     private void OnEditorDocumentUpdateFinished(object? sender, EventArgs args)
     {
-        if (!_isLoading && _pendingSavedEditorText is not null)
+        if (!_isLoading)
         {
-            // Undo の位置が確定した後で印を移し、履歴の単位は変更しない。
-            TryRestoreSavedEditorBaseline();
-        }
-    }
-
-    private void TryRestoreSavedEditorBaseline()
-    {
-        if (_pendingSavedEditorText is { } savedEditorText
-            && EditorDocument.TextLength == savedEditorText.Length
-            && string.Equals(Text, savedEditorText, StringComparison.Ordinal))
-        {
-            _pendingSavedEditorText = null;
-            EditorDocument.UndoStack.MarkAsOriginalFile();
+            CompareWithBaseline();
             UpdateModifiedState();
         }
     }
 
     partial void OnCaretIndexChanged(int value)
     {
+        ForgetKeptRectangle();
         OnPropertyChanged(nameof(LineColumnText));
         OnPropertyChanged(nameof(CurrentLine));
     }
 
     private void OnUndoStackPropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName is nameof(UndoStack.CanUndo) or nameof(UndoStack.IsOriginalFile))
+        if (args.PropertyName == nameof(UndoStack.CanUndo))
         {
             OnPropertyChanged(nameof(CanUndo));
         }
@@ -550,25 +605,16 @@ public sealed partial class DocumentViewModel : WorkspaceTabViewModel
         {
             OnPropertyChanged(nameof(CanRedo));
         }
-
-        if (!_isLoading && args.PropertyName == nameof(UndoStack.IsOriginalFile))
-        {
-            UpdateModifiedState();
-        }
     }
 
     private void UpdateModifiedState()
-        => IsModified = _restoredUnsaved || _isMissingOnDisk || _pendingSavedEditorText is not null
-            || !EditorDocument.UndoStack.IsOriginalFile
+        => IsModified = _restoredUnsaved || _conflictsWithDisk || _isMissingOnDisk
+            || !_textMatchesBaseline
             || Encoding != _savedEncoding || NewLine != _savedNewLine;
 
     private void UpdateTextStatistics()
     {
-        // Text は AvaloniaEdit が全文を新しい文字列へ組み立てるため、打鍵ごとに読むと
-        // 文書の長さに比例した複製が走る。文字数（UTF-16 の長さ）は TextLength で同じ値を得る。
         CharacterCount = EditorDocument.TextLength;
-        // AvaloniaEdit は LF / CRLF / CR のどれも改行として扱う。文字だけを数えると
-        // 古い Mac 形式（CR）の文書で、表示中の行数とステータスバーが食い違う。
         LineCount = EditorDocument.LineCount;
     }
 }

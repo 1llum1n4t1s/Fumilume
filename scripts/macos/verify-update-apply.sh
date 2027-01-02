@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Velopack 1.2.161 の UpdateMac apply で実 .app を同版パッケージに置換する。
-# 検出対象: CLI 不整合、誤った適用先、置換失敗、署名破損、再起動失敗、正常終了失敗。
 if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 ]]; then
   echo "更新適用の検証には Apple Silicon macOS が必要です。" >&2
   exit 1
@@ -41,7 +39,6 @@ cleanup() {
   if [[ -n "$updater_pid" ]] && kill -0 "$updater_pid" 2>/dev/null; then
     kill "$updater_pid" 2>/dev/null || true
   fi
-  # 失敗時も今回のコピーから起動したアプリだけを止める。
   if [[ -z "$native_pid" ]]; then
     native_pid="$(pgrep -x Fumilume || true)"
   fi
@@ -77,7 +74,6 @@ for option in rootDir packageDir log silent; do
 done
 grep -q -- '--package' "$record_dir/apply-help.txt"
 grep -q -- '--norestart' "$record_dir/apply-help.txt"
-# 更新前後が同版であることをパッケージと実 .app のメタデータで照合する。
 version="$(python3 - "$root" "$package" <<'PY'
 import pathlib, plistlib, sys, zipfile, xml.etree.ElementTree as ET
 root, package = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
@@ -110,8 +106,6 @@ else
   printf '/Applications/Fumilume.app is not installed at verification time.\n' > "$record_dir/installed-owner-mode.txt"
 fi
 stage=apply
-# --norestart を省略し、UpdateMac 自身の open による再起動を検証する。
-# HOME は updater と子プロセスへ渡し、アプリのログも専用 HOME にあることを必須にする。
 env HOME="$home_dir" "$updater" --rootDir "$root" --packageDir "$package_dir" \
   --log "$record_dir/update.log" --silent --verbose apply --package "$package" \
   > "$record_dir/updater-stdout.log" 2> "$record_dir/updater-stderr.log" &
@@ -165,7 +159,6 @@ on run arguments
   try
     tell application (item 1 of arguments) to quit
   on error messageText number errorNumber
-    -- 非同期の保存中は終了要求が一旦キャンセルされる。後段で実際の終了と保存を検証する。
     if errorNumber is not -128 then error messageText number errorNumber
   end try
 end run
@@ -198,7 +191,6 @@ if [[ "${CI:-}" == true && -d /Applications/Fumilume.app ]]; then
   cp "$installed_root/Contents/Resources/sq.version" "$record_dir/installed-sq.version.before.xml"
   cmp "$record_dir/sq.version.before.xml" "$record_dir/installed-sq.version.before.xml"
   codesign --verify --deep --strict "$installed_root" 2> "$record_dir/installed-codesign-before.log"
-  # CI の使い捨て VM だけで管理者として適用する。認証ダイアログは検証対象外。
   sudo -n env HOME="$home_dir" "$updater" --rootDir "$installed_root" --packageDir "$package_dir" \
     --log "$record_dir/installed-update.log" --silent --verbose apply --package "$package" --norestart \
     > "$record_dir/installed-updater-stdout.log" 2> "$record_dir/installed-updater-stderr.log"
@@ -225,7 +217,6 @@ if [[ "${CI:-}" == true && -d /Applications/Fumilume.app ]]; then
     exit 1
   fi
   stage=installed-user-launch
-  # root として GUI を起動せず、通常ユーザーに戻って実際の起動・終了を確認する。
   bash "$script_dir/verify-native-launch.sh" "$installed_root" "$record_dir/installed-native-launch"
   installed_tested=true
 fi

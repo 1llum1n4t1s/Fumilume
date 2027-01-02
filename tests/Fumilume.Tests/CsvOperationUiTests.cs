@@ -16,6 +16,8 @@ namespace Fumilume.Tests;
 [Collection(HeadlessAppCollection.Name)]
 public sealed class CsvOperationUiTests(HeadlessAppFixture fixture)
 {
+    private const int BackgroundWorkThreshold = 128 * 1024;
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -110,7 +112,7 @@ public sealed class CsvOperationUiTests(HeadlessAppFixture fixture)
     [InlineData(true)]
     public void PendingLargeColumnInsertCannotApplyAfterSourceOrDocumentChanges(bool switchDocument) => fixture.Run(() =>
     {
-        var source = string.Join('\n', Enumerable.Repeat("a,b", 200_000));
+        var source = BackgroundSizedSource();
         var clipboard = new ControlledClipboard(null);
         var (window, preview, document) = CreatePreview(source, clipboard);
         try
@@ -145,7 +147,7 @@ public sealed class CsvOperationUiTests(HeadlessAppFixture fixture)
     [Fact]
     public void PendingLargeColumnInsertSuppressesDuplicateOperation() => fixture.Run(() =>
     {
-        var source = string.Join('\n', Enumerable.Repeat("a,b", 200_000));
+        var source = BackgroundSizedSource();
         var clipboard = new ControlledClipboard(null);
         var (window, preview, document) = CreatePreview(source, clipboard);
         try
@@ -220,7 +222,6 @@ public sealed class CsvOperationUiTests(HeadlessAppFixture fixture)
             GetHeaderMenuItem(preview, "CsvColumnHeader:A", "CsvSortAscendingMenuItem")
                 .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
             Assert.True(preview.IsTableOperationInProgress);
-            // UIジョブを流す前に選択変更を伝え、処理が既に完了していても適用させない。
             var header = FindHeader(preview, "CsvColumnHeader:B");
             var point = header.TranslatePoint(new Point(header.Bounds.Width / 2, header.Bounds.Height / 2), window)!.Value;
             window.MouseDown(point, MouseButton.Left);
@@ -230,6 +231,13 @@ public sealed class CsvOperationUiTests(HeadlessAppFixture fixture)
         }
         finally { window.Close(); }
     });
+
+    private static string BackgroundSizedSource()
+    {
+        var source = string.Join('\n', Enumerable.Repeat("a,b", 33_000));
+        Assert.True(source.Length >= BackgroundWorkThreshold);
+        return source;
+    }
 
     private static (Window Window, CsvPreview Preview, DocumentViewModel Document) CreatePreview(
         string source,

@@ -4,11 +4,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 件数の上限（<see cref="OutlineService.MaximumItems"/>）に達しているアウトラインを、本文の編集が壊さないこと。
-/// 見出しの拾い方と上限そのものは <see cref="OutlineServiceTests"/>、パネルの切替と追随は
-/// <see cref="SidePanelTests"/> が見るので、ここでは上限をまたぐ編集の 2 通りだけを見る。
-/// </summary>
 public sealed class OutlinePanelEditingTests
 {
     private const string Path = @"C:\sample\outline.md";

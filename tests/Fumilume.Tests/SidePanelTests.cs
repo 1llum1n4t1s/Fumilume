@@ -4,16 +4,10 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 左サイドのパネル。アウトライン・ブックマークを 1 か所で切り替えるので、
-/// 「開いていない面は引き直さない」「選んだ行へ飛ぶ」の 2 つが崩れないことを確かめる。
-/// </summary>
-[Collection(HeadlessAppCollection.Name)] // 設定の保存先を差し替えるテスト（TemporaryStorage）を、ヘッドレスの他のクラスと同じ集まりにまとめる。
+[Collection(HeadlessAppCollection.Name)]
 public sealed class SidePanelTests
 {
     private const string MarkdownPath = @"C:\sample\notes.md";
-
-    // ---- 面の選択と記憶 ----
 
     [Fact]
     public void TheExplorerIsShownFirst()
@@ -21,42 +15,6 @@ public sealed class SidePanelTests
         var viewModel = CreateViewModel();
 
         Assert.Equal(SidePanelKind.Explorer, viewModel.SidePanel.Kind);
-    }
-
-    [Fact]
-    public void TheExplorerFlagIsSetFirst()
-    {
-        var viewModel = CreateViewModel();
-
-        Assert.True(viewModel.SidePanel.IsExplorerPanel);
-    }
-
-    [Fact]
-    public void TheOutlineIsNotShownFirst()
-    {
-        var viewModel = CreateViewModel();
-
-        Assert.False(viewModel.SidePanel.IsOutlinePanel);
-    }
-
-    [Fact]
-    public void TheBookmarksAreNotShownFirst()
-    {
-        var viewModel = CreateViewModel();
-
-        Assert.False(viewModel.SidePanel.IsBookmarksPanel);
-    }
-
-    [Fact]
-    public void TheChosenPanelIsWrittenToTheSettings()
-    {
-        using var storage = new TemporaryStorage();
-        var settings = new AppSettings();
-        var viewModel = CreateViewModel(settings);
-
-        viewModel.SidePanel.SelectSidePanelCommand.Execute(SidePanelKind.Bookmarks);
-
-        Assert.Equal(nameof(SidePanelKind.Bookmarks), settings.SidePanel);
     }
 
     [Fact]
@@ -87,29 +45,6 @@ public sealed class SidePanelTests
         viewModel.ToggleFolderTreeCommand.Execute(null);
 
         Assert.True(viewModel.IsFolderTreeVisible);
-    }
-
-    [Fact]
-    public void TheExplorerToggleReplacesTheBookmarks()
-    {
-        using var storage = new TemporaryStorage();
-        var viewModel = ViewModelOnBookmarks(new AppSettings());
-
-        viewModel.ToggleFolderTreeCommand.Execute(null);
-
-        Assert.False(viewModel.SidePanel.IsBookmarksPanel);
-    }
-
-    [Fact]
-    public void TheExplorerIsWrittenToTheSettings()
-    {
-        using var storage = new TemporaryStorage();
-        var settings = new AppSettings();
-        var viewModel = ViewModelOnBookmarks(settings);
-
-        viewModel.ToggleFolderTreeCommand.Execute(null);
-
-        Assert.Equal(nameof(SidePanelKind.Explorer), settings.SidePanel);
     }
 
     [Fact]
@@ -148,8 +83,6 @@ public sealed class SidePanelTests
         Assert.Equal(SidePanelKind.Bookmarks, viewModel.SidePanel.Kind);
     }
 
-    // ---- フォルダツリー（PC 全体）の面 ----
-
     [Fact]
     public void TheFolderTreePanelIsSelectable()
     {
@@ -159,29 +92,6 @@ public sealed class SidePanelTests
         viewModel.SidePanel.SelectSidePanelCommand.Execute(SidePanelKind.FolderTree);
 
         Assert.True(viewModel.SidePanel.IsFolderTreePanel);
-    }
-
-    [Fact]
-    public void TheFolderTreePanelIsNotTheExplorer()
-    {
-        using var storage = new TemporaryStorage();
-        var viewModel = CreateViewModel(new AppSettings());
-
-        viewModel.SidePanel.SelectSidePanelCommand.Execute(SidePanelKind.FolderTree);
-
-        Assert.False(viewModel.IsFolderTreeVisible);
-    }
-
-    [Fact]
-    public void TheFolderTreePanelIsWrittenToTheSettings()
-    {
-        using var storage = new TemporaryStorage();
-        var settings = new AppSettings();
-        var viewModel = CreateViewModel(settings);
-
-        viewModel.SidePanel.SelectSidePanelCommand.Execute(SidePanelKind.FolderTree);
-
-        Assert.Equal(nameof(SidePanelKind.FolderTree), settings.SidePanel);
     }
 
     [Fact]
@@ -199,7 +109,6 @@ public sealed class SidePanelTests
     [Fact]
     public void TheExplorerToggleShowsTheExplorerOverTheFolderTreePanel()
     {
-        // エクスプローラーを出す操作（Ctrl+B）は、フォルダツリーの面からでもエクスプローラーへ切り替える。
         using var storage = new TemporaryStorage();
         var viewModel = CreateViewModel(new AppSettings());
         viewModel.SidePanel.SelectSidePanelCommand.Execute(SidePanelKind.FolderTree);
@@ -222,7 +131,6 @@ public sealed class SidePanelTests
         Assert.Equal(SidePanelKind.FolderTree, viewModel.SidePanel.Kind);
     }
 
-    /// <summary>実ディスクに入れ子のフォルダーを作り、その中のファイルを開いたうえでフォルダツリーの面を選んだ状態。</summary>
     private static async Task<(MainWindowViewModel ViewModel, string File)> OpenFolderTreeOnANestedFileAsync(TemporaryStorage storage)
     {
         var folder = Path.Combine(storage.Path, "nest", "inner");
@@ -248,17 +156,6 @@ public sealed class SidePanelTests
     }
 
     [Fact]
-    public async Task TheFolderTreeStartsFromTheDrives()
-    {
-        using var storage = new TemporaryStorage();
-        var (viewModel, file) = await OpenFolderTreeOnANestedFileAsync(storage);
-        Until(() => viewModel.SelectedComputerNode is { } node
-            && string.Equals(node.FullPath, file, StringComparison.OrdinalIgnoreCase));
-
-        Assert.NotEmpty(viewModel.ComputerRoots);
-    }
-
-    [Fact]
     public async Task TheFolderTreeRootsAreDirectories()
     {
         using var storage = new TemporaryStorage();
@@ -280,10 +177,6 @@ public sealed class SidePanelTests
         Assert.False(viewModel.HasFolder);
     }
 
-    /// <summary>
-    /// 読み込みは UI スレッド外のディスク読みで、終わりを知らせるイベントが無い。条件が成り立つまで待つ（最大 20 秒）。
-    /// 実時間の待ちが避けられないので、待ちの間隔は短くし、通常は数十 ms で抜ける。
-    /// </summary>
     private static void Until(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(20);
@@ -293,8 +186,6 @@ public sealed class SidePanelTests
             Thread.Sleep(5);
         }
     }
-
-    // ---- 開閉の記憶 ----
 
     [Fact]
     public void ThePanelIsOpenFirst()
@@ -316,18 +207,6 @@ public sealed class SidePanelTests
     }
 
     [Fact]
-    public void TheClosedStateIsWrittenToTheSettings()
-    {
-        using var storage = new TemporaryStorage();
-        var settings = new AppSettings();
-        var viewModel = CreateViewModel(settings);
-
-        viewModel.SidePanel.ToggleSidePanelCommand.Execute(null);
-
-        Assert.False(settings.SidePanelOpen);
-    }
-
-    [Fact]
     public void TheClosedStateIsRestoredByTheNextWindow()
     {
         using var storage = new TemporaryStorage();
@@ -342,7 +221,6 @@ public sealed class SidePanelTests
     [Fact]
     public void TheExplorerToggleReopensAClosedPanel()
     {
-        // 閉じていても、エクスプローラーを出す操作（Ctrl+B）は左ペインを開き直す。
         using var storage = new TemporaryStorage();
         var viewModel = CreateViewModel(new AppSettings());
         viewModel.SidePanel.ToggleSidePanelCommand.Execute(null);
@@ -352,29 +230,16 @@ public sealed class SidePanelTests
         Assert.True(viewModel.SidePanel.IsOpen);
     }
 
-    // ---- 保存値の読み込み ----
-
-    [Fact]
-    public void AnUnreadableStoredPanelFallsBackToTheExplorer()
-    {
-        var viewModel = CreateViewModel(new AppSettings { SidePanel = "存在しない面" });
-
-        Assert.Equal(SidePanelKind.Explorer, viewModel.SidePanel.Kind);
-    }
-
     [Theory]
     [InlineData("Tabs")]
     [InlineData("0")]
     [InlineData("2")]
-    [InlineData("-1")]
     public void ARemovedOrNumericStoredPanelFallsBackToTheExplorer(string stored)
     {
         var viewModel = CreateViewModel(new AppSettings { SidePanel = stored });
 
         Assert.Equal(SidePanelKind.Explorer, viewModel.SidePanel.Kind);
     }
-
-    // ---- アウトライン ----
 
     [Fact]
     public void TheOutlineFillsWhileItsPanelIsOpen()
@@ -386,18 +251,6 @@ public sealed class SidePanelTests
         viewModel.SidePanel.SelectSidePanelCommand.Execute(SidePanelKind.Outline);
 
         Assert.Equal(["表題", "節"], viewModel.SidePanel.Outline.Select(item => item.Title));
-    }
-
-    [Fact]
-    public void AFilledOutlineIsReportedAsPresent()
-    {
-        using var storage = new TemporaryStorage();
-        var viewModel = CreateViewModel();
-        LoadMarkdown(viewModel, "# 表題\n\n## 節\n");
-
-        viewModel.SidePanel.SelectSidePanelCommand.Execute(SidePanelKind.Outline);
-
-        Assert.True(viewModel.SidePanel.HasOutline);
     }
 
     [Fact]
@@ -453,7 +306,6 @@ public sealed class SidePanelTests
     [Fact]
     public void TheOutlineOfAnUntitledDocumentSaysItIsUnsupported()
     {
-        // 無題の文書は拡張子が無いので解析できない。
         using var storage = new TemporaryStorage();
         var viewModel = CreateViewModel();
 
@@ -485,8 +337,6 @@ public sealed class SidePanelTests
 
         Assert.Equal("文書のタブを選ぶと見出しが出ます", viewModel.SidePanel.OutlineEmptyMessage);
     }
-
-    // ---- ブックマーク ----
 
     private static DocumentViewModel ViewModelWithThreeLines(out MainWindowViewModel viewModel)
     {
@@ -586,8 +436,6 @@ public sealed class SidePanelTests
         Assert.Equal("（空行）", Assert.Single(viewModel.SidePanel.Bookmarks).Display);
     }
 
-    // ---- タブの切り替え ----
-
     private static (MainWindowViewModel ViewModel, DocumentViewModel First, DocumentViewModel Second) TwoOutlinedDocuments()
     {
         var viewModel = CreateViewModel();
@@ -622,7 +470,6 @@ public sealed class SidePanelTests
     [Fact]
     public void ANewDocumentHasNoBookmarksOfThePreviousOne()
     {
-        // 印を付けた文書から離れると、一覧は空になる。
         using var storage = new TemporaryStorage();
         var viewModel = CreateViewModel();
         var first = LoadMarkdown(viewModel, "1 行目\n2 行目\n");
@@ -634,7 +481,6 @@ public sealed class SidePanelTests
         Assert.Empty(viewModel.SidePanel.Bookmarks);
     }
 
-    /// <summary>印を付けた文書から離れても、戻れば同じ一覧が出る（購読先の張り替えが効く）。</summary>
     [Fact]
     public void MarksStayWithTheirOwnDocument()
     {

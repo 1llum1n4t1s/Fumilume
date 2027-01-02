@@ -4,13 +4,6 @@ using Avalonia.Media;
 
 namespace Fumilume.Views;
 
-/// <summary>
-/// 選択中の横タブの輪郭。長方形の上の左右角を <see cref="TopRadius"/> で丸め、下の左右は外向きの逆角丸
-/// （<see cref="FlareRadius"/>）で本文パネルの上枠へ S 字に繋ぐ。
-/// 自分の Bounds いっぱいに描くので、置く側が左右へ <see cref="FlareRadius"/>、下へ 1px はみ出させる。
-/// 縁は底辺を含まない開いた線で、本文パネルの上枠（1px）と一続きに見せる。
-/// リフレクションを使わない（Native AOT 安全）。
-/// </summary>
 public sealed class TabShape : Control
 {
     public static readonly StyledProperty<IBrush?> FillProperty =
@@ -31,13 +24,11 @@ public sealed class TabShape : Control
     public static readonly StyledProperty<IBrush?> HoverFillProperty =
         AvaloniaProperty.Register<TabShape, IBrush?>(nameof(HoverFill));
 
-    // ホバー面（MainWindowStyles の PART_Hover: Margin 2,4,2,5・CornerRadius 7）と揃える。
     private const double HoverSide = 2;
     private const double HoverTop = 4;
     private const double HoverBottom = 5;
     private const double HoverRadius = 7;
 
-    /// <summary>下端は図形が容器より 1px 下へはみ出す分（TabShapeMargin）。</summary>
     private const double Overlap = 1;
 
     static TabShape()
@@ -46,24 +37,18 @@ public sealed class TabShape : Control
             FillProperty, StrokeProperty, TopRadiusProperty, FlareRadiusProperty, MorphProperty, HoverFillProperty);
     }
 
-    /// <summary>0 はホバー面の矩形、1 は選択タブの形。選択の切り替えの間だけ 1 未満になる。</summary>
     public double Morph
     {
         get => GetValue(MorphProperty);
         set => SetValue(MorphProperty, value);
     }
 
-    /// <summary><see cref="Morph"/> が 0 のときの塗り。</summary>
     public IBrush? HoverFill
     {
         get => GetValue(HoverFillProperty);
         set => SetValue(HoverFillProperty, value);
     }
 
-    /// <summary>
-    /// 輪郭の寸法。<c>Left</c>・<c>Right</c> は側辺の位置、<c>Foot</c> は下角の張り出しで、
-    /// 正なら外向きの逆角丸（裾）、負ならその絶対値を半径とする内向きの角丸。
-    /// </summary>
     internal readonly record struct Outline(
         double Left, double Right, double Top, double Bottom, double TopRadius, double Foot);
 
@@ -71,7 +56,6 @@ public sealed class TabShape : Control
     {
         var p = Math.Clamp(morph, 0, 1);
         var flare = Math.Max(0, flareRadius);
-        // 角が収まる大きさに丸め半径を抑える（極端に小さい Bounds でも図形が裏返らない）。
         var top = Math.Max(0, Math.Min(topRadius, Math.Min((width - 2 * flare) / 2, height - flare)));
         flare = Math.Min(flare, Math.Max(0, Math.Min(width / 2, height)));
 
@@ -155,7 +139,6 @@ public sealed class TabShape : Control
         return new SolidColorBrush(color, start.Opacity + (end.Opacity - start.Opacity) * progress);
     }
 
-    /// <summary>塗り: 左下の角 → 左辺 → 上の角丸 → 上辺 → 右の角丸 → 右辺 → 右下の角 → 底辺。</summary>
     private static StreamGeometry BuildFill(Outline outline)
     {
         var (left, right, upper, lower, top, foot) = outline;
@@ -178,7 +161,6 @@ public sealed class TabShape : Control
         return geometry;
     }
 
-    /// <summary>縁: 底辺を含まない開いた線。1px の線の中心が本文パネルの上枠（高さの下端から 0.5px 内側）に乗るよう 0.5px ずらす。</summary>
     private static StreamGeometry BuildEdge(Outline outline)
     {
         const double half = 0.5;

@@ -6,29 +6,13 @@ using Fumilume.Services;
 
 namespace Fumilume.ViewModels;
 
-/// <summary>
-/// sakura エディタの <c>HandleCommand</c> に当たる分岐。
-///
-/// コマンド 1 つにつき <c>[RelayCommand]</c> を 1 つ足していくと、ツールバー・メニュー・
-/// キー割り当て・コマンドパレットの 4 箇所へ同じ配線が増える。機能番号
-/// （<see cref="EditorCommandId"/>）を引数に取る 1 コマンドへ寄せて、
-/// UI 側は <see cref="EditorCommandCatalog"/> を読むだけで並べられるようにしている。
-/// </summary>
 public sealed partial class MainWindowViewModel
 {
     private IReadOnlyList<EditorMenuNode>? _editorMenu;
 
-    /// <summary>ツールバーのフライアウトが並べる 2 段メニュー（区分 → 機能）。</summary>
     public IReadOnlyList<EditorMenuNode> EditorMenu
         => _editorMenu ??= EditorMenuNode.BuildMenu(RunEditorCommandCommand);
 
-    // ===== コマンドパレット =====
-
-    /// <summary>
-    /// コマンドパレットの開閉。sakura のメニューバーは Fumilume には置けない
-    /// （タイトルバーを掴んで動かす作りと両立しない）ので、機能数が増えても入り口が
-    /// 変わらない絞り込み式の一覧を用意している。
-    /// </summary>
     [ObservableProperty]
     private bool _isCommandPaletteOpen;
 
@@ -38,10 +22,8 @@ public sealed partial class MainWindowViewModel
     [ObservableProperty]
     private CommandPaletteEntry? _selectedPaletteCommand;
 
-    /// <summary>絞り込み後の候補。</summary>
     public ObservableCollection<CommandPaletteEntry> CommandPaletteResults { get; } = [];
 
-    /// <summary>ワークスペース操作の区分名。文書コマンドの区分と並べても意味が混ざらない粒度にする。</summary>
     private const string FileCategory = "ファイル";
     private const string ViewCategory = "表示";
     private const string SearchCategory = "検索";
@@ -87,10 +69,6 @@ public sealed partial class MainWindowViewModel
         SelectedPaletteCommand = CommandPaletteResults.FirstOrDefault();
     }
 
-    /// <summary>
-    /// パレットへ並べる候補。今の状態で実行できるものだけを出す
-    /// （設定タブを見ているときに「大文字へ変換」を出しても押せないため）。
-    /// </summary>
     private IEnumerable<CommandPaletteEntry> EnumeratePaletteEntries()
     {
         yield return Entry(FileCategory, "新しい文書", PrimaryShortcut("N"), NewDocument);
@@ -100,7 +78,6 @@ public sealed partial class MainWindowViewModel
             if (!HasFolder && definition.Id is not
                 ("OpenFolder" or "ToggleFolderTree" or "ToggleSidePanel" or "ShowOutline" or "ShowBookmarks"
                     or "ShowFolderTree")
-                // フォルダを開いていなくても、フォルダツリー面では更新・折りたたみが使える。
                 && !(SidePanel.IsFolderTreePanel && definition.Id is "RefreshFolder" or "CollapseFolders"))
             {
                 continue;
@@ -170,7 +147,6 @@ public sealed partial class MainWindowViewModel
             yield return Entry(FileCategory, "閉じたタブを開く", PrimaryShiftShortcut("T"), () => ReopenClosedTabAsync());
         }
 
-        // 文書ツールバーの履歴ボタンと同じ履歴。PDF・設定タブを選んでいる間もここから開ける。
         foreach (var path in RecentFilePaths)
         {
             yield return Entry(FileCategory, $"最近開いたファイル: {Path.GetFileName(path)}", null, () => OpenRecentFileAsync(path));
@@ -222,6 +198,13 @@ public sealed partial class MainWindowViewModel
             yield return Entry(MacroCategory, $"{saved.Name}（{saved.Summary}）", null, () => RunSavedMacroAsync(saved));
         }
 
+        foreach (var macro in SavedMacros)
+        {
+            var saved = macro;
+            yield return Entry(MacroCategory, $"保存したマクロを削除: {saved.Name}", null,
+                () => DeleteSavedMacroCommand.Execute(saved));
+        }
+
         if (!IsDocumentSelected)
         {
             yield break;
@@ -245,7 +228,6 @@ public sealed partial class MainWindowViewModel
     private static CommandPaletteEntry Entry(string category, string title, string? gesture, Func<Task> run)
         => new(category, title, gesture, run);
 
-    /// <summary>カタログの Windows 表記のキーを、macOS では ⌘ などの表記へ直す。</summary>
     private static string? PlatformGesture(string? gesture)
         => OperatingSystem.IsMacOS() ? CommandPaletteEntry.ToMacGesture(gesture) : gesture;
 
@@ -269,10 +251,6 @@ public sealed partial class MainWindowViewModel
         => entry.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
             || entry.Category.Contains(query, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// マクロに記録しないコマンド。入力ダイアログを開くので、記録できても再生時に止まる。
-    /// 再生側で読み飛ばすのではなく記録の時点で弾くのは、一覧に「動かない手」を残さないため。
-    /// </summary>
     private static readonly EditorCommandId[] NotRecordable =
         [EditorCommandId.GoToLine, EditorCommandId.BookmarkPattern,
          EditorCommandId.SortCsvAscending, EditorCommandId.SortCsvDescending,
@@ -292,21 +270,38 @@ public sealed partial class MainWindowViewModel
 
     private async Task RunEditorCommandCoreAsync(EditorCommandId commandId, object? macroGroup)
     {
+        if (macroGroup is not null && NotRecordable.Contains(commandId))
+        {
+            _macroPlaybackAborted = true;
+            StatusMessage = "入力が必要な操作はマクロで再生できません";
+            return;
+        }
+
+        var target = SelectedDocument;
+        var version = target?.EditorDocument.Version;
+        await ExecuteEditorCommandAsync(commandId, macroGroup);
+        if (NotRecordable.Contains(commandId))
+        {
+            ReportNotRecorded("入力を尋ねるため");
+        }
+
+        if (target is not null && ReferenceEquals(SelectedDocument, target)
+            && !ReferenceEquals(target.EditorDocument.Version, version))
+        {
+            AlignCaretColumn();
+        }
+    }
+
+    private async Task ExecuteEditorCommandAsync(EditorCommandId commandId, object? macroGroup)
+    {
         if (!CanRunEditorCommand(commandId))
         {
             return;
         }
 
-        if (IsCapturingMacro)
+        if (IsCapturingMacro && !NotRecordable.Contains(commandId))
         {
-            if (NotRecordable.Contains(commandId))
-            {
-                StatusMessage = "この操作はマクロに記録できません（入力を尋ねるため）";
-            }
-            else
-            {
-                RecordMacroStep(new MacroStep { Kind = MacroStepKind.Command, Command = commandId });
-            }
+            RecordMacroStep(new MacroStep { Kind = MacroStepKind.Command, Command = commandId });
         }
 
         if (SelectedDocument is not { } document)
@@ -323,12 +318,6 @@ public sealed partial class MainWindowViewModel
             case EditorCommandId.SortCsvDescending:
             case EditorCommandId.SortCsvAscendingWithHeader:
             case EditorCommandId.SortCsvDescendingWithHeader:
-                if (macroGroup is not null)
-                {
-                    _macroPlaybackAborted = true;
-                    StatusMessage = "入力が必要なCSVソートはマクロで再生できません";
-                    break;
-                }
                 await SortCsvAsync(document,
                     commandId is EditorCommandId.SortCsvDescending or EditorCommandId.SortCsvDescendingWithHeader,
                     commandId is EditorCommandId.SortCsvAscendingWithHeader or EditorCommandId.SortCsvDescendingWithHeader);
@@ -342,7 +331,6 @@ public sealed partial class MainWindowViewModel
                 }
                 break;
 
-            // ===== 変換系（sakura と同じく選択範囲が要る） =====
             case EditorCommandId.ToUpper:
                 Report(title, document.TransformSelection(TextTransforms.ToUpper));
                 break;
@@ -397,7 +385,6 @@ public sealed partial class MainWindowViewModel
                     "URL エンコードとして読めない文字列です");
                 break;
 
-            // ===== 編集系（選択が無ければカーソル行が対象） =====
             case EditorCommandId.FormatDocument:
                 FormatDocument(document);
                 break;
@@ -410,15 +397,19 @@ public sealed partial class MainWindowViewModel
                 StatusMessage = $"{title}しました";
                 break;
             case EditorCommandId.SortLinesAscending:
-                document.TransformSelectedLines(text => TextTransforms.SortLines(text, descending: false));
+                document.ReorderSelectedLines(
+                    text => TextTransforms.SortLines(text, descending: false),
+                    lines => SortedPositions(lines, descending: false));
                 StatusMessage = "選択行を昇順に並べ替えました";
                 break;
             case EditorCommandId.SortLinesDescending:
-                document.TransformSelectedLines(text => TextTransforms.SortLines(text, descending: true));
+                document.ReorderSelectedLines(
+                    text => TextTransforms.SortLines(text, descending: true),
+                    lines => SortedPositions(lines, descending: true));
                 StatusMessage = "選択行を降順に並べ替えました";
                 break;
             case EditorCommandId.MergeLines:
-                document.TransformSelectedLines(TextTransforms.MergeLines);
+                document.ReorderSelectedLines(TextTransforms.MergeLines, MergedPositions);
                 StatusMessage = "重複行をまとめました";
                 break;
             case EditorCommandId.DuplicateLine:
@@ -458,7 +449,6 @@ public sealed partial class MainWindowViewModel
                 StatusMessage = "空白の字下げを 1 段はがしました";
                 break;
 
-            // ===== 挿入系 =====
             case EditorCommandId.InsertDate:
                 document.InsertText(DateTime.Now.ToString("d"));
                 StatusMessage = "日付を挿入しました";
@@ -474,7 +464,6 @@ public sealed partial class MainWindowViewModel
                 InsertPathPart(document, fullPath: true);
                 break;
 
-            // ===== 検索・移動系 =====
             case EditorCommandId.GoToLine:
                 await GoToLineAsync();
                 break;
@@ -508,7 +497,6 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>sakura の「パターンに一致する行をマーク」。空欄なら何もしない。</summary>
     private async Task MarkBookmarksByPatternAsync(DocumentViewModel document)
     {
         var pattern = await _dialogs.PromptTextAsync(
@@ -577,10 +565,6 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>
-    /// 準備中の CSV 編集を、文書の本文・改行・パスが変わったとき、または選択タブが文書から離れたときに中止する購読。
-    /// 破棄すると購読を解く。
-    /// </summary>
     private IDisposable CancelCsvEditOnChange(DocumentViewModel document, CancellationTokenSource cancellation)
     {
         void OnChanged(object? sender, PropertyChangedEventArgs args)
@@ -620,18 +604,12 @@ public sealed partial class MainWindowViewModel
         using var cancellation = new CancellationTokenSource();
         CsvDocument table;
         CsvPreparedEdit? prepared;
-        var undoStack = document.EditorDocument.UndoStack;
-        // 待機中のUndoや手入力をマクロの開いたグループへ巻き込まない。
-        if (macroGroup is not null)
-        {
-            undoStack.EndUndoGroup();
-        }
         var watch = CancelCsvEditOnChange(document, cancellation);
         try
         {
             if (!document.TryGetCsvPreview(source, out table))
             {
-                table = source.Length >= 128 * 1024
+                table = macroGroup is null && source.Length >= 128 * 1024
                     ? await Task.Run(() => CsvDocumentParser.Parse(source, cancellation.Token), cancellation.Token)
                     : CsvDocumentParser.Parse(source, cancellation.Token);
                 document.CacheCsvPreview(source, table);
@@ -643,7 +621,8 @@ public sealed partial class MainWindowViewModel
             }
             prepared = await document.PrepareCsvStructureEditAsync(source,
                 rows ? CsvTableOperation.InsertRows : CsvTableOperation.InsertColumns,
-                rows ? table.TotalRowCount : table.TotalColumnCount, 1, cancellation.Token);
+                rows ? table.TotalRowCount : table.TotalColumnCount, 1, cancellation.Token,
+                inline: macroGroup is not null);
             cancellation.Token.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -656,19 +635,7 @@ public sealed partial class MainWindowViewModel
         }
         finally
         {
-            // 購読を解いてから、マクロのグループを元へ戻す。
             watch.Dispose();
-            if (macroGroup is not null)
-            {
-                if (ReferenceEquals(undoStack.LastGroupDescriptor, macroGroup))
-                {
-                    undoStack.StartContinuedUndoGroup(macroGroup);
-                }
-                else
-                {
-                    undoStack.StartUndoGroup(macroGroup);
-                }
-            }
         }
 
         if (!ReferenceEquals(SelectedDocument, document))
@@ -688,15 +655,52 @@ public sealed partial class MainWindowViewModel
         return true;
     }
 
+    private static int[] SortedPositions(string[] lines, bool descending)
+    {
+        var indexes = Enumerable.Range(0, lines.Length);
+        var order = descending
+            ? indexes.OrderByDescending(index => lines[index], StringComparer.Ordinal)
+            : indexes.OrderBy(index => lines[index], StringComparer.Ordinal);
+        var positions = new int[lines.Length];
+        var position = 0;
+        foreach (var index in order)
+        {
+            positions[index] = position++;
+        }
+
+        return positions;
+    }
+
+    private static int[] MergedPositions(string[] lines)
+    {
+        var positions = new int[lines.Length];
+        for (var index = 1; index < lines.Length; index++)
+        {
+            positions[index] = positions[index - 1]
+                + (string.Equals(lines[index - 1], lines[index], StringComparison.Ordinal) ? 0 : 1);
+        }
+
+        return positions;
+    }
+
     private void FormatDocument(DocumentViewModel document)
     {
-        var result = DocumentFormattingService.Format(
-            document.FilePath,
-            document.Text,
-            document.NewLine,
-            document.Encoding,
-            Options.IndentationSize,
-            Options.ConvertTabsToSpaces);
+        DocumentFormatResult result;
+        try
+        {
+            result = DocumentFormattingService.Format(
+                document.FilePath,
+                document.Text,
+                document.NewLine,
+                Options.IndentationSize,
+                Options.ConvertTabsToSpaces);
+        }
+        catch (Exception exception)
+        {
+            AppLogger.For<MainWindowViewModel>().Error($"書式整形に失敗しました: {document.FilePath}", exception);
+            StatusMessage = "書式整形できませんでした。文書は変更していません";
+            return;
+        }
 
         switch (result.Outcome)
         {
@@ -714,7 +718,6 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>変換系の結果を伝える。選択が無い／変換できないときは黙って失敗させない。</summary>
     private void Report(string title, bool applied, string failureMessage = "変換する範囲を選択してください")
         => StatusMessage = applied ? $"{title} を適用しました" : failureMessage;
 }

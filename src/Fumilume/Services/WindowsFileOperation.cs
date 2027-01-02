@@ -3,17 +3,11 @@ using System.Runtime.InteropServices.Marshalling;
 
 namespace Fumilume.Services;
 
-/// <summary>1 回の IFileOperation 実行の結果。済んだ項目の実パスは呼び出し側が渡したシンクから読む。</summary>
 internal readonly record struct WindowsFileOperationResult(ShellOperationOutcome Outcome, int ErrorCode)
 {
     public bool IsFailed => Outcome == ShellOperationOutcome.Failed;
 }
 
-/// <summary>
-/// IFileOperation（エクスプローラー本体と同じ COM API）によるファイル操作。ごみ箱への削除・進捗ダイアログ・
-/// 名前競合ダイアログなど Windows 標準の UI と挙動になる。操作ごとに専用の STA スレッドで実行し、
-/// 呼び出し側（UI スレッド）は待つだけで塞がらない。
-/// </summary>
 internal static partial class WindowsFileOperation
 {
     private const uint FofRenameOnCollision = 0x0008;
@@ -22,26 +16,20 @@ internal static partial class WindowsFileOperation
     private const uint FofNoConfirmMkdir = 0x0200;
     private const uint FofNoErrorUi = 0x0400;
 
-    /// <summary>テスト用。進捗・エラー・フォルダ作成確認のシェル UI を出さない（FOF_NOCONFIRMATION は付けない）。</summary>
     private const uint SuppressUiFlags = FofSilent | FofNoErrorUi | FofNoConfirmMkdir;
 
-    /// <summary>削除を「ごみ箱へ」にする（FOFX_RECYCLEONDELETE）。FOF_ALLOWUNDO と併せて指定する。</summary>
     private const uint FofxRecycleOnDelete = 0x00080000;
 
-    /// <summary>エラー時にシェルの再試行ダイアログを出さず、最初の失敗で HRESULT を返す（FOFX_EARLYFAILURE）。FOF_NOERRORUI と併用する。</summary>
     private const uint FofxEarlyFailure = 0x00100000;
 
-    /// <summary>エラー UI を抑止していても、必要な管理者権限の確認は Windows に表示させる。</summary>
     private const uint FofxShowElevationPrompt = 0x00040000;
 
     private const uint CoinitApartmentThreaded = 0x2;
     private const uint ClsctxInprocServer = 0x1;
     private const int RpcEChangedMode = unchecked((int)0x80010106);
 
-    /// <summary>進捗ダイアログでの取り消し（COPYENGINE_E_USER_CANCELLED）。</summary>
     private const int CopyEngineUserCancelled = unchecked((int)0x80270000);
 
-    /// <summary>HRESULT_FROM_WIN32(ERROR_CANCELLED)。</summary>
     private const int HResultErrorCancelled = unchecked((int)0x800704C7);
 
     private const int CopyEngineSharingViolationSource = unchecked((int)0x80270027);
@@ -51,12 +39,9 @@ internal static partial class WindowsFileOperation
     private static readonly Guid IidIFileOperation = new("947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8");
     private static readonly Guid IidIShellItem = new("43826d1e-e718-42ee-bc55-a1e261c37bfe");
 
-    /// <summary>1 回の操作で作った IShellItem。操作ごとに専用スレッドが立つのでスレッド単位で持ち、
-    /// スレッドが終わる前（ExecuteCore の finally）にまとめて解放する。</summary>
     [ThreadStatic]
     private static List<IShellItem>? t_shellItems;
 
-    /// <summary>名前の変更（同じフォルダ内）。</summary>
     public static Task<WindowsFileOperationResult> RenameAsync(
         string path, string newName, WindowsFileOperationSink sink, nint owner, bool suppressUi = false)
         => RunAsync(
@@ -66,9 +51,6 @@ internal static partial class WindowsFileOperation
             sink,
             owner);
 
-    /// <summary>ごみ箱へ削除する。<paramref name="interactive"/> が false なら最初の失敗で止める非対話フラグ、
-    /// true ならシェル標準のエラー・権限確認ダイアログ付き（非対話で止まった残りの続行用）。
-    /// FOF_NOCONFIRMATION は付けない（完全削除になる確認などをシェルに出させるため）。</summary>
     public static Task<WindowsFileOperationResult> DeleteAsync(
         IReadOnlyList<string> paths, bool interactive, WindowsFileOperationSink sink, nint owner)
         => RunAsync(
@@ -90,8 +72,6 @@ internal static partial class WindowsFileOperation
             sink,
             owner);
 
-    /// <summary>コピーまたは移動。<paramref name="renameOnCollision"/> が true なら衝突を自動改名で置く
-    /// （false の衝突はシェルの確認ダイアログ）。</summary>
     public static Task<WindowsFileOperationResult> TransferAsync(
         IReadOnlyList<string> sources,
         string destinationFolder,
@@ -128,7 +108,6 @@ internal static partial class WindowsFileOperation
             ? FofAllowUndo | FofxRecycleOnDelete | FofxShowElevationPrompt
             : FofAllowUndo | FofxRecycleOnDelete | FofxEarlyFailure | FofNoErrorUi | FofxShowElevationPrompt;
 
-    /// <summary>失敗コードを利用者向けの日本語にする。未知のコードは件名とコードだけ。</summary>
     internal static string DescribeError(int code)
     {
         var text = code switch
@@ -148,8 +127,6 @@ internal static partial class WindowsFileOperation
         return $"{text}（コード {code}）";
     }
 
-    /// <summary>1 回のファイル操作を専用の STA スレッドで実行する（進捗ダイアログがメッセージポンプを必要とするため）。
-    /// 完了時、結果を設定する前にシンクへの書き込みは終わっている。</summary>
     private static Task<WindowsFileOperationResult> RunAsync(
         uint flags, string name, Func<IFileOperation, int> queue, WindowsFileOperationSink sink, nint owner)
     {
@@ -204,7 +181,6 @@ internal static partial class WindowsFileOperation
                 hr = operation.SetOwnerWindow(owner);
             }
 
-            // シンクは操作単位で 1 回だけ登録する。登録できない操作は、個別失敗と実名が得られないので続行しない。
             if (hr >= 0)
             {
                 hr = operation.Advise(sink, out var cookie);
@@ -230,7 +206,6 @@ internal static partial class WindowsFileOperation
         }
         finally
         {
-            // COM オブジェクトは、この専用 STA スレッドが終わる前に手放す。
             if (adviseCookie is { } cookie && operation is not null)
             {
                 operation.Unadvise(cookie);
@@ -251,7 +226,6 @@ internal static partial class WindowsFileOperation
     internal static WindowsFileOperationResult ClassifyCompletion(
         int performOperationsResult, int getAnyOperationsAbortedResult, bool aborted, int? itemFailureHResult)
     {
-        // 非対話フラグ下では全体 HRESULT や中断フラグだけでは項目別の失敗が消えることがあるので、項目別の結果を先に見る。
         if (itemFailureHResult is { } itemFailure)
         {
             return IsCancelled(itemFailure) ? Cancelled() : Failed(itemFailure);
@@ -279,7 +253,6 @@ internal static partial class WindowsFileOperation
 
     private static WindowsFileOperationResult Cancelled() => new(ShellOperationOutcome.Cancelled, 0);
 
-    /// <summary>HRESULT_FROM_WIN32 形式（0x8007xxxx）なら Win32 エラー番号、それ以外は HRESULT のまま。</summary>
     internal static int ToErrorCode(int hr)
         => (hr & unchecked((int)0xFFFF0000)) == unchecked((int)0x80070000) ? hr & 0xFFFF : hr;
 
@@ -331,14 +304,10 @@ internal static partial class WindowsFileOperation
         string path, nint bindContext, in Guid interfaceId, out nint shellItem);
 }
 
-/// <summary>source-generated COM の RCW の生成と後始末。RCW は必ず <see cref="Wrap{T}"/>（所有ポインター）か
-/// <see cref="WrapBorrowed{T}"/>（借用ポインター）を通して UniqueInstance で作り、<see cref="Release"/> で参照を落とす
-/// （既定の生成では参照が GC のファイナライザまで残り、STA の終了後に別スレッドで解放されてしまう）。</summary>
 internal static class WindowsComRelease
 {
     private static readonly StrategyBasedComWrappers Wrappers = new();
 
-    /// <summary>呼び出し側が所有する COM ポインター（AddRef 済み）を RCW で包み、生ポインター側の参照を手放す。</summary>
     internal static T Wrap<T>(nint pointer) where T : class
     {
         ArgumentOutOfRangeException.ThrowIfZero(pointer);
@@ -355,7 +324,6 @@ internal static class WindowsComRelease
         return Cast<T>(rcw);
     }
 
-    /// <summary>借用した COM ポインター（sink の引数など）を RCW で包む。生ポインターの参照には触れない。</summary>
     internal static T WrapBorrowed<T>(nint pointer) where T : class
     {
         ArgumentOutOfRangeException.ThrowIfZero(pointer);
@@ -399,8 +367,6 @@ internal partial interface IShellItem
     int Compare(nint psi, uint hint, out int piOrder);
 }
 
-/// <summary>Explorer 本体と同じファイル操作 COM。メソッドは vtable 順に並べる必要があるため、
-/// 使わないメソッドも省略せず宣言する（使わないものは引数を nint のままにしてある）。</summary>
 [GeneratedComInterface]
 [Guid("947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8")]
 internal partial interface IFileOperation

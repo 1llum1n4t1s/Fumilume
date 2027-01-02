@@ -14,7 +14,6 @@ public enum CsvTableOperation
 
 internal readonly record struct CsvSourceEdit(int Offset, int Length, string Replacement);
 
-/// <summary>CSVの元表記を保ちながら、行・列の構造編集と表形式コピーを行う。</summary>
 public static class CsvTableEditingService
 {
     public const int MaximumSourceLength = CsvDocumentParser.MaximumEditableSourceLength;
@@ -92,11 +91,31 @@ public static class CsvTableEditingService
         out string editedSource,
         out IReadOnlyList<CsvSourceEdit> sourceEdits,
         CancellationToken cancellationToken = default)
+        => TrySort(
+            source,
+            column,
+            descending,
+            keepFirstRow,
+            out editedSource,
+            out sourceEdits,
+            out _,
+            cancellationToken);
+
+    internal static bool TrySort(
+        string source,
+        int column,
+        bool descending,
+        bool keepFirstRow,
+        out string editedSource,
+        out IReadOnlyList<CsvSourceEdit> sourceEdits,
+        out int[] rowOrder,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
         cancellationToken.ThrowIfCancellationRequested();
         editedSource = source;
         sourceEdits = [];
+        rowOrder = [];
         if (source.Length > MaximumSourceLength || column < 0)
         {
             return false;
@@ -245,6 +264,14 @@ public static class CsvTableEditingService
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        rowOrder = new int[document.Rows.Count];
+        for (var targetIndex = 0; targetIndex < rowOrder.Length; targetIndex++)
+        {
+            rowOrder[targetIndex] = targetIndex < firstSortableRow
+                ? targetIndex
+                : firstSortableRow + rowIndexes[targetIndex - firstSortableRow];
+        }
+
         return TryApplySingleEdit(
             source,
             new CsvSourceEdit(editOffset, editEnd - editOffset, replacement.ToString()),
@@ -267,7 +294,6 @@ public static class CsvTableEditingService
         var targetRow = document.Rows[targetIndex];
         if (targetRow.DelimiterLength == 0)
         {
-            // 改行のない末尾では空文字を明示しないと、空レコード自体が失われる。
             return true;
         }
 
@@ -415,7 +441,6 @@ public static class CsvTableEditingService
         return GetRangeText(document, range, cancellationToken);
     }
 
-    /// <summary>矩形のセル範囲を、必要な値を引用符で囲んだTSVとして返す。</summary>
     public static string? GetRangeText(
         string source,
         CsvCellRange range,
@@ -437,7 +462,6 @@ public static class CsvTableEditingService
         return GetRangeText(document, range, cancellationToken);
     }
 
-    /// <summary>指定範囲の値だけを空にし、行列の構造は維持する。</summary>
     public static bool TryClear(
         string source,
         CsvCellRange range,
@@ -496,7 +520,6 @@ public static class CsvTableEditingService
             cancellationToken);
     }
 
-    /// <summary>範囲の上端を下方向へ、または左端を右方向へコピーする。</summary>
     public static bool TryFill(
         string source,
         CsvCellRange range,
@@ -571,7 +594,6 @@ public static class CsvTableEditingService
             cancellationToken);
     }
 
-    /// <summary>Excel形式のTSVを起点セルへ貼り付け、足りない行列を補完する。</summary>
     public static bool TryPaste(
         string source,
         int rowIndex,
@@ -674,7 +696,6 @@ public static class CsvTableEditingService
             return false;
         }
 
-        // 貼り付け先の全文は最後に 1 回だけ作る。セル数の検証は上で済んでいる。
         if (!TryBuildCellValueEdits(
             source,
             document,
@@ -879,9 +900,12 @@ public static class CsvTableEditingService
         if (index < document.Rows.Count)
         {
             var offset = document.Rows[index].Offset;
+            var delimiter = newLine == "\r" && offset < source.Length && source[offset] == '\n'
+                ? "\n"
+                : newLine;
             return TryApplySingleEdit(
                 source,
-                new CsvSourceEdit(offset, 0, insertedRows + newLine),
+                new CsvSourceEdit(offset, 0, insertedRows + delimiter),
                 out editedSource,
                 out sourceEdits,
                 cancellationToken);
@@ -917,6 +941,15 @@ public static class CsvTableEditingService
         var first = document.Rows[index];
         var last = document.Rows[index + count - 1];
         var end = last.Offset + last.ContentLength + last.DelimiterLength;
+        var wouldMergeIntoOneNewLine = first.Offset > 0
+            && source[first.Offset - 1] == '\r'
+            && end < source.Length
+            && source[end] == '\n';
+        if (wouldMergeIntoOneNewLine)
+        {
+            end--;
+        }
+
         return TryApplySingleEdit(
             source,
             new CsvSourceEdit(first.Offset, end - first.Offset, string.Empty),
@@ -1103,7 +1136,6 @@ public static class CsvTableEditingService
         return true;
     }
 
-    /// <summary>値の検証と編集一覧の生成だけを行い、編集後の全文は作らない。</summary>
     private static bool TryBuildCellValueEdits(
         string source,
         CsvSourceDocument document,
@@ -1397,12 +1429,18 @@ public static class CsvTableEditingService
             ? $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\""
             : value;
 
-    // 引用符で囲む必要がある文字。出力側と長さ計算側で同じ集合を参照する。
     private static readonly SearchValues<char> CsvQuotingCharacters = SearchValues.Create(",\"\r\n");
     private static readonly SearchValues<char> TsvQuotingCharacters = SearchValues.Create("\t\"\r\n");
 
     private static int GetCsvFieldLength(
         string value,
+        IDictionary<string, int> encodedLengths,
+        CancellationToken cancellationToken)
+        => GetFieldLength(value, CsvQuotingCharacters, encodedLengths, cancellationToken);
+
+    private static int GetFieldLength(
+        string value,
+        SearchValues<char> quotingCharacters,
         IDictionary<string, int> encodedLengths,
         CancellationToken cancellationToken)
     {
@@ -1421,7 +1459,7 @@ public static class CsvTableEditingService
             }
 
             var character = value[index];
-            requiresQuotes |= CsvQuotingCharacters.Contains(character);
+            requiresQuotes |= quotingCharacters.Contains(character);
             if (character == '"')
             {
                 quoteCount++;
@@ -1445,41 +1483,7 @@ public static class CsvTableEditingService
         string value,
         IDictionary<string, int> encodedLengths,
         CancellationToken cancellationToken)
-    {
-        if (encodedLengths.TryGetValue(value, out var encodedLength))
-        {
-            return encodedLength;
-        }
-
-        var requiresQuotes = value.Length == 0;
-        var quoteCount = 0;
-        for (var index = 0; index < value.Length; index++)
-        {
-            if ((index & 4_095) == 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-
-            var character = value[index];
-            requiresQuotes |= TsvQuotingCharacters.Contains(character);
-            if (character == '"')
-            {
-                quoteCount++;
-            }
-        }
-
-        if (!requiresQuotes)
-        {
-            encodedLength = value.Length;
-        }
-        else
-        {
-            encodedLength = value.Length + quoteCount + 2;
-        }
-
-        encodedLengths[value] = encodedLength;
-        return encodedLength;
-    }
+        => GetFieldLength(value, TsvQuotingCharacters, encodedLengths, cancellationToken);
 
     private static long GetCsvRecordLength(
         IReadOnlyList<string> fields,

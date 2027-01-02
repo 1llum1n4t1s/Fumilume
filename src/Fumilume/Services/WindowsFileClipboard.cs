@@ -2,11 +2,6 @@ using System.Runtime.InteropServices;
 
 namespace Fumilume.Services;
 
-/// <summary>
-/// Win32 クリップボードの CF_HDROP と "Preferred DropEffect" を直接読み書きし、エクスプローラーとの
-/// 切り取り・コピー・貼り付けに互換を持たせる。内容の世代は <c>GetClipboardSequenceNumber</c> で表す。
-/// UI スレッドから呼ぶ前提（同期 API。短時間で終わる）。
-/// </summary>
 internal static partial class WindowsFileClipboard
 {
     private const uint CfHdrop = 15;
@@ -17,10 +12,10 @@ internal static partial class WindowsFileClipboard
     private const int OpenClipboardRetryDelayMs = 10;
     private const string PreferredDropEffect = "Preferred DropEffect";
 
-    /// <summary>クリップボードにファイル（CF_HDROP）があるか。</summary>
     public static bool HasFiles() => IsClipboardFormatAvailable(CfHdrop);
 
-    /// <summary>ファイル一覧をクリップボードへ入れる（<paramref name="cut"/> が true で切り取り）。</summary>
+    public static long Sequence() => GetClipboardSequenceNumber();
+
     public static bool SetFiles(IReadOnlyList<string> paths, bool cut)
     {
         if (paths.Count == 0 || !TryOpenClipboard())
@@ -30,7 +25,6 @@ internal static partial class WindowsFileClipboard
 
         try
         {
-            // 確保は EmptyClipboard より先に済ませる。先に空にすると、確保に失敗したとき利用者の元の内容まで消える。
             var hDrop = CreateHDrop(paths);
             if (hDrop == 0)
             {
@@ -41,7 +35,6 @@ internal static partial class WindowsFileClipboard
             var hEffect = effectFormat == 0 ? 0 : CreateDword(cut ? DropEffectMove : DropEffectCopy);
             if (hEffect == 0 && cut)
             {
-                // 効果指定が無い切り取りはコピーとして解釈される。食い違いを避けるため操作ごと失敗させる。
                 _ = GlobalFree(hDrop);
                 return false;
             }
@@ -49,7 +42,6 @@ internal static partial class WindowsFileClipboard
             EmptyClipboard();
             if (SetClipboardData(CfHdrop, hDrop) == 0)
             {
-                // 設定に失敗したときは所有権がクリップボードへ移らないので、こちらで解放する。
                 _ = GlobalFree(hDrop);
                 if (hEffect != 0)
                 {
@@ -67,8 +59,6 @@ internal static partial class WindowsFileClipboard
                     EmptyClipboard();
                     return false;
                 }
-
-                // コピーは効果指定が無くても既定でコピー扱いになるので続行する。
             }
 
             return true;
@@ -79,7 +69,6 @@ internal static partial class WindowsFileClipboard
         }
     }
 
-    /// <summary>クリップボードのファイルを読む。ファイルが無い・読めないときは null。</summary>
     public static FileClipboardContent? TryGetFiles()
     {
         if (!IsClipboardFormatAvailable(CfHdrop) || !TryOpenClipboard())
@@ -118,7 +107,6 @@ internal static partial class WindowsFileClipboard
         }
     }
 
-    /// <summary>クリップボードが <paramref name="sequence"/> の世代のままなら空にする。</summary>
     public static bool ClearIfUnchanged(long sequence)
     {
         if (sequence <= 0 || !TryOpenClipboard())
@@ -128,7 +116,6 @@ internal static partial class WindowsFileClipboard
 
         try
         {
-            // 確認から削除まで同じ OpenClipboard の間に行い、外部の書き換えを挟ませない。
             return GetClipboardSequenceNumber() == sequence && EmptyClipboard();
         }
         finally
@@ -137,7 +124,6 @@ internal static partial class WindowsFileClipboard
         }
     }
 
-    // 項目ごとに必要な長さを問い合わせてから確保する（長いパスが黙って切り詰められないように）。
     private static unsafe string? ReadPath(nint hDrop, uint index)
     {
         var needed = DragQueryFileW(hDrop, index, 0, 0);
@@ -181,7 +167,6 @@ internal static partial class WindowsFileClipboard
 
     private static unsafe nint CreateHDrop(IReadOnlyList<string> paths)
     {
-        // DROPFILES (20 bytes) + 各パス (NUL 終端) + 終端 NUL
         var joined = string.Join('\0', paths) + "\0\0";
         var bytes = 20 + joined.Length * 2;
         var handle = GlobalAlloc(GmemMoveable, (nuint)bytes);
@@ -197,11 +182,11 @@ internal static partial class WindowsFileClipboard
             return 0;
         }
 
-        Marshal.WriteInt32(pointer, 0, 20); // pFiles
-        Marshal.WriteInt32(pointer, 4, 0);  // pt.x
-        Marshal.WriteInt32(pointer, 8, 0);  // pt.y
-        Marshal.WriteInt32(pointer, 12, 0); // fNC
-        Marshal.WriteInt32(pointer, 16, 1); // fWide
+        Marshal.WriteInt32(pointer, 0, 20);
+        Marshal.WriteInt32(pointer, 4, 0);
+        Marshal.WriteInt32(pointer, 8, 0);
+        Marshal.WriteInt32(pointer, 12, 0);
+        Marshal.WriteInt32(pointer, 16, 1);
         fixed (char* source = joined)
         {
             Buffer.MemoryCopy(source, (void*)(pointer + 20), joined.Length * 2, joined.Length * 2);
@@ -231,7 +216,6 @@ internal static partial class WindowsFileClipboard
         return handle;
     }
 
-    /// <summary>他プロセスが一時的にクリップボードを開いている場合だけ短時間再試行する。</summary>
     private static bool TryOpenClipboard()
     {
         for (var attempt = 0; attempt < OpenClipboardAttempts; attempt++)
@@ -284,7 +268,6 @@ internal static partial class WindowsFileClipboard
     [LibraryImport("kernel32.dll")]
     private static partial nint GlobalAlloc(uint flags, nuint bytes);
 
-    /// <summary>クリップボードへ所有権が移らなかったときだけ呼ぶ（移った後に呼ぶと二重解放になる）。</summary>
     [LibraryImport("kernel32.dll")]
     private static partial nint GlobalFree(nint handle);
 

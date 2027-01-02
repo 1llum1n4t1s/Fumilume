@@ -9,7 +9,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Views;
 
-/// <summary>安全なローカル描画だけを行う Markdown プレビュー。</summary>
 public sealed class MarkdownPreview : UserControl
 {
     private const int MaximumWrappedFragmentLength = 4096;
@@ -28,8 +27,8 @@ public sealed class MarkdownPreview : UserControl
 
     public MarkdownPreview()
     {
-        // ScrollViewer を継承したカスタム型には Fluent テーマのテンプレートが当たらず、
-        // Extent / Viewport が作られない。組み込み型を内包してテーマとスクロール入力を有効にする。
+        Focusable = true;
+        IsTabStop = false;
         var scrollViewer = new ScrollViewer
         {
             HorizontalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
@@ -61,10 +60,6 @@ public sealed class MarkdownPreview : UserControl
 
     internal int RenderedBlockCount => _content.Children.Count;
 
-    /// <summary>
-    /// Binding 更新と同じ UI ターンで直接 Children を作り直すとレイアウト中の再入になることがある。
-    /// Background 優先度へ 1 回だけ積み、連続入力時は常に最新の Markdown を描く。
-    /// </summary>
     private void ScheduleRender()
     {
         if (_renderPending)
@@ -106,7 +101,7 @@ public sealed class MarkdownPreview : UserControl
                 new Thickness(0, block.Level <= 2 ? 16 : 8, 0, 2)),
             MarkdownBlockKind.Bullet => CreateText($"•  {block.Text}", 14, margin: new Thickness(18, 0, 0, 0)),
             MarkdownBlockKind.Numbered => CreateText(
-                $"{Math.Max(1, block.Number)}.  {block.Text}",
+                $"{block.Number}.  {block.Text}",
                 14,
                 margin: new Thickness(18, 0, 0, 0)),
             MarkdownBlockKind.Quote => new Border
@@ -190,8 +185,6 @@ public sealed class MarkdownPreview : UserControl
         if (text.Length <= MaximumWrappedFragmentLength)
             return paragraph;
 
-        // 長い段落を1つの TextLayout に渡すと、折返しの計算が UI を長時間占有する。
-        // 同じ段落内の Run に分け、連続した折返しと選択・コピーを維持する。
         paragraph.Text = null;
         var boundaries = StringInfo.ParseCombiningCharacters(text);
         for (var start = 0; start < text.Length;)
@@ -209,7 +202,6 @@ public sealed class MarkdownPreview : UserControl
                     end = boundaries[boundaryIndex];
                 else
                 {
-                    // 空白のない単語や接続形を持つ文字列は、上限より長くても同じ Run に保つ。
                     boundaryIndex = preferredIndex + 1;
                     while (boundaryIndex < boundaries.Length
                         && !IsShapingBoundary(text, boundaries[boundaryIndex]))

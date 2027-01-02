@@ -4,7 +4,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-/// <summary>DocumentFileService の読み書き。一時フォルダーの実ファイルを使う（本物のファイルシステムの挙動が対象）。</summary>
 public sealed class DocumentFileServiceTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"Fumilume-docfile-{Guid.NewGuid():N}");
@@ -152,24 +151,24 @@ public sealed class DocumentFileServiceTests : IDisposable
         Assert.False(saved.AsSpan().StartsWith(bom));
     }
 
-    /// <summary>
-    /// 追記中のログを読む再判定の経路。「読み始めた後に続きが書き足される」順序そのものが検証対象なので、
-    /// 読み出しの開始後に実時間を少し置いてから書き足す（本体の再判定待ちは 40 ms で、その内に追記が入る）。
-    /// </summary>
     [Fact]
     public async Task ReadRetriesWhenAUtf8CharacterIsCompletedDuringTheRead()
     {
         var path = PathOf("growing.txt");
         await File.WriteAllBytesAsync(path, [0xE3, 0x81], TestContext.Current.CancellationToken);
-        var read = new DocumentFileService().ReadAsync(path, TestContext.Current.CancellationToken);
-        await Task.Delay(10, TestContext.Current.CancellationToken);
-        await using (var writer = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+        var appended = 0;
+        var service = new DocumentFileService
         {
-            await writer.WriteAsync(new byte[] { 0x82 }, TestContext.Current.CancellationToken);
-            await writer.FlushAsync(TestContext.Current.CancellationToken);
-        }
+            WaitForAppend = async token =>
+            {
+                appended++;
+                await using var writer = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+                await writer.WriteAsync(new byte[] { 0x82 }, token);
+            },
+        };
 
-        var loaded = await read;
+        var loaded = await service.ReadAsync(path, TestContext.Current.CancellationToken);
+        Assert.Equal(1, appended);
 
         Assert.Equal(DocumentEncoding.Utf8, loaded.Encoding);
         Assert.Equal("あ", loaded.Text);
@@ -335,17 +334,6 @@ public sealed class DocumentFileServiceTests : IDisposable
         Assert.True(File.Exists(path));
     }
 
-    [Fact]
-    public void TemporaryFileCleanupRemovesAnUnlockedFile()
-    {
-        var path = PathOf("unlocked.tmp");
-        File.WriteAllText(path, "x");
-
-        DocumentFileService.TryDeleteTemporaryFile(path);
-
-        Assert.False(File.Exists(path));
-    }
-
     private static bool HasPreamble(byte[] bytes, DocumentEncoding encoding)
     {
         var preamble = encoding switch
@@ -358,5 +346,21 @@ public sealed class DocumentFileServiceTests : IDisposable
             _ => [],
         };
         return preamble.Length > 0 && bytes.AsSpan().StartsWith(preamble);
+    }
+
+    [Fact]
+    public async Task ALegacyTextReadAgainUnchangedStillCarriesTheLinkStamp()
+    {
+        using var storage = new TemporaryStorage();
+        var target = Path.Combine(storage.Path, "target.txt");
+        byte[] text = [0x93, 0xFA, 0x96, 0x7B, 0x8C, 0xEA, 0x82, 0xCC, 0x95, 0xB6, 0x8F, 0xCD, 0x81, 0x42, 0xC4];
+        await File.WriteAllBytesAsync(target, text, TestContext.Current.CancellationToken);
+        var stamp = new DiskStamp(1, 2);
+        var service = new DocumentFileService { LinkStampOf = _ => stamp };
+
+        var content = await service.ReadAsync(target, TestContext.Current.CancellationToken);
+
+        Assert.Equal(DocumentEncoding.ShiftJis, content.Encoding);
+        Assert.Equal(stamp, content.LinkStamp);
     }
 }

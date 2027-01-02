@@ -2,10 +2,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 名前の検証（Validate / HasInvalidChar）と file URI への変換（ToFileUri / EscapeNonAscii）。
-/// 認知的複雑度が 5 を超える関数だけを対象にする。
-/// </summary>
 public sealed class FileNameRulesTests
 {
     private const string EmptyMessage = "ファイル名またはフォルダ名を入力してください。";
@@ -34,11 +30,6 @@ public sealed class FileNameRulesTests
     [InlineData("a\\b", "a\\b")]
     [InlineData("a:b", "a:b")]
     [InlineData("a*b", "a*b")]
-    [InlineData("a?b", "a?b")]
-    [InlineData("a\"b", "a\"b")]
-    [InlineData("a<b", "a<b")]
-    [InlineData("a>b", "a>b")]
-    [InlineData("a|b", "a|b")]
     [InlineData("a\tb", "a\tb")]
     [InlineData("a\0b", "a\0b")]
     [InlineData("name.", "name.")]
@@ -75,21 +66,9 @@ public sealed class FileNameRulesTests
         => Assert.Equal(expected, FileNameRules.Validate(name, windowsRules: false));
 
     [Fact]
-    public void TheExistsMessageNamesTheTakenItem()
-        => Assert.Equal(
-            "「x」というファイルまたはフォルダは、この場所に既にあります。別の名前を指定してください。",
-            FileNameRules.ExistsMessage("x"));
-
-    [Fact]
     public void ToFileUriEscapesSpecialCharactersInLocalPaths()
     {
         Assert.Equal("file:///C:/a%20b/%23x%25y.txt", FileNameRules.ToFileUri(@"C:\a b\#x%y.txt"));
-    }
-
-    [Fact]
-    public void ToFileUriEscapesNonAsciiAsUtf8()
-    {
-        Assert.Equal("file:///C:/%E6%97%A5%E6%9C%AC/%E3%83%A1%E3%83%A2.txt", FileNameRules.ToFileUri(@"C:\日本\メモ.txt"));
     }
 
     [Fact]

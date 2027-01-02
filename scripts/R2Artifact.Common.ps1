@@ -1,5 +1,4 @@
 #requires -Version 7.2
-# 公開関数の互換入口。manifest・path・転送の正本は同梱 R2Transfer.Core.cs。
 . "$PSScriptRoot/R2Distribution.Common.ps1"
 function Get-R2ArtifactIdentity {
     param([string]$AccountId, [string]$Bucket, [string]$Name, [string]$Repository, [string]$Commit, [string]$RunId, [string]$RunAttempt)

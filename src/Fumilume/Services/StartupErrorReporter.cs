@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 
 namespace Fumilume.Services;
 
-/// <summary>Avalonia の起動前に失敗した場合に OS の標準ダイアログで通知する。</summary>
 internal static partial class StartupErrorReporter
 {
     private const uint ErrorIcon = 0x00000010;
@@ -39,7 +38,6 @@ internal static partial class StartupErrorReporter
             }
             catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception)
             {
-                // 標準ダイアログを起動できない場合も失敗内容を捨てない。
             }
         }
 

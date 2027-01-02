@@ -4,11 +4,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 改名・移動・削除の間は PDF を閉じてファイルの保持を外し、終わったら新しいパス（無ければ元のパス）で開き直す。
-/// その開き直し（位置・ピン・選択・倍率の復元と、移動先が開けないときの退避）を、実 PDF と実ファイルで確認する。
-/// シェル操作そのものは、渡した関数が実ファイルを動かして成功・失敗を返す。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class PdfTabShellOperationTests(HeadlessAppFixture fixture)
 {
@@ -35,7 +30,6 @@ public sealed class PdfTabShellOperationTests(HeadlessAppFixture fixture)
         public PdfDocumentViewModel PdfOf(string path)
             => Vm.Tabs.OfType<PdfDocumentViewModel>().Single(pdf => FileNameRules.ArePathsEqual(pdf.FilePath, path));
 
-        /// <summary>path を newPath へ動かし、動かしたことを成功として返す操作。</summary>
         public Func<Task<ShellOperationResult>> Move(string path, string newPath) => () =>
         {
             File.Move(path, newPath);
@@ -51,7 +45,6 @@ public sealed class PdfTabShellOperationTests(HeadlessAppFixture fixture)
         using var storage = new TemporaryStorage();
         var root = Path.Combine(storage.Path, "work");
         Directory.CreateDirectory(root);
-        // 開けない移動先は利用者へエラーとして伝わる。ここでは例外にせず受け流す。
         var vm = new MainWindowViewModel(new DocumentFileService(), new IgnoringErrorDialogs(), new AppSettings());
         SingleThreadedAsync.Run(async () =>
         {
@@ -244,7 +237,6 @@ public sealed class PdfTabShellOperationTests(HeadlessAppFixture fixture)
         var missing = ctx.PathOf("never-created.pdf");
         await ctx.Vm.OpenPathsAsync([path]);
 
-        // 移動したと報告されたが、移動先のファイルはない（元のファイルは残っている）。
         await ctx.RunAsync(path, () => Task.FromResult(ShellOperationResult.Success([new ShellTransfer(path, missing)])));
 
         Assert.Equal([path], ctx.Vm.Tabs.OfType<PdfDocumentViewModel>().Select(pdf => pdf.FilePath));

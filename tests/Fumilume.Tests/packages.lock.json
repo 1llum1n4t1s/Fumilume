@@ -125,10 +125,10 @@
       },
       "Avalonia.Themes.Fluent": {
         "type": "Transitive",
-        "resolved": "12.2.1",
-        "contentHash": "Da+juhSGx7lg/X/JPaT/FNr+w2oGdgl+Ezc3nGn/pKBBCvl8cWFNApBbhXLVarMeKpqZQ826Bb9EF3cNc3GWMw==",
+        "resolved": "12.2.2",
+        "contentHash": "bK+BEe9eORVknbfNDcjk3XFHtgkIqTOnyT4SX5IMkvN/ZVV4eby3MclqpboZam32KJLpGxLteFll2CWmg5JddA==",
         "dependencies": {
-          "Avalonia": "12.2.1"
+          "Avalonia": "12.2.2"
         }
       },
       "Avalonia.Win32": {
@@ -295,10 +295,10 @@
       },
       "VelopackUpdateDialog.Avalonia": {
         "type": "Transitive",
-        "resolved": "1.0.28",
-        "contentHash": "Gie/nocqTgbZf+18SPEYQg0NOH8yKsWLyiXk4ozZCGzSvP8fn+Goz5DMUtrfUUk1oRLHyIjvU1rvb++H49lVig==",
+        "resolved": "1.0.29",
+        "contentHash": "0vHvBM9fpcTn/j7RF6UbrpsCb5bzxDL9Ie2B2qZjecAvP52mnNP5B5LfS96NyqQDOUmyMxDrEMnl0Ajdj/lO0g==",
         "dependencies": {
-          "Avalonia": "12.2.1",
+          "Avalonia": "12.2.2",
           "CommunityToolkit.Mvvm": "8.4.2",
           "Velopack": "1.2.161"
         }
@@ -377,12 +377,12 @@
           "Avalonia": "[12.2.2, )",
           "Avalonia.AvaloniaEdit": "[12.0.0, )",
           "Avalonia.Desktop": "[12.2.2, )",
-          "Avalonia.Themes.Fluent": "[12.2.1, )",
+          "Avalonia.Themes.Fluent": "[12.2.2, )",
           "CommunityToolkit.Mvvm": "[8.4.2, )",
           "PdfPig": "[0.1.16, )",
           "SuperLightLogger": "[1.0.24, )",
           "Velopack": "[1.2.161, )",
-          "VelopackUpdateDialog.Avalonia": "[1.0.28, )"
+          "VelopackUpdateDialog.Avalonia": "[1.0.29, )"
         }
       }
     },

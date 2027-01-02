@@ -2,42 +2,34 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ae="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
         xmlns:aer="clr-namespace:AvaloniaEdit.Rendering;assembly=AvaloniaEdit"
+        xmlns:s="using:Fumilume.Services"
         xmlns:v="using:Fumilume.Views"
         xmlns:vm="using:Fumilume.ViewModels">
-    <!-- メインウィンドウの見た目。MainWindow.axaml には構造だけを残し、体裁はここへ集約する。 -->
 
     <Styles.Resources>
-        <!-- タブ 1 行の高さ。項目テンプレート側（MainWindow.axaml）の Grid.Height と、この ControlTheme の
-             MinHeight の両方で使うため、値を 1 つのリソースへ寄せてある。変えるときはタブ列の行
-             （MainWindow.axaml の WorkspaceGrid の Row0 = 高さ + 6）も合わせる。 -->
-        <x:Double x:Key="TabItemHeight">43</x:Double>
-        <!-- 横タブ 1 枚の幅（固定）。 -->
-        <x:Double x:Key="TabItemWidth">180</x:Double>
-        <!-- 選択形の角の半径（上の角と足元の逆角丸で共通）と、それに合わせた一覧の余白・はみ出し。 -->
-        <x:Double x:Key="TabCornerRadius">14</x:Double>
-        <Thickness x:Key="TabListPadding">28,0,14,0</Thickness>
-        <Thickness x:Key="TabListOverflowPadding">14,0</Thickness>
-        <Thickness x:Key="TabShapeMargin">-14,0,-14,-1</Thickness>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="avares://Fumilume/Styles/FolderTreeTheme.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <x:Double x:Key="TabItemHeight">43</x:Double>
+            <x:Double x:Key="TabItemWidth">180</x:Double>
+            <x:Double x:Key="TabCornerRadius">14</x:Double>
+            <Thickness x:Key="TabListPadding">28,0,14,0</Thickness>
+            <Thickness x:Key="TabListOverflowPadding">14,0</Thickness>
+            <Thickness x:Key="TabShapeMargin">-14,0,-14,-1</Thickness>
+        </ResourceDictionary>
     </Styles.Resources>
 
-    <!-- 横タブの見た目。非選択は形なし（文字だけ）で、ホバーで角丸の面が淡く出る。選択は TabShape
-         （上の左右が丸く、下は外向きの逆角丸で本文パネルの上枠へ S 字に繋がる）を描く。
-         色は App.axaml の Tab 系トークンを使い、アクセント色ではなくテーマ内の明暗差で示す。
-         ListBox の余白: 左 = 本文パネルの角丸 14 + 選択形のはみ出し（TabCornerRadius）、右 = はみ出し分
-         （ScrollViewer は表示範囲で切り抜くため、余白がないと選択形の端が切れる）。 -->
     <Style Selector="ListBox.workspacetabs">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="{DynamicResource TabListPadding}" />
     </Style>
-    <!-- あふれているときは ‹ が左隣にあるので、左は選択形のはみ出し分だけでよい
-         （縮める 14 は TabStripPanel.OverflowPaddingTrim と揃える）。 -->
     <Style Selector="ListBox.workspacetabs.overflowing">
         <Setter Property="Padding" Value="{DynamicResource TabListOverflowPadding}" />
     </Style>
     <Style Selector="ListBox.workspacetabs ListBoxItem">
         <Setter Property="Padding" Value="0" />
-        <!-- 高さと幅は固定。項目テンプレート側の Grid.Height も同じ TabItemHeight を使う。 -->
         <Setter Property="MinHeight" Value="{DynamicResource TabItemHeight}" />
         <Setter Property="Width" Value="{DynamicResource TabItemWidth}" />
         <Setter Property="Margin" Value="0" />
@@ -47,9 +39,6 @@
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Stretch" />
-        <!-- 既定テンプレートの選択枠・押下色を使わず、区切り線・ホバー面・選択形・内容だけを重ねる。
-             PART_Shape は容器の外へ左右 TabCornerRadius・下 1px はみ出す（IsHitTestVisible=False なので、クリックは
-             矩形の容器が受ける）。 -->
         <Setter Property="Template">
             <ControlTemplate>
                 <Panel Background="Transparent" ClipToBounds="False">
@@ -67,9 +56,6 @@
                                 TopRadius="{DynamicResource TabCornerRadius}" FlareRadius="{DynamicResource TabCornerRadius}"
                                 Fill="{DynamicResource ContentBg}" Stroke="{DynamicResource Divider}"
                                 HoverFill="{DynamicResource TabHoverBg}" />
-                    <!-- 名前を PART_ContentPresenter にしない: FluentTheme の ListBoxItem は
-                         :selected / :pointerover でその名前の Background を青で塗るため、選択形と
-                         ホバー面が覆い隠される。 -->
                     <ContentPresenter Name="PART_TabContent"
                                       Background="{TemplateBinding Background}"
                                       Content="{TemplateBinding Content}"
@@ -81,32 +67,50 @@
             </ControlTemplate>
         </Setter>
     </Style>
-    <!-- ホバー面が濃いぶん、文字も主色にして読めるようにする。 -->
+    <Style Selector="ListBox.workspacetabs ListBoxItem" x:DataType="vm:WorkspaceTabViewModel">
+        <Setter Property="(AutomationProperties.Name)" Value="{Binding AutomationName}" />
+    </Style>
+    <Style Selector="ListBox#CommandPaletteList ListBoxItem" x:DataType="vm:CommandPaletteEntry">
+        <Setter Property="(AutomationProperties.Name)" Value="{Binding AutomationName}" />
+    </Style>
+    <Style Selector="ListBox#OutlineList ListBoxItem" x:DataType="s:OutlineItem">
+        <Setter Property="(AutomationProperties.Name)" Value="{Binding Title}" />
+    </Style>
+    <Style Selector="ListBox#BookmarkList ListBoxItem" x:DataType="vm:BookmarkEntry">
+        <Setter Property="(AutomationProperties.Name)">
+            <MultiBinding StringFormat="{}{0} 行 {1}">
+                <Binding Path="Location" />
+                <Binding Path="Display" />
+            </MultiBinding>
+        </Setter>
+    </Style>
+    <Style Selector="ListBox.grepresults ListBoxItem" x:DataType="vm:GrepMatchItem">
+        <Setter Property="(AutomationProperties.Name)">
+            <MultiBinding StringFormat="{}{0} {1}">
+                <Binding Path="Location" />
+                <Binding Path="Preview" />
+            </MultiBinding>
+        </Setter>
+    </Style>
     <Style Selector="ListBox.workspacetabs ListBoxItem:pointerover">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
-    <!-- 区切り線は先頭・選択中・選択の右隣で消す（MainWindow.TabStrip.cs が noseparator を付け直す）。 -->
     <Style Selector="ListBox.workspacetabs ListBoxItem.noseparator /template/ Border#PART_Separator">
         <Setter Property="IsVisible" Value="False" />
     </Style>
-    <!-- ホバー中のタブ自身の左の線も消す（面の左端と線が並ぶのを避ける）。 -->
     <Style Selector="ListBox.workspacetabs ListBoxItem:pointerover /template/ Border#PART_Separator">
         <Setter Property="IsVisible" Value="False" />
     </Style>
-    <!-- 表示範囲の端で一部しか見えないタブの「×」は隠す（MainWindow.TabStrip.cs が edgecut を付ける）。
-         持ち主のない × に見えて誤って押すのを防ぐ。 -->
     <Style Selector="ListBox.workspacetabs ListBoxItem.edgecut Button.tabclose">
         <Setter Property="Opacity" Value="0" />
         <Setter Property="IsHitTestVisible" Value="False" />
     </Style>
-    <!-- ホバー・押下は非選択だけ。選択タブは形そのものが目印なので面を足さない。 -->
     <Style Selector="ListBox.workspacetabs ListBoxItem:pointerover:not(:selected) /template/ Border#PART_Hover">
         <Setter Property="Opacity" Value="1" />
     </Style>
     <Style Selector="ListBox.workspacetabs ListBoxItem:pressed:not(:selected) /template/ Border#PART_Hover">
         <Setter Property="Opacity" Value="1" />
     </Style>
-    <!-- 選択中: 形を出し、隣のタブへ重ねる。文字は主色。 -->
     <Style Selector="ListBox.workspacetabs ListBoxItem:selected">
         <Setter Property="ZIndex" Value="1" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
@@ -114,14 +118,10 @@
     <Style Selector="ListBox.workspacetabs ListBoxItem:selected /template/ v|TabShape#PART_Shape">
         <Setter Property="IsVisible" Value="True" />
     </Style>
-    <!-- 設定タブの本文は SettingsPageBg なので、継ぎ目の塗りも合わせる。 -->
     <Style Selector="ListBox.workspacetabs ListBoxItem.settingstab /template/ v|TabShape#PART_Shape">
         <Setter Property="Fill" Value="{DynamicResource SettingsPageBg}" />
     </Style>
 
-    <!-- タブ列のボタン。外形の高さはタブと同じ（TabItemHeight）で、面は MaxHeight でそれを超えない。
-         種類は 3 つ: 基本は＋（面 36x35）、sidetoggle は開閉ボタン（面 36x36）、tabscroll は ‹ ›
-         （常に見える 27x27 の面）。＋と開閉ボタンはホバーで面（TabHoverBg）が出る。 -->
     <Style Selector="Button.tabaction">
         <Setter Property="Width" Value="36" />
         <Setter Property="Height" Value="{DynamicResource TabItemHeight}" />
@@ -147,14 +147,12 @@
     <Style Selector="Button.tabaction:pointerover">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
-    <!-- 押下とキーボードフォーカスも面で示す（テンプレートが既定のフォーカス表示を持たないため）。 -->
     <Style Selector="Button.tabaction:pressed /template/ Border#PART_Hover, Button.tabaction:focus-visible /template/ Border#PART_Hover">
         <Setter Property="Opacity" Value="1" />
     </Style>
     <Style Selector="Button.tabaction:pressed, Button.tabaction:focus-visible">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
-    <!-- ホバーと見分けられるように、キーボードフォーカスにだけ枠を足す。 -->
     <Style Selector="Button.tabaction:focus-visible /template/ Border#PART_Hover">
         <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
         <Setter Property="BorderThickness" Value="2" />
@@ -168,8 +166,6 @@
     <Style Selector="Button.tabaction.sidetoggle /template/ Border#PART_Hover">
         <Setter Property="Height" Value="36" />
     </Style>
-    <!-- ‹ ›。幅 38 は MainWindow.axaml の TabStripPanel.ScrollButtonWidth と合わせる。タブの裾が列の端まで
-         届くので、面との間を 4px 以上空ける。無効時はボタン全体ではなく面（PART_Face）だけを薄くする。 -->
     <Style Selector="Button.tabaction.tabscroll">
         <Setter Property="Width" Value="38" />
         <Setter Property="Template">
@@ -198,7 +194,6 @@
         <Setter Property="Opacity" Value="1" />
     </Style>
 
-    <!-- 左サイドの各パネルの見出し行。操作ボタン（28px）の有無で高さが変わらないように固定する。 -->
     <Style Selector="Grid.sideheading">
         <Setter Property="Height" Value="28" />
         <Setter Property="Margin" Value="8,2,6,6" />
@@ -212,7 +207,6 @@
         <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
     </Style>
 
-    <!-- 左サイドのパネル切り替え。今どのパネルを見ているかは塗りと下線で示す（文言を入れる幅が無い）。 -->
     <Style Selector="Button.panelswitch">
         <Setter Property="Width" Value="32" />
         <Setter Property="Height" Value="26" />
@@ -236,15 +230,12 @@
         <Setter Property="Background" Value="{DynamicResource PanelSwitchActiveBg}" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
-    <!-- 塗りの濃淡だけでは選択の差が弱いので下線を足す。下の角は丸めず線をまっすぐにする。
-         Fluent はホバー時に presenter の枠色を塗り替えるため、presenter 側へ指定する。 -->
     <Style Selector="Button.panelswitch.active /template/ ContentPresenter#PART_ContentPresenter, Button.panelswitch.active:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.panelswitch.active:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
         <Setter Property="BorderThickness" Value="0,0,0,2" />
         <Setter Property="CornerRadius" Value="8,8,0,0" />
     </Style>
 
-    <!-- アウトラインとブックマークの一覧。他の一覧より行を詰めて、一度に見える件数を稼ぐ。 -->
     <Style Selector="ListBox.sidelist">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
@@ -255,7 +246,6 @@
         <Setter Property="MinHeight" Value="0" />
     </Style>
 
-    <!-- 一覧が空のときの案内。空白のままだと「壊れている」と読めてしまう。 -->
     <Style Selector="TextBlock.sideempty">
         <Setter Property="Margin" Value="14,0" />
         <Setter Property="FontSize" Value="12" />
@@ -266,7 +256,6 @@
         <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
     </Style>
 
-    <!-- フォルダ横断検索の結果。1 行 1 一致なので、行を詰めて一覧性を優先する。 -->
     <Style Selector="ListBox.grepresults">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
@@ -278,9 +267,6 @@
         <Setter Property="MinHeight" Value="0" />
     </Style>
 
-    <!-- タブの閉じるボタン（Kiriha と同じ 18px の丸）。ホバー面は Fluent の既定テンプレートが
-         ContentPresenter へ直接塗るため、Button 本体ではなくテンプレート内を狙って上書きする。
-         固定タブは末尾が閉じるボタンではなくピンの目印になるので、ここでは未固定タブの分だけを持つ。 -->
     <Style Selector="Button.tabclose">
         <Setter Property="Width" Value="18" />
         <Setter Property="Height" Value="18" />
@@ -296,13 +282,11 @@
         <Setter Property="Background" Value="{DynamicResource TabCloseHoverBg}" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
-    <!-- 押下は hover より一段濃い面（pointerover と同時に立つので、後ろに書いて勝たせる）。 -->
     <Style Selector="Button.tabclose:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource TabClosePressedBg}" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
 
-    <!-- コマンドバーのボタン。アイコンのみ・アイコン＋文言のどちらでも高さが揃うようにする。 -->
     <Style Selector="Button.command">
         <Setter Property="Height" Value="38" />
         <Setter Property="Padding" Value="12,0" />
@@ -318,12 +302,10 @@
     <Style Selector="Button.command:disabled">
         <Setter Property="Opacity" Value="0.4" />
     </Style>
-    <!-- Fluent 既定の無効時の地は、有効なボタンより目立つ灰色の塊になるので消す。 -->
     <Style Selector="Button.command:disabled /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="Transparent" />
     </Style>
 
-    <!-- VS Code と同じく、ステータスの文字コード・改行コードそのものを選択入口にする。 -->
     <Style Selector="Button.statusitem">
         <Setter Property="MinWidth" Value="38" />
         <Setter Property="Height" Value="26" />
@@ -339,8 +321,6 @@
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
 
-    <!-- コードから組み立てるプレビューにも動的リソースをスタイルとして適用する。
-         VisualTree へ付く前の TryFindResource は色を取得できず、ダークテーマで本文が黒くなる。 -->
     <Style Selector="v|MarkdownPreview SelectableTextBlock">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
@@ -362,8 +342,6 @@
         <Setter Property="Background" Value="{DynamicResource Divider}" />
     </Style>
 
-    <!-- 全機能の入口。押すボタンではなく「名前を入れて引く欄」に見せたいので、
-         検索欄と同じ角丸と枠を持たせる。 -->
     <Style Selector="Button.palette">
         <Setter Property="MinWidth" Value="32" />
         <Setter Property="MaxWidth" Value="340" />
@@ -383,7 +361,6 @@
         <Setter Property="BorderBrush" Value="{DynamicResource Divider}" />
     </Style>
 
-    <!-- 狭いツールバーでは余白を詰め、コマンド欄が右の列へ重ならない幅を残す。 -->
     <Style Selector="Grid.compact Button.command">
         <Setter Property="Padding" Value="8,0" />
     </Style>
@@ -401,30 +378,20 @@
         <Setter Property="LineNumbersMargin" Value="12,0,10,0" />
     </Style>
 
-    <!-- AvaloniaEdit の既定リンク色 Brushes.Blue はダーク背景で読めない。
-         TextView の公式プロパティへテーマ色を渡し、リンクらしい下線も維持する。 -->
     <Style Selector="aer|TextView">
         <Setter Property="LinkTextForegroundBrush" Value="{DynamicResource EditorLinkForeground}" />
         <Setter Property="LinkTextUnderline" Value="True" />
     </Style>
 
-    <!-- エクスプローラーとフォルダツリーの TreeView（Classes="foldertree"）。ノードのテンプレートは
-         MainWindow.axaml の FolderNodeTemplate。選択行は一覧の左右端へ張り付かせず、他の面と同じ角丸の面にする。 -->
-    <Style Selector="TreeView.foldertree TreeViewItem" x:DataType="vm:FolderTreeNode">
-        <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+    <Style Selector="v|FolderTreeList.foldertree v|FolderTreeItem" x:DataType="vm:FolderTreeNode">
+        <Setter Property="(AutomationProperties.Name)" Value="{Binding Name}" />
         <Setter Property="MinHeight" Value="24" />
     </Style>
-    <Style Selector="TreeView.foldertree TreeViewItem /template/ Border#PART_LayoutRoot">
+    <Style Selector="v|FolderTreeList.foldertree v|FolderTreeItem /template/ Border#PART_LayoutRoot">
         <Setter Property="Margin" Value="6,1" />
         <Setter Property="CornerRadius" Value="6" />
     </Style>
-    <Style Selector="TreeView.foldertree TreeViewItem:selected /template/ Border#PART_LayoutRoot, TreeView.foldertree TreeViewItem:selected:pointerover /template/ Border#PART_LayoutRoot, TreeView.foldertree TreeViewItem:selected:focus /template/ Border#PART_LayoutRoot, TreeView.foldertree TreeViewItem:selected:focus:pointerover /template/ Border#PART_LayoutRoot">
+    <Style Selector="v|FolderTreeList.foldertree v|FolderTreeItem:selected /template/ Border#PART_LayoutRoot, v|FolderTreeList.foldertree v|FolderTreeItem:selected:pointerover /template/ Border#PART_LayoutRoot, v|FolderTreeList.foldertree v|FolderTreeItem:selected:focus /template/ Border#PART_LayoutRoot, v|FolderTreeList.foldertree v|FolderTreeItem:selected:focus:pointerover /template/ Border#PART_LayoutRoot">
         <Setter Property="Background" Value="{DynamicResource SettingsNavSelected}" />
-    </Style>
-    <Style Selector="TreeView.foldertree TreeViewItem /template/ ContentPresenter#PART_HeaderPresenter TextBlock.icon">
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
-    </Style>
-    <Style Selector="TreeView.foldertree TreeViewItem:selected /template/ ContentPresenter#PART_HeaderPresenter TextBlock.icon">
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
 </Styles>

@@ -3,12 +3,9 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>タブのメニュー操作（閉じた履歴・一括閉じ・ピン・並べ替え・再読込・コピー）を、実ファイルと fake ダイアログで確認する。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class TabActionsTests(HeadlessAppFixture fixture)
 {
-    // ---- 閉じた履歴 ----
-
     private static async Task CloseAllAsync(MainWindowViewModel vm, string[] paths)
     {
         await vm.OpenPathsAsync(paths);
@@ -69,7 +66,6 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
     {
         await CloseAllAsync(vm, paths);
 
-        // 30 件閉じても残るのは 25 件。26 回目の開き直しは何もしない。
         for (var i = 0; i < 26; i++)
         {
             await vm.ReopenClosedTabAsync();
@@ -160,7 +156,11 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
         Assert.Equal([paths[0]], vm.RecentClosedTabPaths);
     });
 
-    // ---- RemapClosedTabPaths ----
+    private static Task RenameFolderAsync(MainWindowViewModel vm, string folder, string renamed)
+        => vm.RunShellOperationAsync(
+            [folder],
+            () => Task.FromResult(ShellOperationResult.Success([new ShellTransfer(folder, renamed, MovedWhole: true)])),
+            detachPdfs: false);
 
     [Fact]
     public void RemapRewritesTheClosedPathsUnderARenamedFolder() => RunWithFiles(2, async (vm, dialogs, paths) =>
@@ -171,7 +171,7 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
         var folder = Path.GetDirectoryName(paths[0])!;
         var renamed = folder + "-renamed";
 
-        vm.RemapClosedTabPaths(folder, renamed);
+        await RenameFolderAsync(vm, folder, renamed);
 
         Assert.Equal(
             [Path.Combine(renamed, Path.GetFileName(paths[1])), Path.Combine(renamed, Path.GetFileName(paths[0]))],
@@ -185,7 +185,7 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
         await TabOf(vm, paths[0]).CloseTabCommand.ExecuteAsync(null);
         await TabOf(vm, paths[1]).CloseTabCommand.ExecuteAsync(null);
         var folder = Path.GetDirectoryName(paths[0])!;
-        vm.RemapClosedTabPaths(folder, folder + "-renamed");
+        await RenameFolderAsync(vm, folder, folder + "-renamed");
 
         await vm.ReopenClosedTabAsync();
 
@@ -199,14 +199,12 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
         await TabOf(vm, paths[0]).CloseTabCommand.ExecuteAsync(null);
         await TabOf(vm, paths[1]).CloseTabCommand.ExecuteAsync(null);
         var folder = Path.GetDirectoryName(paths[0])!;
-        vm.RemapClosedTabPaths(folder, folder + "-renamed");
+        await RenameFolderAsync(vm, folder, folder + "-renamed");
 
         await vm.ReopenClosedTabAsync();
 
         Assert.DoesNotContain(vm.Documents, document => document.FilePath is not null);
     });
-
-    // ---- 一括閉じ ----
 
     [Fact]
     public void BulkCloseStopsWhenTheUnsavedPromptIsCancelled() => RunWithFiles(4, async (vm, dialogs, paths) =>
@@ -254,8 +252,6 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
         Assert.Equal([paths[2], paths[1]], vm.RecentClosedTabPaths);
     });
 
-    // ---- ピン・並べ替え ----
-
     [Fact]
     public void PinnedTabsMoveToTheFrontOfTheirGroup() => RunWithFiles(4, async (vm, dialogs, paths) =>
     {
@@ -293,7 +289,6 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
 
     private static readonly string[] SortNames = ["z.txt", "a.txt", "m.txt", "b.txt"];
 
-    /// <summary>m.txt をピン留めし、設定タブを加え、z.txt を選択した状態。</summary>
     private static async Task PrepareSortAsync(MainWindowViewModel vm, string[] paths)
     {
         await vm.OpenPathsAsync(paths);
@@ -391,8 +386,6 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
         Assert.Same(TabOf(vm, paths[0]), vm.SelectedTab);
     });
 
-    // ---- 新しいタブを下に ----
-
     private static async Task PrepareNewTabBelowAsync(MainWindowViewModel vm, string[] paths)
     {
         await vm.OpenPathsAsync(paths);
@@ -405,7 +398,6 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
     {
         await PrepareNewTabBelowAsync(vm, paths);
 
-        // [pinned, 0, 1, settings]: 通常群の先頭タブの直後。
         vm.NewTabBelow(TabOf(vm, paths[0]));
 
         Assert.Equal(2, vm.Tabs.IndexOf(vm.SelectedTab!));
@@ -451,9 +443,6 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
         Assert.True(vm.Tabs[^1].IsSettingsTab);
     });
 
-    // ---- 再読込 ----
-
-    /// <summary>paths[0] はディスクで書き換え済み、paths[1] は未保存の編集あり。確認を断る。</summary>
     private static async Task PrepareReloadAsync(MainWindowViewModel vm, StubDialogs dialogs, string[] paths)
     {
         await vm.OpenPathsAsync(paths);
@@ -469,7 +458,6 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
 
         await vm.ReloadAllTabsAsync();
 
-        // 先に並ぶ paths[0] は読み直され、未保存の paths[1] で止まり、後ろの paths[2] は触れない。
         Assert.Equal(
             ("changed on disk", "edited", "x"),
             (TabOf(vm, paths[0]).Text, TabOf(vm, paths[1]).Text, TabOf(vm, paths[2]).Text));
@@ -485,13 +473,11 @@ public sealed class TabActionsTests(HeadlessAppFixture fixture)
         Assert.Equal(1, dialogs.Confirmations);
     });
 
-    // ---- コピー ----
-
     [Fact]
     public void CopyTabNameCopiesTheFileName() => RunWithFiles(2, async (vm, dialogs, paths) =>
     {
         await vm.OpenPathsAsync(paths);
-        TabOf(vm, paths[0]).Text = "edited"; // 変更印（●）はタブ名のコピーに含めない。
+        TabOf(vm, paths[0]).Text = "edited";
 
         await vm.CopyTabNameAsync(TabOf(vm, paths[0]));
 

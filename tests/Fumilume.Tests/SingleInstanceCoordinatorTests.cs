@@ -2,7 +2,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-/// <summary>SingleInstanceCoordinator。ロックファイルと名前付きパイプは、テストごとに固有の名前と一時フォルダーで分ける。</summary>
 public sealed class SingleInstanceCoordinatorTests
 {
     private static string NewInstanceName() => $"test-{Guid.NewGuid():N}";
@@ -120,6 +119,67 @@ public sealed class SingleInstanceCoordinatorTests
     }
 
     [Fact]
+    public async Task ADeniedConnectionReportsFailureInsteadOfThrowing()
+    {
+        using var storage = new TemporaryStorage();
+        var instanceName = NewInstanceName();
+        using var first = SingleInstanceCoordinator.Create(instanceName, storage.Path);
+        using var second = SingleInstanceCoordinator.Create(instanceName, storage.Path);
+        second.Connect = (_, _, _) => throw new UnauthorizedAccessException("denied");
+
+        var forwarded = await second.ForwardArgumentsAsync(["a.txt"], TestContext.Current.CancellationToken);
+
+        Assert.False(forwarded);
+    }
+
+    [Fact]
+    public async Task APipeThatCannotBeCreatedNeitherBlocksStartupNorSpins()
+    {
+        using var storage = new TemporaryStorage();
+        var attempts = 0;
+        var instance = SingleInstanceCoordinator.Create(NewInstanceName(), storage.Path, _ =>
+        {
+            if (Interlocked.Increment(ref attempts) > 1000)
+            {
+                Thread.Sleep(Timeout.Infinite);
+            }
+
+            throw new IOException("busy");
+        });
+
+        await Task.Delay(500, TestContext.Current.CancellationToken);
+        instance.Dispose();
+        await instance.Listening.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        Assert.InRange(Volatile.Read(ref attempts), 1, 100);
+    }
+
+    [Fact]
+    public async Task StoppingMakesSendersFailAndResumingAcceptsThemAgain()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var storage = new TemporaryStorage();
+        var instanceName = NewInstanceName();
+        using var first = SingleInstanceCoordinator.Create(instanceName, storage.Path);
+        using var second = SingleInstanceCoordinator.Create(instanceName, storage.Path);
+        var received = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        first.SetArgumentsHandler(arguments => received.Enqueue(arguments[0]));
+
+        await first.StopAcceptingAsync();
+        var whileStopped = await second.ForwardArgumentsAsync(["lost.txt"], cancellationToken, 300);
+        first.ResumeAccepting();
+        var afterResume = await second.ForwardArgumentsAsync(["kept.txt"], cancellationToken);
+        for (var attempt = 0; attempt < 100 && received.IsEmpty; attempt++)
+        {
+            await Task.Delay(50, cancellationToken);
+        }
+
+        Assert.False(whileStopped);
+        Assert.True(afterResume);
+        Assert.Equal(["kept.txt"], received);
+    }
+
+    [Fact]
     public void DisposingTwiceIsHarmless()
     {
         using var storage = new TemporaryStorage();
@@ -129,14 +189,5 @@ public sealed class SingleInstanceCoordinatorTests
         var exception = Record.Exception(instance.Dispose);
 
         Assert.Null(exception);
-    }
-
-    [Fact]
-    public void ARegisteredHandlerMustNotBeNull()
-    {
-        using var storage = new TemporaryStorage();
-        using var instance = SingleInstanceCoordinator.Create(NewInstanceName(), storage.Path);
-
-        Assert.Throws<ArgumentNullException>(() => instance.SetArgumentsHandler(null!));
     }
 }

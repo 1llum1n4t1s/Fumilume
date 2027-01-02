@@ -3,38 +3,27 @@ using System.Runtime.InteropServices.Marshalling;
 
 namespace Fumilume.Services;
 
-/// <summary>
-/// IFileOperation の項目別完了通知を記録するシンク。実際に済んだ移動・コピー・改名・削除の実パス
-/// （名前衝突の自動改名後の名前を含む）と、項目別の失敗 HRESULT を集める。PerformOperations の全体 HRESULT だけでは
-/// 非対話フラグ下の個別失敗を成功と取り違え得るため、Post* の結果も正本にする。
-/// 通知はすべて操作を実行している STA スレッド上で呼ばれるので、ロックは持たない。
-/// </summary>
 [GeneratedComClass]
 internal sealed partial class WindowsFileOperationSink : IFileOperationProgressSink
 {
     private const int SigdnDesktopAbsoluteParsing = unchecked((int)0x80028000);
     private const int SigdnFilesysPath = unchecked((int)0x80058000);
 
+    private const int CopyEngineDontProcessChildren = 0x00270008;
+
     private readonly Dictionary<string, int> _itemFailures = new(StringComparer.OrdinalIgnoreCase);
     private int? _finishFailureHResult;
 
-    /// <summary>済んだ改名（元のパス, 新しいパス）。</summary>
     public List<ShellTransfer> Renamed { get; } = [];
 
-    /// <summary>済んだ移動。</summary>
     public List<ShellTransfer> Moved { get; } = [];
 
-    /// <summary>済んだコピー。</summary>
     public List<ShellTransfer> Copied { get; } = [];
 
-    /// <summary>削除の通知が成功だった項目（Destination は空文字列）。完全に消えたかは呼び出し側が確かめる。</summary>
     public List<ShellTransfer> Deleted { get; } = [];
 
-    /// <summary>まだ成功が確認できていない項目の失敗、または全体完了の失敗 HRESULT。</summary>
     public int? FirstFailureHResult => _itemFailures.Count > 0 ? _itemFailures.First().Value : _finishFailureHResult;
 
-    // Post* の IShellItem 引数は呼び出し元（IFileOperation）が所有する借用ポインター。nint で受け、
-    // ここで借用の RCW を作り、使い終えたら自分が AddRef した分だけを解放する。
     public int PostDeleteItem(uint flags, nint item, int deleteResult, nint newlyCreated)
     {
         WithBorrowedItems(item, newlyCreated, (shellItem, created) =>
@@ -51,19 +40,19 @@ internal sealed partial class WindowsFileOperationSink : IFileOperationProgressS
 
     public int PostRenameItem(uint flags, nint item, string newName, int renameResult, nint newlyCreated)
     {
-        WithBorrowedItems(item, newlyCreated, (shellItem, created) => RecordTransfer(Renamed, shellItem, renameResult, created));
+        WithBorrowedItems(item, newlyCreated, (shellItem, created) => RecordTransfer(Renamed, shellItem, renameResult, created, renameResult == CopyEngineDontProcessChildren));
         return 0;
     }
 
     public int PostMoveItem(uint flags, nint item, nint destinationFolder, string? newName, int moveResult, nint newlyCreated)
     {
-        WithBorrowedItems(item, newlyCreated, (shellItem, created) => RecordTransfer(Moved, shellItem, moveResult, created));
+        WithBorrowedItems(item, newlyCreated, (shellItem, created) => RecordTransfer(Moved, shellItem, moveResult, created, moveResult == CopyEngineDontProcessChildren));
         return 0;
     }
 
     public int PostCopyItem(uint flags, nint item, nint destinationFolder, string? newName, int copyResult, nint newlyCreated)
     {
-        WithBorrowedItems(item, newlyCreated, (shellItem, created) => RecordTransfer(Copied, shellItem, copyResult, created));
+        WithBorrowedItems(item, newlyCreated, (shellItem, created) => RecordTransfer(Copied, shellItem, copyResult, created, movedWhole: false));
         return 0;
     }
 
@@ -84,7 +73,7 @@ internal sealed partial class WindowsFileOperationSink : IFileOperationProgressS
         }
     }
 
-    private void RecordTransfer(List<ShellTransfer> target, IShellItem? item, int result, IShellItem? newlyCreated)
+    private void RecordTransfer(List<ShellTransfer> target, IShellItem? item, int result, IShellItem? newlyCreated, bool movedWhole)
     {
         RememberItemResult(result, item, newlyCreated);
         var source = GetName(item);
@@ -96,7 +85,7 @@ internal sealed partial class WindowsFileOperationSink : IFileOperationProgressS
             return;
         }
 
-        target.Add(new ShellTransfer(source, destination));
+        target.Add(new ShellTransfer(source, destination, movedWhole));
     }
 
     private void RememberItemResult(int result, IShellItem? item, IShellItem? newlyCreated)
@@ -106,7 +95,6 @@ internal sealed partial class WindowsFileOperationSink : IFileOperationProgressS
         {
             if (path.Length == 0)
             {
-                // 元項目を特定できない通知は、別項目の失敗で上書きしない。
                 _itemFailures.TryAdd(path, result);
             }
             else
@@ -116,7 +104,6 @@ internal sealed partial class WindowsFileOperationSink : IFileOperationProgressS
         }
         else if (path.Length > 0 && (result == 0 || newlyCreated is not null))
         {
-            // 昇格前の REQUIRES_ELEVATION に続き、同じ項目の成功が通知される。
             _itemFailures.Remove(path);
         }
     }
@@ -150,7 +137,6 @@ internal sealed partial class WindowsFileOperationSink : IFileOperationProgressS
         return 0;
     }
 
-    // ここから下は使わないが、vtable の並びを保つために実装は省略できない。
     public int StartOperations() => 0;
 
     public int PreRenameItem(uint flags, nint item, string newName) => 0;
@@ -174,8 +160,6 @@ internal sealed partial class WindowsFileOperationSink : IFileOperationProgressS
     public int ResumeTimer() => 0;
 }
 
-/// <summary>IFileOperation の進捗通知。メソッドは vtable 順に並べる必要があるため、使わないものも省略せず宣言する。
-/// IShellItem 引数は呼び出し元所有の借用ポインターなので nint で受ける。</summary>
 [GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16)]
 [Guid("04b0f1a7-9490-44bc-96e1-4296a31252e2")]
 internal partial interface IFileOperationProgressSink

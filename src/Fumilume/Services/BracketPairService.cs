@@ -1,6 +1,5 @@
 namespace Fumilume.Services;
 
-/// <summary>コード中の括弧を文字列・コメントと区別し、深さと対応相手を求める。</summary>
 internal static class BracketPairService
 {
     private static readonly HashSet<string> CSharpExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -211,15 +210,65 @@ internal static class BracketPairService
         return count;
     }
 
-    /// <summary>
-    /// 補間文字列を 1 個のリテラルとして読み飛ばす。補間式内の文字列も辿り、内側の引用符を
-    /// 外側の終端と取り違えないようにする。
-    /// </summary>
     private static bool TrySkipInterpolatedString(string text, int start, out int endOffset)
     {
         endOffset = start;
-        var quoteOffset = -1;
-        var verbatim = false;
+        if (!TryReadInterpolatedOpening(text, start, out var quoteOffset, out var verbatim))
+        {
+            return false;
+        }
+
+        endOffset = FindInterpolatedStringEnd(text, quoteOffset, verbatim);
+        return true;
+    }
+
+    private static InterpolationFrame ReadInterpolationFrame(string text, ref int quoteOffset, bool verbatim)
+    {
+        var quoteCount = CountRun(text, quoteOffset, '"');
+        if (verbatim || quoteCount < 3)
+        {
+            return new InterpolationFrame(verbatim, BraceDepth: 0);
+        }
+
+        var dollars = 0;
+        for (var offset = quoteOffset - 1; offset >= 0 && text[offset] == '$'; offset--)
+        {
+            dollars++;
+        }
+
+        quoteOffset += quoteCount - 1;
+        return new InterpolationFrame(Verbatim: false, BraceDepth: 0, QuoteCount: quoteCount, Dollars: dollars);
+    }
+
+    private static int SkipFormatSpecifier(string text, int colon, bool verbatim, bool raw)
+    {
+        var offset = colon + 1;
+        while (offset < text.Length && text[offset] is not ('}' or '\r' or '\n'))
+        {
+            if (text[offset] == '\\' && !verbatim && !raw)
+            {
+                offset++;
+            }
+            else if (text[offset] == '"')
+            {
+                if (!verbatim || offset + 1 >= text.Length || text[offset + 1] != '"')
+                {
+                    break;
+                }
+
+                offset++;
+            }
+
+            offset++;
+        }
+
+        return offset - 1;
+    }
+
+    private static bool TryReadInterpolatedOpening(string text, int start, out int quoteOffset, out bool verbatim)
+    {
+        quoteOffset = -1;
+        verbatim = false;
 
         if (text[start] == '@'
             && start + 2 < text.Length
@@ -229,7 +278,6 @@ internal static class BracketPairService
             quoteOffset = start + 2;
             verbatim = true;
         }
-        // 同じ $ 列の途中は再走査しない。入力途中の $$@" は最後の $@" の判定を残す。
         else if (text[start] == '$'
             && (start == 0 || text[start - 1] != '$'
                 || (start + 1 < text.Length && text[start + 1] == '@')))
@@ -250,120 +298,166 @@ internal static class BracketPairService
             }
         }
 
-        if (quoteOffset < 0)
-        {
-            return false;
-        }
-
-        var quoteCount = CountRun(text, quoteOffset, '"');
-        endOffset = !verbatim && quoteCount >= 3
-            ? FindRawStringEnd(text, quoteOffset, quoteCount)
-            : FindInterpolatedStringEnd(text, quoteOffset, verbatim);
-        return true;
+        return quoteOffset >= 0;
     }
 
     private static int FindInterpolatedStringEnd(string text, int openingQuoteOffset, bool verbatim)
     {
-        for (var offset = openingQuoteOffset + 1; offset < text.Length; offset++)
+        var frames = new Stack<InterpolationFrame>();
+        var contentOffset = openingQuoteOffset;
+        frames.Push(ReadInterpolationFrame(text, ref contentOffset, verbatim));
+
+        for (var offset = contentOffset + 1; offset < text.Length; offset++)
         {
+            var frame = frames.Pop();
             var current = text[offset];
             var next = offset + 1 < text.Length ? text[offset + 1] : '\0';
 
-            if (!verbatim && current == '\\')
+            if (frame.BraceDepth == 0 && frame.QuoteCount > 0)
             {
-                offset++;
-                continue;
-            }
-
-            if (verbatim && current == '"' && next == '"')
-            {
-                offset++;
-                continue;
-            }
-
-            if (current == '"')
-            {
-                return offset;
-            }
-
-            if (current == '{')
-            {
-                if (next == '{')
+                if (current == '"')
                 {
-                    offset++;
+                    var quotes = CountRun(text, offset, '"');
+                    if (quotes >= frame.QuoteCount)
+                    {
+                        offset += frame.QuoteCount - 1;
+                        if (frames.Count == 0)
+                        {
+                            return offset;
+                        }
+
+                        continue;
+                    }
+
+                    offset += quotes - 1;
+                    frames.Push(frame);
+                }
+                else if (current == '{')
+                {
+                    var braces = CountRun(text, offset, '{');
+                    offset += braces - 1;
+                    frames.Push(frame);
+                    if (braces >= frame.Dollars)
+                    {
+                        frames.Push(new InterpolationFrame(Verbatim: false, BraceDepth: 1));
+                    }
                 }
                 else
                 {
-                    offset = FindInterpolationEnd(text, offset + 1);
+                    frames.Push(frame);
                 }
             }
-            else if (current == '}' && next == '}')
+            else if (frame.BraceDepth == 0)
             {
+                if (current == '"' && !(frame.Verbatim && next == '"')
+                    || (!frame.Verbatim && current is '\r' or '\n'))
+                {
+                    if (frames.Count == 0)
+                    {
+                        return offset;
+                    }
+
+                    continue;
+                }
+
+                frames.Push(frame);
+                if (!frame.Verbatim && current == '\\')
+                {
+                    offset += next is '\r' or '\n' ? 0 : 1;
+                }
+                else if (current == '"' || (current is '{' or '}' && next == current))
+                {
+                    offset++;
+                }
+                else if (current == '{')
+                {
+                    frames.Push(new InterpolationFrame(Verbatim: false, BraceDepth: 1));
+                }
+            }
+            else if (TryReadInterpolatedOpening(text, offset, out var quoteOffset, out var nestedVerbatim))
+            {
+                frames.Push(frame);
+                frames.Push(ReadInterpolationFrame(text, ref quoteOffset, nestedVerbatim));
+                offset = quoteOffset;
+            }
+            else if (current == '}')
+            {
+                if (frame.BraceDepth > 1)
+                {
+                    frames.Push(frame with { BraceDepth = frame.BraceDepth - 1 });
+                }
+                else if (frames.TryPeek(out var enclosing) && enclosing.QuoteCount > 0)
+                {
+                    offset += Math.Min(CountRun(text, offset, '}'), enclosing.Dollars) - 1;
+                }
+            }
+            else if (current is '(' or '[')
+            {
+                frames.Push(frame with { Nesting = frame.Nesting + 1 });
+            }
+            else if (current is ')' or ']')
+            {
+                frames.Push(frame with { Nesting = frame.Nesting - 1 });
+            }
+            else if (current == ':' && next == ':')
+            {
+                frames.Push(frame);
                 offset++;
+            }
+            else if (current == ':' && frame is { BraceDepth: 1, Nesting: 0 }
+                && frames.TryPeek(out var owner))
+            {
+                frames.Push(frame);
+                offset = SkipFormatSpecifier(text, offset, owner.Verbatim, owner.QuoteCount > 0);
+            }
+            else if (current == '{')
+            {
+                frames.Push(frame with { BraceDepth = frame.BraceDepth + 1 });
+            }
+            else
+            {
+                frames.Push(frame);
+                offset = SkipTokenInHole(text, offset);
             }
         }
 
         return text.Length - 1;
     }
 
-    private static int FindInterpolationEnd(string text, int start)
+    private static int SkipTokenInHole(string text, int offset)
     {
-        var braceDepth = 1;
-        for (var offset = start; offset < text.Length; offset++)
+        var current = text[offset];
+        var next = offset + 1 < text.Length ? text[offset + 1] : '\0';
+
+        if (current == '@' && next == '"')
         {
-            var current = text[offset];
-            var next = offset + 1 < text.Length ? text[offset + 1] : '\0';
-
-            if (TrySkipInterpolatedString(text, offset, out var interpolatedEnd))
-            {
-                offset = interpolatedEnd;
-                continue;
-            }
-
-            if (current == '@' && next == '"')
-            {
-                offset = FindVerbatimStringEnd(text, offset + 1);
-                continue;
-            }
-
-            if (current == '"')
-            {
-                var quoteCount = CountRun(text, offset, '"');
-                offset = quoteCount >= 3
-                    ? FindRawStringEnd(text, offset, quoteCount)
-                    : FindStringEnd(text, offset, '"');
-                continue;
-            }
-
-            if (current == '\'')
-            {
-                offset = FindStringEnd(text, offset, '\'');
-                continue;
-            }
-
-            if (current == '/' && next == '/')
-            {
-                offset = FindLineEnd(text, offset + 2);
-                continue;
-            }
-
-            if (current == '/' && next == '*')
-            {
-                offset = FindBlockCommentEnd(text, offset + 2);
-                continue;
-            }
-
-            if (current == '{')
-            {
-                braceDepth++;
-            }
-            else if (current == '}' && --braceDepth == 0)
-            {
-                return offset;
-            }
+            return FindVerbatimStringEnd(text, offset + 1);
         }
 
-        return text.Length - 1;
+        if (current == '"')
+        {
+            var quoteCount = CountRun(text, offset, '"');
+            return quoteCount >= 3
+                ? FindRawStringEnd(text, offset, quoteCount)
+                : FindStringEnd(text, offset, '"');
+        }
+
+        if (current == '\'')
+        {
+            return FindStringEnd(text, offset, '\'');
+        }
+
+        if (current == '/' && next == '/')
+        {
+            return FindLineEnd(text, offset + 2);
+        }
+
+        if (current == '/' && next == '*')
+        {
+            return FindBlockCommentEnd(text, offset + 2);
+        }
+
+        return offset;
     }
 
     private static int FindStringEnd(string text, int openingQuoteOffset, char quote)
@@ -453,6 +547,13 @@ internal static class BracketPairService
 
     private static bool IsPair(char opening, char closing)
         => (opening, closing) is ('(', ')') or ('[', ']') or ('{', '}');
+
+    private readonly record struct InterpolationFrame(
+        bool Verbatim,
+        int BraceDepth,
+        int QuoteCount = 0,
+        int Dollars = 0,
+        int Nesting = 0);
 
     private enum ScanMode
     {

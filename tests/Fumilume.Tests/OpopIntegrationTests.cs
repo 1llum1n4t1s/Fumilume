@@ -120,7 +120,6 @@ public sealed class OpopIntegrationTests(HeadlessAppFixture fixture)
             Dispatcher.UIThread.RunJobs();
             Assert.True(editor.IsEffectivelyVisible);
             Assert.Equal("設定を開く前に入力", editor.Text);
-            // 編集文書を汚れたまま閉じると確認ダイアログが発生するため保存済みに戻す。
             editor.Text = string.Empty;
             vm.Documents.Single().MarkSaved(Path.Combine(storage.Path, "edited.txt"));
             WriteArtifact("settings-startup.json", new
@@ -154,10 +153,8 @@ public sealed class OpopIntegrationTests(HeadlessAppFixture fixture)
         Dispatcher.UIThread.RunJobs();
         try
         {
-            // 開いた直後の描画を終わらせてから、フィット切り替えを重ねる。
             CompleteUntil(renderer, () => !pdf.IsLoading);
 
-            // ネイティブ描画が取消に応答せず、古い処理が後から失敗する順序を再現する。
             for (var order = 0; order < 2; order++)
             {
                 var old = pdf.FitWidthCommand.ExecuteAsync(null);
@@ -195,7 +192,6 @@ public sealed class OpopIntegrationTests(HeadlessAppFixture fixture)
             CompleteUntil(renderer, () => failed.IsCompleted);
             Assert.Equal("現在の描画", pdf.GetPage(1)!.ErrorMessage);
             Assert.Null(pdf.GetPage(1)!.Image);
-            // 他のページの画像は残り、失敗したページだけにエラーを出す。
             Assert.NotNull(pdf.GetPage(2)!.Image);
             Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
                 block => block.IsEffectivelyVisible && block.Text == "現在の描画");
@@ -225,7 +221,6 @@ public sealed class OpopIntegrationTests(HeadlessAppFixture fixture)
         => window.GetVisualDescendants().OfType<Image>().FirstOrDefault(image =>
             image.DataContext is PdfPageViewModel page && ReferenceEquals(page.Owner, pdf) && page.Number == number);
 
-    /// <summary>条件が満たされるまで、除外した要求以外の描画を成功させながらジョブを進める。</summary>
     private static void CompleteUntil(PausedRenderer renderer, Func<bool> done, params TaskCompletionSource<Bitmap>[] except)
     {
         var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -241,10 +236,6 @@ public sealed class OpopIntegrationTests(HeadlessAppFixture fixture)
         Assert.True(done(), "描画が30秒以内に終わりませんでした。");
     }
 
-    /// <summary>
-    /// 整形コマンドをエディタから実行する。改行コードと末尾の改行が文書の設定どおりに保たれ、元に戻せる。
-    /// 1 行が 1 例（改行コード × 末尾の改行 × 形式）。
-    /// </summary>
     [Theory]
     [InlineData("\r\n", false, ".json")]
     [InlineData("\r\n", true, ".json")]
@@ -280,7 +271,6 @@ public sealed class OpopIntegrationTests(HeadlessAppFixture fixture)
             Assert.Equal(finalNewLine, editor.Text.EndsWith(newLine, StringComparison.Ordinal));
             editor.Undo();
             Assert.Equal(source, editor.Text);
-            // 編集文書を汚れたまま閉じると確認ダイアログが発生するため保存済みに戻す。
             editor.Text = string.Empty;
             document.MarkSaved(Path.Combine(storage.Path, "format" + extension));
             WriteArtifact("formatting.json", new { newLine, finalNewLine, extension, NewLineAndFinalSeparatorPreserved = true, UndoRestoresInput = true });

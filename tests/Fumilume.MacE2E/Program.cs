@@ -204,8 +204,6 @@ internal static class Program
                 await vm.OpenPathsAsync([path]);
                 var document = vm.SelectedDocument!;
                 var editor = window.FindControl<TextEditor>("Editor")!;
-                // プレビューからの切り替えは binding/layout の反映後にフォーカスを当てる。
-                // AvaloniaEdit の RoutedCommand は GotFocus の入力元へ実行される。
                 await WaitAsync(() => editor.IsVisible && ReferenceEquals(editor.Document, document.EditorDocument));
                 editor.TextArea.Focus();
                 await WaitAsync(() => editor.TextArea.IsFocused);
@@ -233,7 +231,6 @@ internal static class Program
                     var offset = key == Key.Back ? original.Length : 0;
                     if (selected) { editor.Select(2, 4); editor.CaretOffset = 6; }
                     else { editor.Select(offset, 0); editor.CaretOffset = offset; }
-                    // CRLF の中間 offset はエディタが行区切り全体へ補正する。
                     var selectionStart = editor.SelectionStart;
                     var selectionLength = editor.SelectionLength;
                     vm.ToggleMacroRecordingCommand.Execute(null);
@@ -308,8 +305,6 @@ internal static class Program
                     throw new InvalidOperationException("Broken PDF accepted");
                 }
                 catch (InvalidDataException) { }
-                // エラーダイアログを出す UI へ壊れた PDF を渡すと無人 CI が停止するため、
-                // 同じ製品 renderer の入力境界で拒否を確認する。
             });
 
             await VerifyConcurrentPdfAsync(window, vm);
@@ -358,7 +353,6 @@ internal static class Program
                 var document = restored.Documents.Single(d => d.FilePath == path);
                 Require(document.Text == "未保存の日本語\n復元対象\n" && document.IsModified && document.CaretIndex == 3,
                     "Unsaved buffer/caret not restored");
-                // 設定の開閉は SettingsTabOpen として保存し、復元時の選択は文書へ戻す仕様。
                 Require(restored.SettingsTab is not null && restored.Tabs[^1] == restored.SettingsTab
                     && restored.SelectedTab is DocumentViewModel, "Settings tab/content selection not restored");
                 Require(restored.Options.EditorFontSize == 19 && restored.Options.WordWrap, "Restored options changed");
@@ -433,8 +427,6 @@ internal static class Program
         document.Text = pendingText;
         var storage = AppStoragePaths.Directory;
         var script = Path.Combine(_output, "update-start-boundary.sh");
-        // SDK のプロセス境界から実プロセスを起動し、その時点の保存内容を別成果物へ写す。
-        // アプリの置換自体は配布パッケージの検証で行う。
         await File.WriteAllTextAsync(script,
             "set -eu\ncp \"$3/session.json\" \"$2.session.json\"\n"
             + "cp -R \"$3/session\" \"$2.session\"\nprintf 'started\\n' > \"$2\"\n");
@@ -541,8 +533,6 @@ internal static class Program
                 .ToArray();
             var samples = new List<object>();
             var renderTaskOverlapObserved = false;
-            // 完了待ちの間も UI スレッドで不変のサイズを取得する。所要時間に
-            // 機種依存の合否閾値は設けず、未完了タスクとの重なりを成果物へ残す。
             do
             {
                 var pendingBefore = renders.Count(render => !render.IsCompleted);
@@ -567,7 +557,6 @@ internal static class Program
             var renders = Enumerable.Range(0, 4)
                 .Select(index => CompletePdfRenderAsync(renderer.RenderAsync(index % 2, 3), index % 2, 3))
                 .ToArray();
-            // 実際の描画へ実行機会を与える。重なりの有無は固定遅延では判定しない。
             await Task.Delay(20);
             var pendingBefore = renders.Count(render => !render.IsCompleted);
             var watch = Stopwatch.StartNew();
@@ -591,7 +580,6 @@ internal static class Program
             Results.Add(new { name = "coregraphics-dispose-observations", passed = true,
                 pendingBefore, pendingAfter, renderTaskOverlapObserved = pendingBefore > 0,
                 disposeMilliseconds, outcomes });
-            // 破棄要求後も同じ PDF を別の renderer で開いて描画できることを確認する。
             using var reopened = await MacPdfRenderer.OpenAsync(path);
             Require(await CompletePdfRenderAsync(reopened.RenderAsync(1, 1), 1, 1) == "completed",
                 "PDF rendering failed after concurrent renderer disposal");
@@ -632,7 +620,6 @@ internal static class Program
         }
         catch (ObjectDisposedException)
         {
-            // ロック取得前に破棄要求を受けた描画はネイティブ資源に触れず拒否する。
             return "disposed-before-render";
         }
     }
@@ -711,8 +698,6 @@ internal static class Program
             if (Math.Max(bytes[index], Math.Max(bytes[index + 1], bytes[index + 2])) -
                 Math.Min(bytes[index], Math.Min(bytes[index + 1], bytes[index + 2])) > 100) colored++;
         Require(colored > bitmap.PixelSize.Width * bitmap.PixelSize.Height / 20, "PDF rendered blank/without colored fixture content");
-        // PDF 座標の非対称な赤/青の矩形が、回転後も期待する画面位置へ写ることを確認。
-        // 色の存在とサイズだけでは上下反転・回転方向・移動量の誤りを見逃す。
         var red = page == 0 ? (X: 50, Y: 230) : (X: 90, Y: 50);
         var blue = page == 0 ? (X: 170, Y: 70) : (X: 250, Y: 170);
         var redIndex = red.Y * stride + red.X * 4;

@@ -13,12 +13,9 @@ using static Fumilume.Tests.PdfLinkFixture;
 
 namespace Fumilume.Tests;
 
-/// <summary>実PDFの文書内リンクを、ポインターの移動・クリック・ドラッグから確認する。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class PdfLinkE2ETests(HeadlessAppFixture fixture)
 {
-    // 想定失敗: リンク上のカーソル、クリックでの移動位置(XYZ top)、リンク上からのドラッグ(選択になり移動しない)、
-    // CropBox+Rotate 90のページのリンク、コピー禁止のページは別途ユニットテストで確認する。
     public static bool IsRealRendering => HeadlessAppFixture.UsesSkia;
 
     private const string LinkRect = "[30 205 200 250]";
@@ -71,7 +68,6 @@ public sealed class PdfLinkE2ETests(HeadlessAppFixture fixture)
         scope.Window.MouseUp(point, MouseButton.Left);
         scope.WaitUntil(() => pdf.CurrentPage == 3 && pdf.ScrollRequest is null && scope.TargetOffset(3) is not null);
         Assert.False(pdf.HasTextSelection);
-        // top=100 は 280 の高さのページの上から 180/280 の位置。ページ間隔 12 を残して表示上端へ出る。
         Assert.InRange(scope.TargetOffset(3)!.Value, ExpectedOffset(scope, 3) - 3, ExpectedOffset(scope, 3) + 3);
     });
 
@@ -144,7 +140,6 @@ public sealed class PdfLinkE2ETests(HeadlessAppFixture fixture)
         scope.Window.MouseMove(textEnd);
         scope.Window.MouseUp(textEnd, MouseButton.Left);
         Assert.True(pdf.HasTextSelection);
-        // 文字のないリンク部分で押して 4 DIP 以上動かして離す。リンクはたどらず、既存の選択は解除される。
         var linkOnly = scope.ToWindow(layer, new Point(180, 50), 320, 280);
         var away = scope.ToWindow(layer, new Point(250, 200), 320, 280);
         scope.Window.MouseDown(linkOnly, MouseButton.Left);
@@ -164,7 +159,6 @@ public sealed class PdfLinkE2ETests(HeadlessAppFixture fixture)
         Pump(pdf.NavigateAsync(2));
         scope.Settle(2);
         var layer = scope.LayerFor(2);
-        // CropBox [20 20 300 260] と Rotate 90 の表示は 240x280。PDF 座標 (50,230) は (x-20, y-20) から (y, x) へ写る。
         var point = scope.ToWindow(layer, new Point(230 - 20, 50 - 20), 240, 280);
         scope.Window.MouseMove(point);
         scope.Window.MouseDown(point, MouseButton.Left);
@@ -178,16 +172,13 @@ public sealed class PdfLinkE2ETests(HeadlessAppFixture fixture)
 
     private sealed class Scope : IDisposable
     {
-        private readonly string _storage = Path.Combine(Path.GetTempPath(), "Codex", "Fumilume",
-            "pdf-link-e2e", $"e2e-{Guid.NewGuid():N}");
+        private readonly TemporaryStorage _storage = new();
 
         public MainWindow Window { get; }
         public MainWindowViewModel ViewModel { get; }
 
         public Scope()
         {
-            Directory.CreateDirectory(_storage);
-            AppStoragePaths.OverrideDirectory(_storage);
             Window = new MainWindow(new AppSettings { RestoreSession = false, CheckUpdatesOnStartup = false });
             ViewModel = (MainWindowViewModel)Window.DataContext!;
             Window.Show();
@@ -196,7 +187,7 @@ public sealed class PdfLinkE2ETests(HeadlessAppFixture fixture)
 
         public PdfDocumentViewModel Open(byte[] bytes)
         {
-            Pump(ViewModel.OpenPathsAsync([PdfLinkFixture.Write(_storage, "link.pdf", bytes)]));
+            Pump(ViewModel.OpenPathsAsync([PdfLinkFixture.Write(_storage.Path,"link.pdf", bytes)]));
             var pdf = ViewModel.SelectedPdf!;
             Pump(pdf.ActualSizeCommand.ExecuteAsync(null));
             Settle(1);
@@ -212,7 +203,6 @@ public sealed class PdfLinkE2ETests(HeadlessAppFixture fixture)
             => layer.TranslatePoint(new Point(displayPoint.X * layer.Bounds.Width / pageWidth,
                 displayPoint.Y * layer.Bounds.Height / pageHeight), Window)!.Value;
 
-        /// <summary>移動先ページの上端のスクロール表示領域内での縦位置。ページがまだ表示されていなければ null。</summary>
         public double? TargetOffset(int pageNumber)
         {
             var layer = Window.GetVisualDescendants().OfType<PdfTextSelectionLayer>().FirstOrDefault(candidate =>
@@ -252,8 +242,7 @@ public sealed class PdfLinkE2ETests(HeadlessAppFixture fixture)
             ViewModel.Options.RestoreSession = true;
             Window.Close();
             Dispatcher.UIThread.RunJobs();
-            AppStoragePaths.OverrideDirectory(null);
-            // 清掃は実行担当が対象を確認してPrunletで行う。
+            _storage.Dispose();
         }
     }
 }

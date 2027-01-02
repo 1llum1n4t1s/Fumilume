@@ -16,9 +16,11 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Views;
 
-/// <summary>CSV を表として描画し、セルと表構造を編集するプレビュー。</summary>
 public sealed class CsvPreview : UserControl
 {
+    internal static readonly RoutedEvent<RoutedEventArgs> TableEditedEvent =
+        RoutedEvent.Register<CsvPreview, RoutedEventArgs>("TableEdited", RoutingStrategies.Bubble);
+
     private static readonly KeyModifiers PrimaryShortcutModifier = OperatingSystem.IsMacOS()
         ? KeyModifiers.Meta
         : KeyModifiers.Control;
@@ -90,7 +92,6 @@ public sealed class CsvPreview : UserControl
                 : new KeyGesture(Key.Y, KeyModifiers.Control),
             Command = new RelayCommand(() => Document?.EditorDocument.UndoStack.Redo(), () => !_editPanel.IsVisible && Document?.CanRedo == true),
         });
-        // ウィンドウ側のエディタ用ショートカットより先に、表の操作として処理する。
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
 
         _surface = new CsvGridSurface { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -269,7 +270,13 @@ public sealed class CsvPreview : UserControl
         var nextRow = Math.Clamp(editedRow + rowDelta, 0, Math.Max(0, _surface.Document.Rows.Count - 1));
         var nextColumn = Math.Clamp(editedColumn + columnDelta, 0, Math.Max(0, _surface.Document.DisplayedColumnCount - 1));
         state.SelectCell(nextRow, nextColumn, false);
-        if (!document.TryUpdateCsvCell(source, _editRow, _editColumn, value))
+        var updated = document.TryUpdateCsvCell(source, _editRow, _editColumn, value);
+        if (updated && !string.Equals(document.Text, source, StringComparison.Ordinal))
+        {
+            RaiseEvent(new RoutedEventArgs(TableEditedEvent));
+        }
+
+        if (!updated)
         {
             _preserveOffsetForEdit = false;
             _preserveSelectionForEdit = false;
@@ -950,13 +957,13 @@ public sealed class CsvPreview : UserControl
             return false;
         }
 
-        // 本文更新が CsvProperty へ同期されたとき、それを外部変更として処理中止しない。
         _tableOperation = null;
         _preserveOffsetForEdit = true;
         _preserveSelectionForEdit = true;
         _preserveStateDocument = document;
         if (document.TryApplyPreparedCsvEdit(edit))
         {
+            RaiseEvent(new RoutedEventArgs(TableEditedEvent));
             if (!_needsRender)
             {
                 ResetPreservedEditState();
@@ -1453,7 +1460,6 @@ public sealed class CsvPreview : UserControl
             int ActiveColumn);
     }
 
-    /// <summary>罫線は直接描画し、セル文字と操作用見出しだけを画面内へ生成して巨大 CSV でも負荷を一定に保つ。</summary>
     private sealed class CsvGridSurface : UserControl
     {
         private const double RowHeaderWidth = 54;
@@ -1642,7 +1648,6 @@ public sealed class CsvPreview : UserControl
             _cellContentStale = false;
         }
 
-        // メニューの項目は選択状態に依存しないため、セル・見出しで共有し画面に出るたびに作り直さない。
         private ContextMenu? _cellMenu;
         private ContextMenu? _columnHeaderMenu;
         private ContextMenu? _rowHeaderMenu;
@@ -1785,7 +1790,6 @@ public sealed class CsvPreview : UserControl
                     args.Handled = true;
                     return;
                 }
-                // Alt+ドラッグはセル内文字の選択へ譲り、通常のドラッグは矩形選択に使う。
                 if (args.KeyModifiers.HasFlag(KeyModifiers.Alt))
                 {
                     return;
@@ -1819,7 +1823,6 @@ public sealed class CsvPreview : UserControl
                 return;
             }
 
-            // 選択範囲内の右クリックは複数選択を維持して、その範囲のメニューを開く。
             if (!point.Properties.IsRightButtonPressed || !IsSelected(kind, index))
             {
                 ViewState.Select(kind, index, args.KeyModifiers.HasFlag(KeyModifiers.Shift));
@@ -2020,7 +2023,6 @@ public sealed class CsvPreview : UserControl
             return SolidBrushFor(fallback, 1);
         }
 
-        // 描画のたびに作り直さないよう、色と不透明度ごとに不変ブラシを再利用する。テーマ切替で色が変われば別の鍵で引く。
         private readonly Dictionary<(Color Color, double Opacity), IBrush> _solidBrushes = [];
 
         private IBrush SolidBrushFor(Color color, double opacity)

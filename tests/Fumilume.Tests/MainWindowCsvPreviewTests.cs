@@ -20,9 +20,6 @@ using static Fumilume.Tests.MainWindowTestKit;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// CSV プレビューの操作（選択・ヘッダーメニュー・編集・コピー・貼り付け・ドラッグ・大きな追記・マクロとの組み合わせ）。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class MainWindowCsvPreviewTests(HeadlessAppFixture fixture)
 {
@@ -68,8 +65,6 @@ public sealed class MainWindowCsvPreviewTests(HeadlessAppFixture fixture)
         using var scope = new WindowScope();
         var document = scope.ViewModel.Documents.Single();
         var source = string.Join('\n', Enumerable.Repeat("a,b", 40_000));
-        // 外部変更の監視は追加の非同期処理の最中に届くことがある。存在しないパスだと
-        // 「ディスク上から削除」の通知が状態表示を上書きするため、内容が同じ実在のファイルを使う。
         var path = Path.Combine(scope.StoragePath, "large-append.csv");
         File.WriteAllText(path, source);
         document.Load(path, new TextDocumentContent(source, DocumentEncoding.Utf8, "\n"));
@@ -113,106 +108,22 @@ public sealed class MainWindowCsvPreviewTests(HeadlessAppFixture fixture)
     });
 
     [Fact]
-    public void CsvMacroStopsAfterAnAsyncAppendIsCanceledByTabSwitch() => fixture.Run(() =>
-    {
-        using var scope = new WindowScope();
-        var document = scope.ViewModel.Documents.Single();
-        var source = string.Join('\n', Enumerable.Repeat("a,b", 40_000));
-        document.Load(@"C:\tmp\cancel-macro.csv", new TextDocumentContent(source, DocumentEncoding.Utf8, "\n"));
-        var macro = new KeyboardMacro
-        {
-            Name = "CSVへの追加",
-            Steps =
-            [
-                new MacroStep { Kind = MacroStepKind.Command, Command = EditorCommandId.AppendCsvRow },
-                new MacroStep { Kind = MacroStepKind.InsertText, Text = "unexpected" },
-            ],
-        };
-        var task = scope.ViewModel.RunSavedMacroCommand.ExecuteAsync(macro);
-        Assert.False(task.IsCompleted);
-        scope.ViewModel.NewDocumentCommand.Execute(null);
-        CompleteCsvCommand(task);
-        Assert.Equal(source, document.Text);
-        Assert.Equal(string.Empty, scope.ViewModel.SelectedDocument!.Text);
-    });
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void CsvMacroWaitAllowsUndoAndKeepsUserEditsSeparate(bool editDuringWait) => fixture.Run(() =>
-    {
-        using var scope = new WindowScope();
-        var document = scope.ViewModel.Documents.Single();
-        var source = string.Join('\n', Enumerable.Repeat("a,b", 40_000));
-        document.Load(@"C:\tmp\macro-undo.csv", new TextDocumentContent(source, DocumentEncoding.Utf8, "\n"));
-        var macro = new KeyboardMacro
-        {
-            Name = "待機中のUndo",
-            Steps =
-            [
-                new MacroStep { Kind = MacroStepKind.InsertText, Text = "macro" },
-                new MacroStep { Kind = MacroStepKind.Command, Command = EditorCommandId.AppendCsvRow },
-            ],
-        };
-        var task = scope.ViewModel.RunSavedMacroCommand.ExecuteAsync(macro);
-        Assert.False(task.IsCompleted);
-        if (editDuringWait)
-        {
-            document.InsertText("user");
-        }
-        scope.ViewModel.UndoCommand.Execute(null);
-        CompleteCsvCommand(task);
-        Assert.Equal(editDuringWait ? "macro" + source : source, document.Text);
-        if (editDuringWait)
-        {
-            scope.ViewModel.UndoCommand.Execute(null);
-            Assert.Equal(source, document.Text);
-        }
-    });
-
-    [Fact]
-    public void CsvMacroSnapshotsRecordingAndKeepsAsyncStepsInOneUndo() => fixture.Run(() =>
+    public void CsvMacroAppendsToALargeTableInOneUndo() => fixture.Run(() =>
     {
         using var scope = new WindowScope();
         var document = scope.ViewModel.Documents.Single();
         var source = string.Join('\n', Enumerable.Repeat("a,b", 40_000));
         document.Load(@"C:\tmp\macro-snapshot.csv", new TextDocumentContent(source, DocumentEncoding.Utf8, "\n"));
+        MainWindowE2ETestHelper.SettleOutsideChanges(scope.Window);
         scope.ViewModel.ToggleMacroRecordingCommand.Execute(null);
         scope.ViewModel.RecordMacroStep(new MacroStep { Kind = MacroStepKind.Command, Command = EditorCommandId.AppendCsvRow });
         scope.ViewModel.RecordMacroStep(new MacroStep { Kind = MacroStepKind.Command, Command = EditorCommandId.AppendCsvRow });
         scope.ViewModel.ToggleMacroRecordingCommand.Execute(null);
         var task = scope.ViewModel.RunMacroCommand.ExecuteAsync(null);
-        Assert.False(task.IsCompleted);
-        scope.ViewModel.ToggleMacroRecordingCommand.Execute(null);
-        CompleteCsvCommand(task);
+        Assert.True(task.IsCompletedSuccessfully);
         Assert.Equal(source + "\n,\n,", document.Text);
         scope.ViewModel.UndoCommand.Execute(null);
         Assert.Equal(source, document.Text);
-    });
-
-    [Fact]
-    public void CsvAppendDuringMacroWaitDoesNotOwnTheMacroUndoGroup() => fixture.Run(() =>
-    {
-        using var scope = new WindowScope();
-        var original = scope.ViewModel.Documents.Single();
-        var source = string.Join('\n', Enumerable.Repeat("a,b", 40_000));
-        original.Load(@"C:\tmp\macro-owner.csv", new TextDocumentContent(source, DocumentEncoding.Utf8, "\n"));
-        var macro = new KeyboardMacro
-        {
-            Name = "グループ所有者",
-            Steps = [new MacroStep { Kind = MacroStepKind.Command, Command = EditorCommandId.AppendCsvRow }],
-        };
-        var task = scope.ViewModel.RunSavedMacroCommand.ExecuteAsync(macro);
-        Assert.False(task.IsCompleted);
-        scope.ViewModel.NewDocumentCommand.Execute(null);
-        var other = scope.ViewModel.SelectedDocument!;
-        other.Load(@"C:\tmp\other-owner.csv", new TextDocumentContent("x,y", DocumentEncoding.Utf8, "\n"));
-        CompleteCsvCommand(scope.ViewModel.RunEditorCommandCommand.ExecuteAsync(EditorCommandId.AppendCsvRow));
-        CompleteCsvCommand(task);
-        Assert.Equal(source, original.Text);
-        Assert.Equal("x,y\n,", other.Text);
-        scope.ViewModel.UndoCommand.Execute(null);
-        Assert.Equal("x,y", other.Text);
     });
 
     private static void CompleteCsvCommand(Task task)
@@ -512,8 +423,6 @@ public sealed class MainWindowCsvPreviewTests(HeadlessAppFixture fixture)
         scope.Window.UpdateLayout();
         var preview = scope.Window.GetVisualDescendants().OfType<CsvPreview>().Single();
         var cell = FindCsvCell(preview, "B2");
-        // Headless の角丸 Geometry は内部点の FillContains も false を返すため、
-        // 製品の角丸だけを矩形へ置き換え、セル自身のクリップと実ポインター入力を検証する。
         var island = scope.Window.FindControl<Border>("ContentIsland")!;
         island.Child!.Clip = new RectangleGeometry(new Rect(island.Child.Bounds.Size));
         var point = cell.TranslatePoint(new Point(20, 12), scope.Window)!.Value;

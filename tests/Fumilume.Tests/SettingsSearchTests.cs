@@ -8,19 +8,15 @@ using Fumilume.Views;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 設定画面の検索。各タブのカードを端から開いて回らずに済むことが目的なので、
-/// 「選んでいないタブの中身も当たること」を中心に確かめる。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
-public sealed class SettingsSearchTests(HeadlessAppFixture fixture)
+public sealed class SettingsSearchTests(HeadlessAppFixture fixture, SettingsSearchTests.SharedSettings shared)
+    : IClassFixture<SettingsSearchTests.SharedSettings>
 {
     [Fact]
     public void EveryTabIsIndexedIncludingTheOnesNeverShown() => fixture.Run(() =>
     {
         using var scope = new SettingsScope();
 
-        // 「更新」は最後のタブで、既定では一度も組み立てられない。
         var matches = scope.View.ApplySearch("更新");
 
         Assert.True(matches > 0);
@@ -30,7 +26,7 @@ public sealed class SettingsSearchTests(HeadlessAppFixture fixture)
     [Fact]
     public void OnlyMatchingCardsAndTabsStayVisible() => fixture.Run(() =>
     {
-        using var scope = new SettingsScope();
+        var scope = shared.Reset();
 
         scope.View.ApplySearch("インデント");
 
@@ -42,16 +38,15 @@ public sealed class SettingsSearchTests(HeadlessAppFixture fixture)
     [Fact]
     public void TheCaptionUnderAnItemIsSearchableToo() => fixture.Run(() =>
     {
-        using var scope = new SettingsScope();
+        var scope = shared.Reset();
 
-        // 「横スクロール」は項目名ではなく、折り返しの説明文にしか出てこない。
         Assert.Equal(1, scope.View.ApplySearch("横スクロール"));
     });
 
     [Fact]
     public void FileAssociationsAreSearchableOnlyWhenAvailable() => fixture.Run(() =>
     {
-        using var scope = new SettingsScope();
+        var scope = shared.Reset();
         var box = scope.View.FindControl<TextBox>("SettingsSearchBox")!;
         var card = scope.View.FindControl<HeaderedContentControl>("FileAssociationCard")!;
         var section = scope.View.FindControl<StackPanel>("FileAssociationSection")!;
@@ -79,7 +74,7 @@ public sealed class SettingsSearchTests(HeadlessAppFixture fixture)
     [Fact]
     public void ClearingTheQueryBringsEverythingBack() => fixture.Run(() =>
     {
-        using var scope = new SettingsScope();
+        var scope = shared.Reset();
         var allCards = scope.Tabs.Items.OfType<TabItem>().Sum(tab => scope.CardsOf(tab).Count);
 
         scope.View.ApplySearch("インデント");
@@ -95,7 +90,7 @@ public sealed class SettingsSearchTests(HeadlessAppFixture fixture)
     [Fact]
     public void AQueryThatMatchesNothingSaysSo() => fixture.Run(() =>
     {
-        using var scope = new SettingsScope();
+        var scope = shared.Reset();
 
         Assert.Equal(0, scope.View.ApplySearch("該当しない語句"));
 
@@ -103,11 +98,10 @@ public sealed class SettingsSearchTests(HeadlessAppFixture fixture)
         Assert.True(scope.View.FindControl<TextBlock>("SettingsNoMatch")!.IsVisible);
     });
 
-    /// <summary>選んでいたタブが絞り込みで消えたら、残っているタブへ移らないと本文が空になる。</summary>
     [Fact]
     public void TheSelectionMovesToATabThatStillHasMatches() => fixture.Run(() =>
     {
-        using var scope = new SettingsScope();
+        var scope = shared.Reset();
         var tabs = scope.Tabs.Items.OfType<TabItem>().ToList();
         scope.Tabs.SelectedItem = tabs[0];
 
@@ -121,7 +115,7 @@ public sealed class SettingsSearchTests(HeadlessAppFixture fixture)
     [Fact]
     public void EscapeClearsTheSearchBox() => fixture.Run(() =>
     {
-        using var scope = new SettingsScope();
+        var scope = shared.Reset();
         var box = scope.View.FindControl<TextBox>("SettingsSearchBox");
         Assert.NotNull(box);
 
@@ -136,7 +130,25 @@ public sealed class SettingsSearchTests(HeadlessAppFixture fixture)
         Assert.All(scope.Tabs.Items.OfType<TabItem>(), tab => Assert.True(tab.IsVisible));
     });
 
-    private sealed class SettingsScope : IDisposable
+    public sealed class SharedSettings(HeadlessAppFixture headless) : IDisposable
+    {
+        private SettingsScope? _scope;
+
+        internal SettingsScope Reset()
+        {
+            var scope = _scope ??= new SettingsScope();
+            scope.View.FindControl<TextBox>("SettingsSearchBox")!.Text = string.Empty;
+            Dispatcher.UIThread.RunJobs();
+            scope.View.ApplySearch(string.Empty);
+            scope.Tabs.SelectedIndex = 0;
+            Dispatcher.UIThread.RunJobs();
+            return scope;
+        }
+
+        public void Dispose() => headless.Run(() => _scope?.Dispose());
+    }
+
+    internal sealed class SettingsScope : IDisposable
     {
         private readonly TemporaryStorage _storage = new();
         private readonly Window _window;
@@ -174,7 +186,6 @@ public sealed class SettingsSearchTests(HeadlessAppFixture fixture)
             _storage.Dispose();
         }
 
-        /// <summary>本体と同じ「XAML が組み立てた枝を辿る」やり方で数える。</summary>
         private static List<Control> FindCards(object? node)
         {
             var found = new List<Control>();

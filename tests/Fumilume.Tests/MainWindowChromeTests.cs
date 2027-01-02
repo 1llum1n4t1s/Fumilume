@@ -14,7 +14,6 @@ using Fumilume.Views;
 
 namespace Fumilume.Tests;
 
-/// <summary>メインウィンドウの枠まわり（ツールバー・パレット・タブ列）のレイアウト。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class MainWindowChromeTests(HeadlessAppFixture fixture)
 {
@@ -45,7 +44,6 @@ public sealed class MainWindowChromeTests(HeadlessAppFixture fixture)
         var input = BoundsIn(window.FindControl<TextBox>("CommandPaletteInput")!, window);
         Assert.True(input.Left >= 0 && input.Right <= window.Bounds.Width, $"input={input}");
 
-        // 暗幕はタブ列やサイドパネルも覆い、外側を押すと閉じる。
         window.MouseDown(new Point(60, 200), MouseButton.Left);
         window.MouseUp(new Point(60, 200), MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
@@ -158,7 +156,6 @@ public sealed class MainWindowChromeTests(HeadlessAppFixture fixture)
         scope.Window.UpdateLayout();
         Assert.Equal(190, column.ActualWidth, precision: 1);
 
-        // 狭いまま閉じて開いても、利用者が決めた幅は失わない。
         scope.ViewModel.SidePanel.IsOpen = false;
         scope.ViewModel.SidePanel.IsOpen = true;
         scope.Window.Width = 1180;
@@ -181,7 +178,7 @@ public sealed class MainWindowChromeTests(HeadlessAppFixture fixture)
         var opening = scope.ViewModel.OpenFolderPathAsync(folder);
         MainWindowE2ETestHelper.Pump(opening);
         scope.Window.UpdateLayout();
-        var tree = scope.Window.FindControl<TreeView>("FolderTree")!;
+        var tree = scope.Window.FindControl<FolderTreeList>("FolderTree")!;
         var viewer = tree.GetVisualDescendants().OfType<ScrollViewer>().First();
         var name = tree.GetVisualDescendants().OfType<TextBlock>()
             .Single(text => text.Text == Path.GetFileName(folder));

@@ -3,11 +3,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// sakura の変換系・編集系コマンドを文書へ当てる面の検証。
-/// 変換規則そのものは <see cref="TextTransformTests"/> 側で見ているので、ここでは
-/// 「どの範囲に当たるか」「選択がどう残るか」「Undo で戻るか」を確かめる。
-/// </summary>
 public sealed class EditorCommandTests
 {
     [Fact]
@@ -24,7 +19,6 @@ public sealed class EditorCommandTests
         Assert.Equal(3, document.SelectionLength);
     }
 
-    /// <summary>sakura と同じく、変換系は選択が無いと何もしない（文書を勝手に書き換えない）。</summary>
     [Fact]
     public void ConversionWithoutSelectionChangesNothing()
     {
@@ -34,7 +28,6 @@ public sealed class EditorCommandTests
         Assert.Equal("abc", document.Text);
     }
 
-    /// <summary>デコードできない文字列では文書を触らない。</summary>
     [Fact]
     public void FailedDecodeLeavesTheDocumentAlone()
     {
@@ -46,12 +39,11 @@ public sealed class EditorCommandTests
         Assert.Equal("!!!not base64!!!", document.Text);
     }
 
-    /// <summary>行系は選択が無ければカーソル行が対象になる。</summary>
     [Fact]
     public void LineCommandsFallBackToTheCaretLine()
     {
         var document = CreateDocument("one\ntwo\nthree");
-        document.CaretIndex = 5; // 2 行目
+        document.CaretIndex = 5;
 
         document.TransformSelectedLines(TextTransforms.ToUpper);
 
@@ -73,14 +65,13 @@ public sealed class EditorCommandTests
     public void DeleteLineRemovesTheLineWithItsNewLine()
     {
         var document = CreateDocument("one\ntwo\nthree");
-        document.CaretIndex = 4; // 2 行目の先頭
+        document.CaretIndex = 4;
 
         document.DeleteLines();
 
         Assert.Equal("one\nthree", document.Text);
     }
 
-    /// <summary>末尾行は後ろに改行が無いので、手前の改行を巻き込んで消す。</summary>
     [Fact]
     public void DeletingTheLastLineDoesNotLeaveAnEmptyLine()
     {
@@ -161,7 +152,6 @@ public sealed class EditorCommandTests
         Assert.Equal(3, document.CaretIndex);
     }
 
-    /// <summary>コマンドは文書の Undo へ 1 手として積まれる。</summary>
     [Fact]
     public void CommandsAreUndoable()
     {
@@ -189,7 +179,6 @@ public sealed class EditorCommandTests
         Assert.Equal("one\ntwo\nthree", document.Text);
     }
 
-    /// <summary>メニュー・パレット・キー割り当てが同じカタログを読んでいることの確認。</summary>
     [Fact]
     public void EveryCommandIdHasACatalogEntry()
     {
@@ -199,8 +188,6 @@ public sealed class EditorCommandTests
         Assert.Equal(declared.Length, EditorCommandCatalog.All.Count);
         Assert.All(declared, id => Assert.Contains(id, listed));
     }
-
-    // ===== ブックマーク =====
 
     [Fact]
     public void BookmarksToggleOnTheCaretLine()
@@ -215,7 +202,6 @@ public sealed class EditorCommandTests
         Assert.Empty(document.Bookmarks.Lines);
     }
 
-    /// <summary>行番号で覚えると上に行を足しただけで印がずれる。アンカーで追随することを確かめる。</summary>
     [Fact]
     public void BookmarksFollowTheLineWhenTextIsInsertedAbove()
     {
@@ -229,7 +215,6 @@ public sealed class EditorCommandTests
         Assert.Equal([4], document.Bookmarks.Lines);
     }
 
-    /// <summary>印を付けた行そのものが消えたら印も消える。</summary>
     [Fact]
     public void BookmarksDisappearWithTheirLine()
     {
@@ -259,7 +244,6 @@ public sealed class EditorCommandTests
         Assert.True(document.GoToNextBookmark());
         Assert.Equal(4, document.CurrentLine);
 
-        // 末尾の次は先頭へ回り込む（sakura と同じ巡回）。
         Assert.True(document.GoToNextBookmark());
         Assert.Equal(2, document.CurrentLine);
 
@@ -287,14 +271,12 @@ public sealed class EditorCommandTests
         Assert.Equal([1, 3], document.Bookmarks.Lines);
     }
 
-    // ===== 対括弧の検索 =====
-
     [Theory]
-    [InlineData("(abc)", 0, 4)]   // 開き括弧の上
-    [InlineData("(abc)", 4, 0)]   // 閉じ括弧の上
-    [InlineData("((a))", 0, 4)]   // 入れ子の外側
-    [InlineData("((a))", 1, 3)]   // 入れ子の内側
-    [InlineData("「あ」", 0, 2)]   // 和文の括弧
+    [InlineData("(abc)", 0, 4)]
+    [InlineData("(abc)", 4, 0)]
+    [InlineData("((a))", 0, 4)]
+    [InlineData("((a))", 1, 3)]
+    [InlineData("「あ」", 0, 2)]
     public void MatchingBracketIsFound(string text, int caret, int expected)
     {
         var document = CreateDocument(text);

@@ -10,28 +10,19 @@ using Fumilume.Services;
 
 namespace Fumilume.ViewModels;
 
-/// <summary>View へ渡すスクロール位置の要求。適用後に <see cref="PdfDocumentViewModel.CompleteScrollRequest"/> で返す。</summary>
 public sealed record PdfScrollRequest(int Id, double OffsetX, double OffsetY);
 
-/// <summary>
-/// 読み取り専用 PDF。全ページを縦につなげた連続表示を管理する。
-/// 全ページの配置は寸法だけで計算し、画像と文字情報は表示範囲の近くのページだけを保持する。
-/// </summary>
 public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDisposable
 {
     internal const double MinimumManualZoom = 0.25;
     internal const double MaximumManualZoom = 4.0;
 
-    /// <summary>View に載せるページ数の上限。極端に小さい倍率でも要素数を抑える。</summary>
     internal const int MaximumVisiblePages = 100;
 
-    /// <summary>表示範囲の外側で、画像を保持するページ数。</summary>
     private const int RetainedPageMargin = 3;
 
-    /// <summary>保持する画像の画素数の合計の上限。超えたら表示から遠いページの画像を破棄する。</summary>
     internal const long MaximumRetainedPixels = 64L * 1024 * 1024;
 
-    /// <summary>画像の画素数の合計の上限。テストで小さくするために差し替えられる。</summary>
     internal long RetainedPixelLimit { get; set; } = MaximumRetainedPixels;
 
     private const int MaximumTextPages = 32;
@@ -63,7 +54,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
     private bool _textDenied;
     private string? _textDeniedMessage;
     private Size _available;
-    // 1 DIP あたりのデバイス画素数。View が表示領域と一緒に渡すまでは 1 とする。
     private double _renderScaling = 1;
     private double _viewportWidth;
     private double _viewportHeight;
@@ -93,7 +83,7 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         IDisposable? textOwner)
         : base(closeAsync)
     {
-        FilePath = Path.GetFullPath(filePath);
+        FilePath = filePath;
         _renderer = renderer;
         _readText = readText;
         _textOwner = textOwner;
@@ -110,7 +100,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         _contentHeight = _layout.ContentHeight;
     }
 
-    /// <summary>文字情報の読み取りを差し替えて作る（テスト用）。</summary>
     internal static PdfDocumentViewModel CreateWithTextReader(
         string filePath,
         IPdfRenderer renderer,
@@ -142,18 +131,14 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
 
     public override bool IsPdfTab => true;
 
-    /// <summary>View に載せているページ（表示範囲とその前後 1 ページ）。</summary>
     public ObservableCollection<PdfPageViewModel> VisiblePages { get; } = [];
 
-    /// <summary>コピーの実行先。選択中のタブにしたときに <see cref="MainWindowViewModel"/> が設定する。</summary>
     internal ICommand? CopyCommand { get; set; }
 
-    /// <summary>最後に文字選択の操作を始めたページ（0 始まり）。全選択の対象にする。</summary>
     internal int LastPressedPageIndex { get; set; } = -1;
 
     private int _currentPage = 1;
 
-    /// <summary>表示範囲の中心にあるページ（1 始まり）。</summary>
     public int CurrentPage
     {
         get => _currentPage;
@@ -224,16 +209,12 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
 
     private bool HasViewport => _available.Width > 0 && _available.Height > 0;
 
-    /// <summary>ページ番号（1 始まり）の表示用 ViewModel。表示範囲の近くにないページは null。</summary>
     public PdfPageViewModel? GetPage(int pageNumber)
         => _pages.GetValueOrDefault(pageNumber - 1);
 
-    /// <summary>現在のページの文字情報。まだ読み込めていなければ null。</summary>
     internal PdfTextPage? CurrentTextPage => _textCache.GetValueOrDefault(CurrentPage - 1);
 
     internal PdfTextPage? GetTextPage(int pageIndex) => _textCache.GetValueOrDefault(pageIndex);
-
-    // ===== 文字選択 =====
 
     public bool HasTextSelection => SelectionPageIndex >= 0
         && _textCache.TryGetValue(SelectionPageIndex, out var page)
@@ -285,14 +266,11 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
     [RelayCommand]
     private void SelectAllText()
     {
-        // 最後に操作したページが見えていればそのページ、そうでなければ現在のページを対象にする。
         var target = LastPressedPageIndex >= _viewFirst && LastPressedPageIndex <= _viewLast
             ? LastPressedPageIndex
             : CurrentPage - 1;
         SelectAllOnPage(target);
     }
-
-    // ===== ページ移動・ズーム =====
 
     private bool CanGoPrevious() => CurrentPage > 1;
 
@@ -314,7 +292,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         if (int.TryParse(PageInputText?.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out var page))
         {
             var task = NavigateAsync(page);
-            // 範囲外の入力を丸めた結果が同じページのときも、入力欄を現在のページへ戻す。
             ResetPageInput();
             return task;
         }
@@ -323,7 +300,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         return Task.CompletedTask;
     }
 
-    /// <summary>ページ番号の入力欄を現在のページへ戻す。</summary>
     public void ResetPageInput() => PageInputText = CurrentPage.ToString(CultureInfo.CurrentCulture);
 
     [RelayCommand(CanExecute = nameof(CanZoomOut))]
@@ -356,10 +332,8 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         return WhenIdleAsync();
     }
 
-    /// <summary>指定ページの先頭へスクロールする。範囲外は端のページへ丸める。</summary>
     internal Task NavigateAsync(int page, double fraction = 0)
     {
-        // 別の移動が始まったら、読み取り待ちの古いリンク移動を捨てる。
         _followId++;
         return NavigateCoreAsync(page, fraction);
     }
@@ -376,10 +350,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         return WhenIdleAsync();
     }
 
-    /// <summary>
-    /// 文書内リンクの移動先へスクロールする。移動先ページの Frame が分かり top を換算できればその位置へ、
-    /// それ以外・読み取り失敗はページ先頭へ移る。例外は投げない。連続して呼ばれたときは最後のものだけ適用する。
-    /// </summary>
     internal async Task FollowLinkAsync(PdfLink link)
     {
         if (_disposed) return;
@@ -426,10 +396,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         }
     }
 
-    /// <summary>
-    /// 保存した表示位置・倍率へ戻す。ページ（0 始まり）と、そのページ内の上端位置（0～1）で表す。
-    /// 範囲外のページは 1 ページ目のままにする。
-    /// </summary>
     internal Task RestoreViewAsync(PdfZoomMode mode, double? zoom, int pageIndex, double fraction)
     {
         if (_disposed) return Task.CompletedTask;
@@ -448,7 +414,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         return WhenIdleAsync();
     }
 
-    /// <summary>表示上端の位置を、セッションへ保存できる形（0 始まりのページ、ページ内の割合）で返す。</summary>
     internal (int PageIndex, double Fraction) CaptureTopPosition()
     {
         var anchor = _scrollPlaced && HasViewport
@@ -458,13 +423,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         return (Math.Clamp(anchor.PageIndex, 0, Math.Max(PageCount - 1, 0)), fraction);
     }
 
-    // ===== View との同期 =====
-
-    /// <summary>
-    /// 表示領域（ページを囲む余白を除いた大きさ）を受け取り、フィット倍率と表示範囲を更新する。
-    /// <paramref name="renderScaling"/> は表示先の拡大率で、変わったら画像をその画素密度で描き直す。
-    /// 省略すると直前の値を保つ。描画が落ち着くまで待つ。
-    /// </summary>
     internal Task UpdateViewportAsync(Size available, double? renderScaling = null)
     {
         if (_disposed || !double.IsFinite(available.Width) || !double.IsFinite(available.Height)
@@ -488,7 +446,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         _available = available;
         _viewportWidth = available.Width + 2 * PdfPageLayout.Margin;
         _viewportHeight = available.Height + 2 * PdfPageLayout.Margin;
-        // フィット表示では、ウィンドウの大きさが変わっても表示上端のページ位置を保つ。
         var fit = ZoomMode == PdfZoomMode.Manual ? Zoom : GetFitZoom();
         if (Math.Abs(fit - Zoom) > Epsilon)
         {
@@ -496,7 +453,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         }
         else if (scalingChanged)
         {
-            // ページ寸法の画素への丸めが変わるので、表示上端のページ位置を保って置き直す。
             var (anchor, used) = CaptureReference(0);
             RebuildLayout();
             PlaceFromAnchor(anchor, used);
@@ -511,12 +467,10 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         return WhenIdleAsync();
     }
 
-    /// <summary>View のスクロール位置を受け取る。適用待ちの要求があるあいだは、古い位置なので無視する。</summary>
     internal void ReportScroll(double offsetX, double offsetY)
     {
         if (_disposed || ScrollRequest is not null || !HasViewport) return;
         if (Math.Abs(_offsetX - offsetX) < 0.01 && Math.Abs(_offsetY - offsetY) < 0.01 && _scrollPlaced) return;
-        // 要求の適用中は上で除外済みなので、ここへ来る位置の変化は利用者のスクロール。読み取り待ちのリンク移動を捨てる。
         _followId++;
         _offsetX = offsetX;
         _offsetY = offsetY;
@@ -524,7 +478,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         AfterPositionChanged();
     }
 
-    /// <summary>View が要求を適用した結果の実際のスクロール位置を受け取る。</summary>
     internal void CompleteScrollRequest(int id, double offsetX, double offsetY)
     {
         if (_disposed || ScrollRequest?.Id != id) return;
@@ -535,10 +488,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         AfterPositionChanged();
     }
 
-    /// <summary>
-    /// タブが選ばれたとき、ViewModel が持つ位置を共有の ScrollViewer へ当て直す。
-    /// 位置の正本は ViewModel で、ScrollViewer の現在値には依存しない。
-    /// </summary>
     internal void Activate()
     {
         if (_disposed || !HasViewport || !_scrollPlaced) return;
@@ -587,8 +536,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
             ? (_layout.AnchorAt(_offsetX, _offsetY, _viewportWidth, _viewportHeight, reference), reference)
             : (_anchor, 0);
 
-    // ===== 倍率と配置 =====
-
     private double GetFitZoom() => ZoomMode switch
     {
         PdfZoomMode.FitWidth when _available.Width > 0 && _widestPage > 0 => _available.Width / _widestPage,
@@ -596,7 +543,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         _ => Zoom,
     };
 
-    /// <summary>倍率だけを設定し、位置は動かさない（表示前の復元用）。</summary>
     private void SetZoom(double zoom)
     {
         if (Math.Abs(zoom - Zoom) <= Epsilon) return;
@@ -605,7 +551,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         RebuildLayout();
     }
 
-    /// <summary>倍率を変えて配置を作り直し、<paramref name="reference"/> の点（0 = 上端、0.5 = 中心）を保つ。</summary>
     private void ApplyZoom(double zoom, double reference)
     {
         if (_disposed || Math.Abs(zoom - Zoom) <= Epsilon) return;
@@ -633,7 +578,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         page.Height = _layout.Height(page.Index);
     }
 
-    /// <summary>倍率か拡大率が変わったので、描いた画像を古い世代にして描き直す。進行中の描画は捨てる。</summary>
     private void BumpGeneration()
     {
         _generationCancellation.Cancel();
@@ -642,8 +586,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         _generation++;
         _failedPages.Clear();
     }
-
-    // ===== 現在のページと表示範囲 =====
 
     private void AfterPositionChanged()
     {
@@ -681,7 +623,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
     private int CenterIndex()
         => HasViewport ? CenterPage() : Math.Clamp(_anchor?.PageIndex ?? 0, 0, Math.Max(PageCount - 1, 0));
 
-    /// <summary>表示範囲に合わせて、ページの ViewModel・画像・View へ載せる集合を更新する。</summary>
     private void RefreshVisible()
     {
         if (_disposed || PageCount == 0) return;
@@ -693,7 +634,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         }
         else
         {
-            // 表示領域が未確定のあいだは、位置のページだけを描く。
             viewFirst = viewLast = CenterIndex();
             extra = 0;
         }
@@ -722,7 +662,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         foreach (var index in _pages.Keys.Where(index => index < retainFirst || index > retainLast).ToArray())
         {
             var page = _pages[index];
-            // 画面から外してから画像を破棄する。
             if (_visibleIndexes.Remove(index)) VisiblePages.Remove(page);
             _pages.Remove(index);
             page.ReleaseImage();
@@ -742,7 +681,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         EnforcePixelBudget(first, last, center);
     }
 
-    /// <summary>保持する画像の画素数が上限を超えたら、表示から遠いページの画像から破棄する。</summary>
     private void EnforcePixelBudget(int visibleFirst, int visibleLast, int center)
     {
         long total = 0;
@@ -763,8 +701,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
             if (total <= RetainedPixelLimit) return;
         }
     }
-
-    // ===== 画像の描画 =====
 
     private void EnsureWorkers()
     {
@@ -824,7 +760,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         Avalonia.Media.Imaging.Bitmap? bitmap = null;
         try
         {
-            // 表示は DIP、画像はデバイス画素。拡大率を掛けないと表示側で引き伸ばされてぼやける。
             bitmap = await _renderer.RenderAsync(page.Index, Zoom * _renderScaling, token);
             if (!IsCurrent(page, generation, token)) return;
             var previous = page.Image;
@@ -837,14 +772,12 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         }
         catch (OperationCanceledException)
         {
-            // 倍率変更や閉鎖で、古い描画は捨てる。
         }
         catch (Exception ex)
         {
             AppLogger.For<PdfDocumentViewModel>().Error($"PDF ページを描画できませんでした: {FilePath} ({page.Number})", ex);
             if (IsCurrent(page, generation, token))
             {
-                // 失敗したページに古い画像を残すと、エラー文と重なって別の内容に見える。
                 page.ReleaseImage();
                 page.ErrorMessage = ex.Message;
                 _failedPages.Add(page.Index);
@@ -856,8 +789,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
             if (generation == _generation && !_disposed) page.IsLoading = false;
         }
     }
-
-    // ===== 文字情報の抽出 =====
 
     private void EnsureTextWorker()
     {
@@ -885,7 +816,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         return best;
     }
 
-    /// <summary>画像とは別の、優先度の低い直列ループ。見えているページを中心に近い順に読む。</summary>
     private async Task RunTextWorkerAsync(CancellationToken token)
     {
         try
@@ -923,7 +853,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
     {
         if (page.IsCopyDenied)
         {
-            // コピー禁止は文書全体の設定。文字は空のまま、リンクのために読み取りは続ける。
             _textDenied = true;
             _textDeniedMessage = TextCopyDeniedMessage;
         }
@@ -933,7 +862,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         _textUsage.Add(index);
         if (_pages.TryGetValue(index, out var view)) view.TextPage = page;
 
-        // 古いものから捨てる。選択中のページと表示中のページは残す。
         for (var position = 0; _textCache.Count > MaximumTextPages && position < _textUsage.Count;)
         {
             var candidate = _textUsage[position];
@@ -970,9 +898,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
                     : "文字情報を読み込んでいます…";
     }
 
-    // ===== 待機と終了 =====
-
-    /// <summary>画像と文字情報の読み込みが落ち着くまで待つ。</summary>
     internal Task WhenIdleAsync()
         => _renderWorker is { IsCompleted: false } || _textWorker is { IsCompleted: false }
             ? WaitForWorkersAsync()
@@ -989,7 +914,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         }
     }
 
-    /// <summary>配置を計算し直し、位置のページを描く。開いた直後に呼ぶ。</summary>
     internal Task RefreshAsync()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -1017,7 +941,6 @@ public sealed partial class PdfDocumentViewModel : WorkspaceTabViewModel, IDispo
         _generationCancellation.Cancel();
         _lifetime.Cancel();
         ScrollRequest = null;
-        // 画面から外してから画像を破棄する。後から届く結果は IsCurrent が捨てる。
         VisiblePages.Clear();
         _visibleIndexes.Clear();
         foreach (var page in _pages.Values) page.ReleaseImage();

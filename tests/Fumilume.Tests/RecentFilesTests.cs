@@ -3,7 +3,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>開いたファイルの履歴（文書ツールバーの履歴ボタンのメニューとコマンドパレット）を、実ファイルで確認する。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class RecentFilesTests(HeadlessAppFixture fixture)
 {

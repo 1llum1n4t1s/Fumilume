@@ -2,18 +2,14 @@ using System.Runtime.InteropServices;
 
 namespace Fumilume.Services;
 
-/// <summary>Objective-C ランタイムの最小限の呼び出し。ごみ箱へ移す <c>NSFileManager trashItemAtURL:resultingItemURL:error:</c> だけに使う。</summary>
 internal static partial class MacObjCInterop
 {
     private const string ObjC = "/usr/lib/libobjc.A.dylib";
     private const string LibSystem = "/usr/lib/libSystem.B.dylib";
     private const string Foundation = "/System/Library/Frameworks/Foundation.framework/Foundation";
+    private const string AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit";
     private const int RtldLazy = 1;
 
-    /// <summary>
-    /// <paramref name="path"/> をごみ箱へ移す。成功なら null、失敗なら理由を返す（完全削除へは切り替えない）。
-    /// 呼び出しスレッドに autorelease pool が無くても漏らさないよう、ここで pool を作る。
-    /// </summary>
     public static string? TryMoveToTrash(string path)
     {
         var pool = objc_autoreleasePoolPush();
@@ -40,18 +36,105 @@ internal static partial class MacObjCInterop
         }
     }
 
-    private static nint MakeFileUrl(string path)
+    public static long PasteboardChangeCount()
     {
-        var bytes = System.Text.Encoding.UTF8.GetBytes(path + '\0');
-        nint text;
+        var pool = objc_autoreleasePoolPush();
+        try
+        {
+            if (dlopen(AppKit, RtldLazy) == 0)
+            {
+                return 0;
+            }
+
+            var pasteboard = MsgSend(GetClass("NSPasteboard"), Sel("generalPasteboard"));
+            return pasteboard == 0 ? 0 : MsgSend(pasteboard, Sel("changeCount"));
+        }
+        finally
+        {
+            objc_autoreleasePoolPop(pool);
+        }
+    }
+
+    public static IReadOnlyList<string>? PasteboardFileUrls()
+    {
+        var pool = objc_autoreleasePoolPush();
+        try
+        {
+            if (dlopen(AppKit, RtldLazy) == 0)
+            {
+                return null;
+            }
+
+            var pasteboard = MsgSend(GetClass("NSPasteboard"), Sel("generalPasteboard"));
+            var items = pasteboard == 0 ? 0 : MsgSend(pasteboard, Sel("pasteboardItems"));
+            if (items == 0)
+            {
+                return null;
+            }
+
+            var type = MakeString("public.file-url");
+            var count = MsgSend(items, Sel("count"));
+            var urls = new List<string>();
+            for (nint index = 0; index < count; index++)
+            {
+                var item = MsgSend(items, Sel("objectAtIndex:"), index);
+                var text = item == 0 ? 0 : MsgSend(item, Sel("stringForType:"), type);
+                if (ReadString(text) is { } url)
+                {
+                    urls.Add(url);
+                }
+            }
+
+            return urls;
+        }
+        finally
+        {
+            objc_autoreleasePoolPop(pool);
+        }
+    }
+
+    public static string? ResolveFileUrl(string value)
+    {
+        var pool = objc_autoreleasePoolPush();
+        try
+        {
+            if (dlopen(Foundation, RtldLazy) == 0)
+            {
+                return null;
+            }
+
+            var url = MsgSend(GetClass("NSURL"), Sel("URLWithString:"), MakeString(value));
+            var fileUrl = url == 0 ? 0 : MsgSend(url, Sel("filePathURL"));
+            var path = fileUrl == 0 ? 0 : MsgSend(fileUrl, Sel("path"));
+            return ReadString(path);
+        }
+        finally
+        {
+            objc_autoreleasePoolPop(pool);
+        }
+    }
+
+    private static string? ReadString(nint text)
+    {
+        var utf8 = text == 0 ? 0 : MsgSend(text, Sel("UTF8String"));
+        return utf8 != 0 && Marshal.PtrToStringUTF8(utf8) is { Length: > 0 } value ? value : null;
+    }
+
+    private static nint MakeString(string value)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(value + '\0');
         unsafe
         {
             fixed (byte* p = bytes)
             {
-                text = MsgSend(GetClass("NSString"), Sel("stringWithUTF8String:"), (nint)p);
+                return MsgSend(GetClass("NSString"), Sel("stringWithUTF8String:"), (nint)p);
             }
         }
+    }
 
+    private static nint MakeFileUrl(string path)
+    {
+        var text = MakeString(path);
         return text == 0 ? 0 : MsgSend(GetClass("NSURL"), Sel("fileURLWithPath:"), text);
     }
 

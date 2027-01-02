@@ -1,32 +1,21 @@
 using System.Collections.ObjectModel;
-using AvaloniaEdit;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using AvaloniaEdit.Document;
 using Fumilume.Services;
 
 namespace Fumilume.ViewModels;
 
-/// <summary>
-/// キーボードマクロ。秀丸エディタの「キーボードマクロの記録開始／終了・実行」に当たる。
-///
-/// 記録するのはキー入力そのものではなく、それが意味する操作（<see cref="MacroStep"/>）。
-/// 再生も入力の再送ではなく、同じ操作を <see cref="DocumentViewModel"/> へ当て直す。
-/// 入力を溜めて流し直す作りにしないのは、IME・フォーカス・タイミングに依存して不安定になり、
-/// ヘッドレスのテストで挙動を固定できず、環境をまたいで保存もできないため。
-///
-/// 代わりにマウスでのカーソル移動は記録できない。キーボードマクロという名前のとおり、
-/// 記録の対象はキーで起こした操作に限る。
-/// </summary>
 public sealed partial class MainWindowViewModel
 {
-    /// <summary>1 回の実行で回せる上限。桁を打ち間違えても戻ってこられなくならないようにする。</summary>
     internal const int MaximumMacroRepeat = 1000;
 
-    /// <summary>記録中のマクロ。名前を付けて保存するまではこの 1 本だけを持つ。</summary>
+
     private readonly List<MacroStep> _currentMacro = [];
 
-    /// <summary>再生中は記録しない。マクロが自分自身を書き足して際限なく伸びるのを防ぐ。</summary>
+    private Work? _macroWait;
     private bool _replayingMacro;
+    private bool _macroRecordingTruncated;
     private bool _macroPlaybackAborted;
     private object? _macroUndoGroupDescriptor;
 
@@ -45,41 +34,65 @@ public sealed partial class MainWindowViewModel
     [NotifyCanExecuteChangedFor(nameof(SaveMacroAsCommand))]
     private int _recordedStepCount;
 
-    /// <summary>保存したマクロ。最初に必要になったときだけ読み込む。</summary>
     public ObservableCollection<KeyboardMacro> SavedMacros
         => _savedMacros ??= [.. MacroStore.Load().Macros];
 
     public bool HasRecordedMacro => RecordedStepCount > 0;
 
-    /// <summary>記録中にステータスバーへ出す文言。</summary>
     public string MacroRecordingText => $"マクロを記録中（{RecordedStepCount:N0} 手）";
 
     public string MacroRecordingTitle => IsRecordingMacro ? "マクロの記録を終了" : "マクロの記録を開始";
 
-    /// <summary>記録の対象になる状態か。View はこれを見てから <see cref="RecordMacroStep"/> を呼ぶ。</summary>
     internal bool IsCapturingMacro => IsRecordingMacro && !_replayingMacro;
 
-    /// <summary>いま記録している手。キー入力の翻訳が正しいかを外から確かめるために公開する。</summary>
+    internal bool IsWaitingToPlayMacro => _macroWait is not null;
+
+    internal Func<bool> CanStartPlayback { get; set; } = () => true;
+
     internal IReadOnlyList<MacroStep> RecordedSteps => _currentMacro;
 
-    /// <summary>
-    /// 1 手を記録する。同じ向きの文字入力が続くときは 1 手へまとめる
-    /// （1 文字 1 手のままだと、少し打っただけで手数が読めなくなる）。
-    /// </summary>
+    internal Action PreparePlayback { get; set; } = () => { };
+
+    internal Action FinishPlayback { get; set; } = () => { };
+
+    internal Action AlignCaretColumn { get; set; } = () => { };
+
+    internal Action<MacroStep> PlayEditorStep { get; set; }
+        = _ => throw new InvalidOperationException("編集画面が接続されていません");
+
+    internal void ReportNotRecorded(string reason)
+    {
+        if (IsCapturingMacro)
+        {
+            StatusMessage = $"この操作はマクロに記録できません（{reason}）";
+        }
+    }
+
     internal void RecordMacroStep(MacroStep step)
     {
-        if (!IsCapturingMacro || _currentMacro.Count >= MacroStore.MaximumSteps)
+        if (!IsCapturingMacro || _macroRecordingTruncated)
         {
             return;
         }
 
         if (step.Kind is MacroStepKind.InsertText
-            && _currentMacro is [.., { Kind: MacroStepKind.InsertText } last])
+            && _currentMacro is [.., { Kind: MacroStepKind.InsertText, Commits: { } commits } last])
         {
             last.Text += step.Text;
+            commits.Add(step.Text.Length);
+        }
+        else if (_currentMacro.Count >= MacroStore.MaximumSteps)
+        {
+            _macroRecordingTruncated = true;
+            StatusMessage = $"これ以上記録できません（上限 {MacroStore.MaximumSteps:N0} 手）";
         }
         else
         {
+            if (step.Kind is MacroStepKind.InsertText)
+            {
+                step.Commits = [step.Text.Length];
+            }
+
             _currentMacro.Add(step);
         }
 
@@ -92,13 +105,16 @@ public sealed partial class MainWindowViewModel
         if (IsRecordingMacro)
         {
             IsRecordingMacro = false;
-            StatusMessage = RecordedStepCount > 0
-                ? $"マクロを記録しました（{RecordedStepCount:N0} 手）"
-                : "記録した操作がありません";
+            StatusMessage = _macroRecordingTruncated
+                ? $"マクロを記録しました（{RecordedStepCount:N0} 手。上限に達したため、その後の操作は記録していません）"
+                : RecordedStepCount > 0
+                    ? $"マクロを記録しました（{RecordedStepCount:N0} 手）"
+                    : "記録した操作がありません";
             return;
         }
 
         _currentMacro.Clear();
+        _macroRecordingTruncated = false;
         RecordedStepCount = 0;
         IsRecordingMacro = true;
         StatusMessage = "マクロの記録を始めました。終えるにはもう一度 Shift+F1 を押します";
@@ -131,14 +147,6 @@ public sealed partial class MainWindowViewModel
     [RelayCommand(CanExecute = nameof(HasRecordedMacro))]
     private async Task SaveMacroAsAsync()
     {
-        if (SavedMacros.Count >= MacroStore.MaximumMacros)
-        {
-            await _dialogs.ShowErrorAsync(
-                "マクロを保存できません",
-                $"保存できるマクロは {MacroStore.MaximumMacros} 本までです。不要なものを消してください。");
-            return;
-        }
-
         var name = await _dialogs.PromptTextAsync("マクロの保存", "名前", $"マクロ {SavedMacros.Count + 1}");
         if (name is null)
         {
@@ -152,11 +160,17 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        // 同じ名前は置き換える。増やし続けると、どれが最新か一覧から判断できなくなる。
         var saved = new KeyboardMacro { Name = name, Steps = [.. _currentMacro.Select(Copy)] };
         if (SavedMacros.FirstOrDefault(macro => macro.Name == name) is { } existing)
         {
             SavedMacros[SavedMacros.IndexOf(existing)] = saved;
+        }
+        else if (SavedMacros.Count >= MacroStore.MaximumMacros)
+        {
+            await _dialogs.ShowErrorAsync(
+                "マクロを保存できません",
+                $"保存できるマクロは {MacroStore.MaximumMacros} 本までです。コマンドパレットから不要なものを削除できます。保存済みと同じ名前を指定すると置き換えられます。");
+            return;
         }
         else
         {
@@ -187,26 +201,24 @@ public sealed partial class MainWindowViewModel
 
     private bool PersistMacros() => MacroStore.Save(new MacroLibrary { Macros = [.. SavedMacros] });
 
-    /// <summary>
-    /// 一連の手を当て直す。全体を 1 つの Undo の塊にするのは、100 回流したマクロを
-    /// Ctrl+Z 100 回で戻すことになると、取り消せないのと変わらないため。
-    /// </summary>
     private async Task PlayAsync(IReadOnlyList<MacroStep> steps, int repeat)
     {
-        if (_replayingMacro || SelectedDocument is not { } document || steps.Count == 0)
+        if (_macroWait is not null || _replayingMacro || !CanStartPlayback()
+            || SelectedDocument is not { } document || steps.Count == 0)
         {
             return;
         }
         steps = steps.Select(Copy).ToArray();
 
-        // テキスト操作を含むマクロは編集面を表示してから再生し、非表示のCSVを行単位で書き換えない。
-        if (document.IsCsvPreview && steps.Any(step => step.Kind != MacroStepKind.Command
-            || step.Command is not (EditorCommandId.AppendCsvRow or EditorCommandId.AppendCsvColumn)))
+        using var work = await WaitForFileOperationsAsync(document);
+        if (work is null)
         {
-            document.IsCsvPreview = false;
+            return;
         }
 
-        // 記録中に実行すると、実行そのものが記録へ積まれて意味が変わる。記録は止めずに手だけ止める。
+        var restorePreview = ShowEditorForPlayback(document, steps);
+        PreparePlayback();
+        var before = LookOf(document);
         _replayingMacro = true;
         _macroPlaybackAborted = false;
         var undoStack = document.EditorDocument.UndoStack;
@@ -223,7 +235,8 @@ public sealed partial class MainWindowViewModel
                         StatusMessage = "文書が切り替わったためマクロを中止しました";
                         return;
                     }
-                    await ApplyAsync(document, step);
+
+                    await ApplyAsync(step);
                     if (_macroPlaybackAborted)
                     {
                         return;
@@ -233,9 +246,26 @@ public sealed partial class MainWindowViewModel
         }
         finally
         {
-            undoStack.EndUndoGroup();
-            _macroUndoGroupDescriptor = null;
-            _replayingMacro = false;
+            try
+            {
+                undoStack.EndUndoGroup();
+            }
+            finally
+            {
+                _macroUndoGroupDescriptor = null;
+                _replayingMacro = false;
+                if (restorePreview)
+                {
+                    document.IsMarkdownPreview = true;
+                }
+                else if (ReferenceEquals(SelectedDocument, document) && document.IsEditorVisible
+                    && before != LookOf(document))
+                {
+                    document.RequestReveal();
+                }
+
+                FinishPlayback();
+            }
         }
 
         StatusMessage = repeat == 1
@@ -243,80 +273,90 @@ public sealed partial class MainWindowViewModel
             : $"マクロを {repeat:N0} 回実行しました（{steps.Count:N0} 手）";
     }
 
-    private Task ApplyAsync(DocumentViewModel document, MacroStep step)
+    private async Task<Work?> WaitForFileOperationsAsync(DocumentViewModel document)
     {
-        switch (step.Kind)
+        var work = Order.Accept(WorkKind.Macro, "マクロの実行", document, () => PathOf(document));
+        var turn = work.StartAsync();
+        if (turn.IsCompleted)
         {
-            case MacroStepKind.Command:
-                return RunEditorCommandCoreAsync(step.Command, _macroUndoGroupDescriptor);
-            case MacroStepKind.InsertText:
-                document.InsertText(step.Text);
-                break;
-            case MacroStepKind.InsertNewLine:
-                document.InsertText("\n");
-                var caret = EditorIndentationService.IndentLine(
-                    document.EditorDocument,
-                    document.CaretIndex,
-                    document.FilePath,
-                    CreateEditorOptions());
-                document.SelectionStart = caret;
-                document.SelectionLength = 0;
-                document.CaretIndex = caret;
-                break;
-            case MacroStepKind.InsertTab:
-                document.InsertText(GetIndentationString(document));
-                break;
-            case MacroStepKind.Indent:
-                // AvaloniaEdit の Tab と同じく、複数行の選択は各行の字下げ、1 行内は選択の置き換え。
-                if (IsMultilineSelection(document))
-                {
-                    document.IndentLines(CreateEditorOptions().GetIndentationString(1));
-                }
-                else
-                {
-                    document.InsertText(GetIndentationString(document));
-                }
-                break;
-            case MacroStepKind.Unindent:
-                document.UnindentLines("\t", Options.IndentationSize);
-                break;
-            case MacroStepKind.MoveCaret:
-                document.MoveCaret(step.Motion, step.ExtendSelection);
-                break;
-            case MacroStepKind.DeleteBack:
-                document.DeleteBack(step.Motion == MacroMotion.WordLeft);
-                break;
-            case MacroStepKind.DeleteForward:
-                document.DeleteForward(step.Motion == MacroMotion.WordRight);
-                break;
-            case MacroStepKind.FindNext:
-                document.FindNext(step.Text, step.MatchCase, step.UseRegex);
-                break;
+            return work;
         }
 
+        _macroWait = work;
+        StatusMessage = "ファイルの保存・読み込みの完了を待っています（Esc で中止）";
+        await turn;
+        if (ReferenceEquals(_macroWait, work))
+        {
+            _macroWait = null;
+        }
+
+        if (!work.Withdrawn && CanStartPlayback())
+        {
+            if (ReferenceEquals(SelectedDocument, document))
+            {
+                return work;
+            }
+
+            StatusMessage = "文書が切り替わったためマクロを中止しました";
+        }
+
+        work.Dispose();
+        return null;
+    }
+
+    private static bool ShowEditorForPlayback(DocumentViewModel document, IReadOnlyList<MacroStep> steps)
+    {
+        if (document.IsCsvPreview && steps.Any(step => step.Kind != MacroStepKind.Command
+            || step.Command is not (EditorCommandId.AppendCsvRow or EditorCommandId.AppendCsvColumn)))
+        {
+            document.IsCsvPreview = false;
+        }
+
+        if (!document.IsMarkdownPreview || steps.All(step => step.Kind == MacroStepKind.Command))
+        {
+            return false;
+        }
+
+        document.IsMarkdownPreview = false;
+        return true;
+    }
+
+    internal void StopMacro()
+    {
+        if (_macroWait is not { } wait)
+        {
+            return;
+        }
+
+        _macroWait = null;
+        Order.Withdraw(wait);
+        StatusMessage = "マクロを中止しました";
+    }
+
+    private void StopMacroWaitingForAnotherDocument(WorkspaceTabViewModel? selected)
+    {
+        if (selected is null || _macroWait is not { } wait || ReferenceEquals(wait.Document, selected))
+        {
+            return;
+        }
+
+        StopMacro();
+        StatusMessage = "文書が切り替わったためマクロを中止しました";
+    }
+
+    private Task ApplyAsync(MacroStep step)
+    {
+        if (step.Kind == MacroStepKind.Command)
+        {
+            return RunEditorCommandCoreAsync(step.Command, _macroUndoGroupDescriptor);
+        }
+
+        PlayEditorStep(step);
         return Task.CompletedTask;
     }
 
-    private TextEditorOptions CreateEditorOptions() => new()
-    {
-        IndentationSize = Options.IndentationSize,
-        ConvertTabsToSpaces = Options.ConvertTabsToSpaces,
-    };
-
-    /// <summary>カーソル（キャレット）位置から次のタブ位置までの字下げ文字。再生時点の設定に従う。</summary>
-    private string GetIndentationString(DocumentViewModel document)
-    {
-        var caret = Math.Clamp(document.CaretIndex, 0, document.EditorDocument.TextLength);
-        return CreateEditorOptions().GetIndentationString(document.EditorDocument.GetLocation(caret).Column);
-    }
-
-    private static bool IsMultilineSelection(DocumentViewModel document)
-    {
-        var start = Math.Min(document.SelectionStart, document.EditorDocument.TextLength);
-        var end = Math.Min(start + document.SelectionLength, document.EditorDocument.TextLength);
-        return document.EditorDocument.GetLineByOffset(start).LineNumber
-            != document.EditorDocument.GetLineByOffset(end).LineNumber;
-    }
+    private static (ITextSourceVersion?, int, int, int) LookOf(DocumentViewModel document)
+        => (document.EditorDocument.Version, document.CaretIndex, document.SelectionStart, document.SelectionLength);
 
     private static MacroStep Copy(MacroStep step) => new()
     {
@@ -327,5 +367,7 @@ public sealed partial class MainWindowViewModel
         ExtendSelection = step.ExtendSelection,
         MatchCase = step.MatchCase,
         UseRegex = step.UseRegex,
+        WholeWords = step.WholeWords,
+        Commits = step.Commits is null ? null : [.. step.Commits],
     };
 }

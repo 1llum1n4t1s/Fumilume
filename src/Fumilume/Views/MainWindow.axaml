@@ -16,13 +16,9 @@
         WindowDecorations="BorderOnly"
         Background="Transparent"
         UseLayoutRounding="True">
-    <!-- 体裁は Styles/CommonStyles.axaml と Styles/MainWindowStyles.axaml。ここには構造だけを置く。
-         TransparencyLevelHint とキャプションのグリフ切り替えは、設定（アクリル ON/OFF）と
-         ウィンドウ状態に追従させる必要があるのでコードビハインドで設定する。 -->
 
     <Window.Resources>
-        <!-- エクスプローラーとフォルダツリーの両方で使うノードの見た目（スタイルは MainWindowStyles の TreeView.foldertree）。 -->
-        <TreeDataTemplate x:Key="FolderNodeTemplate" x:DataType="vm:FolderTreeNode" ItemsSource="{Binding Children}">
+        <DataTemplate x:Key="FolderNodeTemplate" x:DataType="vm:FolderTreeNode">
             <StackPanel>
                 <Grid ColumnDefinitions="22,*" Background="Transparent" MinHeight="22"
                       PointerPressed="FolderNode_PointerPressed" ToolTip.Tip="{Binding Tooltip}">
@@ -34,12 +30,11 @@
                 <TextBlock Text="{Binding ErrorMessage}" IsVisible="{Binding HasError}"
                            FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}" />
             </StackPanel>
-        </TreeDataTemplate>
+        </DataTemplate>
     </Window.Resources>
 
     <Window.KeyBindings>
         <KeyBinding Gesture="Ctrl+N" Command="{Binding NewDocumentCommand}" />
-        <!-- Ctrl+O（ファイルを開く）は Ctrl+K, Ctrl+O の二打目と衝突するため、MainWindow.OnGlobalKeyDown で受ける。 -->
         <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveCommand}" />
         <KeyBinding Gesture="Ctrl+Shift+S" Command="{Binding SaveAsCommand}" />
         <KeyBinding Gesture="Ctrl+Alt+S" Command="{Binding SaveAllCommand}" />
@@ -50,16 +45,11 @@
         <KeyBinding Gesture="Ctrl+G" Command="{Binding GoToLineCommand}" />
         <KeyBinding Gesture="Ctrl+OemComma" Command="{Binding OpenSettingsCommand}" />
 
-        <!-- コマンドパレット。sakura のメニューバーは置けないので、機能が増えても入り口を変えない一覧を出す。 -->
         <KeyBinding Gesture="Ctrl+Shift+P" Command="{Binding OpenCommandPaletteCommand}" />
 
-        <!-- キーボードマクロ。秀丸は Shift+F1 記録・Shift+F2 実行だが、Shift+F2 は
-             sakura 由来の「前のブックマークへ」で埋まっているので実行を Shift+F5 に置く。 -->
         <KeyBinding Gesture="Shift+F1" Command="{Binding ToggleMacroRecordingCommand}" />
         <KeyBinding Gesture="Shift+F5" Command="{Binding RunMacroCommand}" />
 
-        <!-- sakura の既定キー（CKeyBind.cpp）のうち、Fumilume の既存割り当てと衝突しないものを引き継ぐ。
-             Ctrl+G は sakura では Grep だが、Fumilume では既に「指定行へ移動」なのでそのまま残す。 -->
         <KeyBinding Gesture="Ctrl+F7" Command="{Binding RunEditorCommandCommand}" CommandParameter="{x:Static s:EditorCommandId.ToUpper}" />
         <KeyBinding Gesture="Ctrl+F6" Command="{Binding RunEditorCommandCommand}" CommandParameter="{x:Static s:EditorCommandId.ToLower}" />
         <KeyBinding Gesture="Ctrl+Alt+F5" Command="{Binding RunEditorCommandCommand}" CommandParameter="{x:Static s:EditorCommandId.TabToSpace}" />
@@ -69,7 +59,6 @@
         <KeyBinding Gesture="Ctrl+Shift+E" Command="{Binding RunEditorCommandCommand}" CommandParameter="{x:Static s:EditorCommandId.DeleteLine}" />
         <KeyBinding Gesture="Alt+L" Command="{Binding RunEditorCommandCommand}" CommandParameter="{x:Static s:EditorCommandId.TrimLineStarts}" />
 
-        <!-- ブックマークと対括弧（sakura の F2 系 / Ctrl+[ / Ctrl+]）。 -->
         <KeyBinding Gesture="F2" Command="{Binding RunEditorCommandCommand}" CommandParameter="{x:Static s:EditorCommandId.BookmarkNext}" />
         <KeyBinding Gesture="Shift+F2" Command="{Binding RunEditorCommandCommand}" CommandParameter="{x:Static s:EditorCommandId.BookmarkPrevious}" />
         <KeyBinding Gesture="Ctrl+F2" Command="{Binding RunEditorCommandCommand}" CommandParameter="{x:Static s:EditorCommandId.BookmarkToggle}" />
@@ -79,7 +68,6 @@
     </Window.KeyBindings>
 
     <Panel>
-        <!-- アクリルが使えない / 設定で切ったときに見せる単色の地。ApplyBackdrop が出し分ける。 -->
         <Border x:Name="FallbackLayer" Background="{DynamicResource FallbackWindowBg}" />
         <ExperimentalAcrylicBorder x:Name="AcrylicLayer" IsHitTestVisible="False">
             <ExperimentalAcrylicBorder.Material>
@@ -87,10 +75,8 @@
                                              TintColor="{DynamicResource AcrylicTintColor}" />
             </ExperimentalAcrylicBorder.Material>
         </ExperimentalAcrylicBorder>
-        <!-- ぼかしの上に敷くテーマ色の膜。これが無いと壁紙の色に染まって本文の面から浮く。 -->
         <Border x:Name="AcrylicScrim" Background="{DynamicResource AcrylicScrimBrush}" IsHitTestVisible="False" />
 
-        <!-- Row0 はタブ列。高さ 43 のタブの上に 6px（窓を掴む場所）を残して 49。 -->
         <Grid x:Name="WorkspaceGrid" RowDefinitions="49,*">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="240" MinWidth="120" MaxWidth="480" />
@@ -98,10 +84,6 @@
                 <ColumnDefinition Width="*" MinWidth="480" />
             </Grid.ColumnDefinitions>
 
-            <!-- ===== タイトルバー =====
-                 Background="Transparent" は必須。Avalonia は Background が未設定（null）の Panel を
-                 ヒットテストの対象にしないため、これが無いと PointerPressed が発火せず
-                 ウィンドウを掴んで動かせなくなる。 -->
             <Grid x:Name="TitleBar" Grid.Row="0" Grid.ColumnSpan="3" ColumnDefinitions="Auto,*,Auto"
                   Background="Transparent"
                   PointerPressed="TitleBar_PointerPressed"
@@ -113,7 +95,6 @@
                                Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
                 </Grid>
 
-                <!-- キャプションボタン（WindowDecorations=BorderOnly のためシステム側は描画されない） -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button Classes="caption" Click="Minimize_Click" AutomationProperties.Name="最小化">
                         <PathIcon Width="12" Height="12" Data="{StaticResource MinimizeIconGeometry}" />
@@ -133,20 +114,11 @@
                 </StackPanel>
             </Grid>
 
-            <!-- ===== タブ列 =====
-                 本文パネルと同じ列（Row0・Column2）に置くので、サイドバーの幅変更で本文の左端と一緒に動く。
-                 右端はキャプションボタン（46 x 3）の左端より内側に収める（Margin の右 138）。
-                 余白は窓の移動・ダブルタップで最大化に使うため Background="Transparent" が必須。
-                 開いているもの（文書タブ・設定タブ）は横一列に並べ、項目の型は WorkspaceTabViewModel。
-                 TitleBar より後ろに書いて前面へ重ねる。 -->
-            <!-- 下マージン -1 と ZIndex 1 は、選択タブの形が本文パネル（ContentIsland）の上枠 1px を覆うため。 -->
             <Grid x:Name="TabStrip" Grid.Row="0" Grid.Column="2" Margin="0,0,138,-1"
                   ZIndex="1" ColumnDefinitions="Auto,*"
                   Background="Transparent"
                   PointerPressed="TitleBar_PointerPressed"
                   DoubleTapped="TitleBar_DoubleTapped">
-                <!-- 左サイドパネルの開閉。最初のタブより左に固定し、パネルが開いていても閉じていても
-                     タブ列の先頭（閉じているときはウィンドウ左端）で押せる。 -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Bottom" Margin="6,0,0,0">
                     <Button x:Name="SidePanelToggleButton" Classes="tabaction sidetoggle"
                             FontFamily="fonts:Fumilume#FluentSystemIcons-Regular" FontSize="15"
@@ -155,9 +127,6 @@
                     <Border Width="1" Height="14" Margin="4,0" VerticalAlignment="Center"
                             Background="{DynamicResource TabSeparator}" />
                 </StackPanel>
-                <!-- 名前とツールチップは開閉の状態でコードビハインド（ApplySidePanelToggleText）が入れる。 -->
-                <!-- TabStripPanel: ‹・タブ一覧・›・＋の順。収まるときは＋がタブのすぐ右、はみ出すときは
-                     ‹ › を両端に出して＋を右端（キャプションボタンの手前）へ固定する。 -->
                 <v:TabStripPanel x:Name="TabStripLayout" Grid.Column="1" ScrollButtonWidth="38">
                 <Button x:Name="TabScrollLeftButton" Classes="tabaction tabscroll" Click="TabScrollLeft_Click"
                         IsVisible="{Binding #TabStripLayout.IsOverflowing}"
@@ -181,14 +150,8 @@
                     </ListBox.ItemsPanel>
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:WorkspaceTabViewModel">
-                            <!-- 列は左の余白 16・題名（右端に未保存の印）・末尾 Auto。高さは TabItemHeight、
-                                 幅は TabItemWidth に追従させる。
-                                 ピン留めの操作入口は常時表示のボタンではなく、タブの右クリックメニュー。
-                                 固定タブは末尾が閉じるボタンではなくピンの目印になるため、閉じる手段は
-                                 このメニューと Ctrl+W（Macでは ⌘W）・コマンドパレットで残している。 -->
                             <Grid Height="{DynamicResource TabItemHeight}"
                                   ColumnDefinitions="16,*,Auto" Background="Transparent">
-                                <!-- 未保存の印は題名と別の要素（右寄せ）に置く。長い題名が省略されても印が切れない。 -->
                                 <DockPanel Grid.Column="1" Margin="0,0,6,0" LastChildFill="True">
                                     <TextBlock DockPanel.Dock="Right" Text="●" FontSize="10" Margin="4,0,0,0"
                                                Foreground="{DynamicResource TextPrimary}"
@@ -201,8 +164,6 @@
                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                ToolTip.Tip="{Binding TabTooltip}" />
                                 </DockPanel>
-                                <!-- 固定中の目印。輪郭だけのアイコンフォントでは小さいと読み取りにくいので、
-                                     塗りつぶしのベクターパスを斜め（-35 度）に傾けて、閉じるボタンの位置へ出す。 -->
                                 <Path Grid.Column="2" Classes="pinmark" Width="14" Height="14"
                                       Margin="0,0,14,0" VerticalAlignment="Center"
                                       Data="M16 9V4L17 3V2H7V3L8 4V9C8 10.66 6.66 12 5 12V14H10.97V21L12 22L13.03 21V14H19V12C17.34 12 16 10.66 16 9Z"
@@ -212,7 +173,6 @@
                                       RenderTransformOrigin="50%,50%"
                                       IsVisible="{Binding IsPinned}"
                                       ToolTip.Tip="{Binding PinTooltip}" />
-                                <!-- 閉じるボタンは固定されていないタブだけに出す（固定タブは誤って閉じにくくする）。 -->
                                 <Button Grid.Column="2" Classes="tabclose" Command="{Binding CloseTabCommand}"
                                         IsVisible="{Binding !IsPinned}"
                                         Margin="0,0,12,0" VerticalAlignment="Center"
@@ -236,11 +196,6 @@
                 </v:TabStripPanel>
             </Grid>
 
-            <!-- ===== 左サイドのパネル =====
-                 アウトライン・ブックマーク・エクスプローラーを同じ場所で切り替える。1 枚に 1 つの
-                 用途しか持たせないので、機能が増えても幅と優先度が崩れない。
-                 フォルダ横断検索の結果だけは 1 行 1 一致で横幅が要るため、ここではなく
-                 中央のタブに出す（最小幅では場所と本文が同時に読めない）。 -->
             <Grid x:Name="SidebarRoot" Grid.Row="1" Grid.Column="0" Margin="0,0,0,6"
                   IsVisible="{Binding SidePanel.IsOpen}">
                 <Grid x:Name="SidePanelRoot" RowDefinitions="Auto,*">
@@ -270,7 +225,6 @@
                     </Grid>
 
                     <Panel Grid.Row="1">
-                        <!-- アウトライン。選ぶだけでその行へ飛ぶので、矢印キーで見出しを辿れる。 -->
                         <Grid RowDefinitions="Auto,*" IsVisible="{Binding SidePanel.IsOutlinePanel}">
                             <Grid Classes="sideheading">
                                 <TextBlock Classes="sidetitle" Text="アウトライン" />
@@ -297,7 +251,6 @@
                             </Panel>
                         </Grid>
 
-                        <!-- ブックマーク。行番号と本文を並べ、選ぶとその行へ飛ぶ。 -->
                         <Grid RowDefinitions="Auto,*" IsVisible="{Binding SidePanel.IsBookmarksPanel}">
                             <Grid Classes="sideheading">
                                 <TextBlock Classes="sidetitle" Text="ブックマーク" />
@@ -326,7 +279,6 @@
                             </Panel>
                         </Grid>
 
-                        <!-- エクスプローラー。左ペインを 1 面だけで使うので、上下に分割せず全高を占める。 -->
                         <Grid x:Name="FolderExplorerRoot" RowDefinitions="Auto,*,Auto"
                               IsVisible="{Binding SidePanel.IsExplorerPanel}">
                             <Grid Classes="sideheading" ColumnDefinitions="*,Auto">
@@ -352,20 +304,19 @@
                                         Command="{Binding OpenFolderCommand}" HorizontalAlignment="Stretch"
                                         AutomationProperties.Name="フォルダを開く" />
                             </StackPanel>
-                            <TreeView x:Name="FolderTree" Grid.Row="1" ItemsSource="{Binding FolderRoots}"
-                                      IsVisible="{Binding HasFolder}"
-                                      SelectedItem="{Binding SelectedFolderNode}" Focusable="True"
-                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                      ScrollViewer.AllowAutoHide="False"
-                                      Classes="foldertree"
-                                      ItemTemplate="{StaticResource FolderNodeTemplate}"
-                                      AutomationProperties.Name="エクスプローラーのツリー" />
+                            <v:FolderTreeList x:Name="FolderTree" Grid.Row="1" ItemsSource="{Binding FolderRows}"
+                                              IsVisible="{Binding HasFolder}"
+                                              SelectedNode="{Binding SelectedFolderNode}" Focusable="True"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                              ScrollViewer.AllowAutoHide="False"
+                                              Classes="foldertree"
+                                              ItemTemplate="{StaticResource FolderNodeTemplate}"
+                                              AutomationProperties.Name="エクスプローラーのツリー" />
                             <TextBlock x:Name="FolderPathLabel" Grid.Row="2" Text="{Binding FolderPath}" FontSize="10.5" Margin="8,4"
                                        TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FolderPath}"
                                        Foreground="{DynamicResource TextSecondary}" />
                         </Grid>
 
-                        <!-- フォルダツリー。「フォルダを開く」の根を持たず、ドライブ（macOS はルート）から辿る PC 全体のツリー。 -->
                         <Grid x:Name="FolderTreeRoot" RowDefinitions="Auto,*"
                               IsVisible="{Binding SidePanel.IsFolderTreePanel}">
                             <Grid Classes="sideheading" ColumnDefinitions="*,Auto">
@@ -380,13 +331,13 @@
                                     </Button.Flyout>
                                 </Button>
                             </Grid>
-                            <TreeView x:Name="ComputerTree" Grid.Row="1" ItemsSource="{Binding ComputerRoots}"
-                                      SelectedItem="{Binding SelectedComputerNode}" Focusable="True"
-                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                      ScrollViewer.AllowAutoHide="False"
-                                      Classes="foldertree"
-                                      ItemTemplate="{StaticResource FolderNodeTemplate}"
-                                      AutomationProperties.Name="フォルダツリー" />
+                            <v:FolderTreeList x:Name="ComputerTree" Grid.Row="1" ItemsSource="{Binding ComputerRows}"
+                                              SelectedNode="{Binding SelectedComputerNode}" Focusable="True"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                              ScrollViewer.AllowAutoHide="False"
+                                              Classes="foldertree"
+                                              ItemTemplate="{StaticResource FolderNodeTemplate}"
+                                              AutomationProperties.Name="フォルダツリー" />
                         </Grid>
                     </Panel>
                 </Grid>
@@ -398,16 +349,11 @@
                           AutomationProperties.Name="サイドパネルの幅を変更"
                           ToolTip.Tip="ドラッグしてサイドパネルの幅を変更" />
 
-            <!-- ===== コンテンツ島 ===== -->
-            <!-- 角丸の切り抜きは ClipToBounds ではなくコードビハインドの Clip で行う
-                 （RoundedClip の説明を参照）。ClipToBounds は矩形なので、下端のステータスバーが
-                 島の角丸の枠線を塗りつぶして角が欠けて見える。 -->
             <Border x:Name="ContentIsland" Grid.Row="1" Grid.Column="2" Margin="0,0,6,6"
                     Background="{DynamicResource ContentBg}"
                     BorderBrush="{DynamicResource Divider}" BorderThickness="1"
                     CornerRadius="14">
                 <Panel>
-                    <!-- 設定画面は初めて設定タブを開くときに構築し、検索・選択状態を窓の間保持する。 -->
                     <ContentControl x:Name="SettingsHost" IsVisible="{Binding IsSettingsSelected}" />
 
                     <Grid RowDefinitions="48,*,36" IsVisible="{Binding IsDocumentSelected}">
@@ -423,14 +369,13 @@
                                             AutomationProperties.Name="ファイルを開く" ToolTip.Tip="ファイルを開く (Ctrl+O)">
                                         <TextBlock Classes="icon" Text="&#xF42E;" />
                                     </Button>
-                                    <!-- 開いたファイルの履歴。押すとメニュー（BuildRecentFilesMenu）をボタンの下へ出す。
-                                         図形は余白を除いて原点へ寄せてある（21x18）。 -->
                                     <Button x:Name="RecentFilesButton" Classes="command" Click="RecentFilesButton_Click"
                                             AutomationProperties.Name="開いたファイルの履歴" ToolTip.Tip="開いたファイルの履歴">
                                         <PathIcon Width="18" Height="18"
                                                   Data="M12,0A9,9 0 0,0 3,9H0L3.89,12.89L3.96,13.03L8,9H5A7,7 0 0,1 12,2A7,7 0 0,1 19,9A7,7 0 0,1 12,16C10.07,16 8.32,15.21 7.06,13.94L5.64,15.36C7.27,17 9.5,18 12,18A9,9 0 0,0 21,9A9,9 0 0,0 12,0M11,5V10L15.28,12.54L16,11.33L12.5,9.25V5H11Z" />
                                     </Button>
-                                    <Button x:Name="SaveToolbarButton" Classes="command" Command="{Binding SaveCommand}" ToolTip.Tip="保存 (Ctrl+S)">
+                                    <Button x:Name="SaveToolbarButton" Classes="command" Command="{Binding SaveCommand}"
+                                            AutomationProperties.Name="保存" ToolTip.Tip="保存 (Ctrl+S)">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <TextBlock Classes="icon" Text="&#xF67F;" />
                                             <TextBlock Text="保存" VerticalAlignment="Center" />
@@ -451,10 +396,6 @@
                                     </Button>
                                 </StackPanel>
 
-                                <!-- ===== 全機能の入口 =====
-                                     ツールバーへ機能を足し続けると横に伸びて優先度が消える。常時出すのは
-                                     上の 4 つだけにして、残りはここから名前で引く（sakura のメニューバーは
-                                     タイトルバーを掴んで動かす作りと両立しないため置けない）。 -->
                                 <Button x:Name="CommandPaletteButton" Grid.Column="1" Classes="palette"
                                         Command="{Binding OpenCommandPaletteCommand}"
                                         SizeChanged="CommandPaletteButton_SizeChanged"
@@ -475,7 +416,6 @@
                                 </Button>
 
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
-                                    <!-- 今の文書でしか意味のないものだけを、この位置へ文脈で出す。 -->
                                     <Button x:Name="TogglePreviewToolbarButton" Classes="command" Command="{Binding TogglePreviewCommand}"
                                             IsVisible="{Binding SelectedDocument.CanShowPreview}"
                                             AutomationProperties.Name="プレビュー切り替え"
@@ -519,7 +459,6 @@
                         <Border Grid.Row="2" Background="{DynamicResource ContentBg}"
                                 BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0">
                             <Grid ColumnDefinitions="Auto,*,Auto" Margin="16,0,10,0">
-                                <!-- 記録中と気付かないまま編集すると、意図しない手が混ざったマクロができる。 -->
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" Margin="0,0,12,0"
                                             VerticalAlignment="Center" IsVisible="{Binding IsRecordingMacro}">
                                     <Ellipse Width="8" Height="8" Fill="{DynamicResource RecordingIndicator}"
@@ -596,9 +535,6 @@
                         </Border>
                     </Grid>
 
-                    <!-- PDF は OS 標準レンダラーで全ページを縦につなげて表示する。配置は全ページの寸法だけで計算し、
-                         画像化と View への載せ込みは表示範囲の近くのページだけに限る。
-                         そのため、ページ数の多い文書でもメモリ使用量がページ数に比例しない。 -->
                     <Grid RowDefinitions="48,*,36" IsVisible="{Binding IsPdfSelected}">
                         <Border Grid.Row="0" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1">
                             <Grid ColumnDefinitions="Auto,*,Auto" Margin="10,4">
@@ -633,6 +569,7 @@
                                         <TextBlock Classes="icon" Text="&#xF8C6;" />
                                     </Button>
                                     <Button x:Name="PdfZoomButton" Classes="command" Command="{Binding SelectedPdf.ActualSizeCommand}"
+                                            AutomationProperties.Name="{Binding SelectedPdf.ZoomText, StringFormat=表示倍率 {0}（100% に戻す）}"
                                             ToolTip.Tip="100% に戻す">
                                         <TextBlock MinWidth="48" HorizontalAlignment="Center"
                                                    Text="{Binding SelectedPdf.ZoomText}" />
@@ -656,8 +593,6 @@
                                 </StackPanel>
                             </Grid>
                         </Border>
-                        <!-- 縦スクロールは常に表示する。フィット表示でスクロールバーの出入りが
-                             表示幅を変え、倍率が振動するのを避けるため。 -->
                         <ScrollViewer x:Name="PdfScrollViewer" Grid.Row="1" HorizontalScrollBarVisibility="Auto" Focusable="True"
                                       ScrollChanged="OnPdfScrollChanged"
                                       VerticalScrollBarVisibility="Visible" Background="{DynamicResource SettingsPageBg}">
@@ -687,7 +622,7 @@
                                                                         AutomationProperties.Name="PDF の文字選択" />
                                                 <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center"
                                                            IsVisible="{Binding ShowLoadingText}"
-                                                           Foreground="{DynamicResource TextSecondary}" Text="PDF を描画しています…" />
+                                                           Foreground="{DynamicResource PdfLoadingForeground}" Text="PDF を描画しています…" />
                                                 <TextBlock Margin="12" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                            IsVisible="{Binding ErrorMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                            Foreground="{DynamicResource PdfErrorForeground}" TextWrapping="Wrap"
@@ -709,15 +644,12 @@
                         </Border>
                     </Grid>
 
-                    <!-- ===== フォルダ横断検索の結果 =====
-                         秀丸の grep 結果に当たる面。1 行選ぶと該当ファイルの該当行へ飛ぶ
-                         （ダブルクリックまたは Enter）。 -->
                     <Grid RowDefinitions="48,*,36" IsVisible="{Binding IsGrepSelected}">
                         <Border Grid.Row="0" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1">
                             <Grid ColumnDefinitions="Auto,*" Margin="10,4">
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2">
                                     <Button x:Name="GrepToolbarButton" Classes="command" Command="{Binding GrepCommand}"
-                                            ToolTip.Tip="新しい検索 (Ctrl+Shift+F)">
+                                            AutomationProperties.Name="新しい検索" ToolTip.Tip="新しい検索 (Ctrl+Shift+F)">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <TextBlock Classes="icon" Text="&#xF3AE;" />
                                             <TextBlock Text="新しい検索" VerticalAlignment="Center" />
@@ -733,7 +665,7 @@
                                     </Button>
                                     <Border Width="1" Height="24" Margin="6,0" Background="{DynamicResource Divider}" />
                                     <Button Classes="command" Command="{Binding SelectedGrep.OpenSelectedCommand}"
-                                            ToolTip.Tip="選んだ行へ移動 (Enter)">
+                                            AutomationProperties.Name="その行へ" ToolTip.Tip="選んだ行へ移動 (Enter)">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <TextBlock Classes="icon" Text="&#xF181;" />
                                             <TextBlock Text="その行へ" VerticalAlignment="Center" />
@@ -750,7 +682,7 @@
                         <Panel Grid.Row="1" Background="{DynamicResource EditorBg}">
                             <ListBox x:Name="GrepResultList" Classes="grepresults"
                                      ItemsSource="{Binding SelectedGrep.Matches}"
-                                     SelectedItem="{Binding SelectedGrep.SelectedMatch}"
+                                     SelectedItem="{Binding SelectedGrep.ListSelection}"
                                      DoubleTapped="GrepResults_DoubleTapped"
                                      KeyDown="GrepResults_KeyDown"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -791,11 +723,6 @@
                 </Panel>
             </Border>
 
-            <!-- ===== コマンドパレット =====
-                 sakura のメニューバーは Fumilume には置けない（タイトルバーを掴んで動かす作りと
-                 両立しない）。機能が 400 件規模まで増えても入り口が変わらないよう、
-                 浮かべる絞り込み一覧を出す。暗幕はタブ列とサイドパネルも覆い、外側を押すと閉じる。
-                 地の意匠は設定カードと同じものを使う。 -->
             <Border Grid.RowSpan="2" Grid.ColumnSpan="3" ZIndex="2"
                     IsVisible="{Binding IsCommandPaletteOpen}"
                     Background="{DynamicResource CommandPaletteScrim}"

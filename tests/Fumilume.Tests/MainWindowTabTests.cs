@@ -1,3 +1,4 @@
+using System.Reflection;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -20,12 +21,76 @@ using static Fumilume.Tests.MainWindowTestKit;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// タブ列・タブ一覧・タブの右クリックメニュー・並べ替え（実際のマウス入力）と、タブ列の寸法・形。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
 {
+    [Fact]
+    public void ATabDragEndsWhenThePointerCaptureIsLost() => fixture.Run(() =>
+    {
+        using var scope = new WindowScope();
+        scope.ViewModel.NewDocumentCommand.Execute(null);
+        scope.ViewModel.NewDocumentCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        scope.Window.UpdateLayout();
+        var tabList = scope.Window.FindControl<ListBox>("TabList")!;
+        var order = scope.ViewModel.Tabs.ToArray();
+        Point Center(int index)
+        {
+            var container = tabList.ContainerFromIndex(index)!;
+            return container.TranslatePoint(new Point(container.Bounds.Width / 2, container.Bounds.Height / 2), scope.Window)!.Value;
+        }
+
+        IPointer? pointer = null;
+        tabList.AddHandler(InputElement.PointerMovedEvent, (_, args) => pointer = args.Pointer,
+            Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        scope.Window.MouseDown(Center(0), MouseButton.Left);
+        scope.Window.MouseMove(Center(0) + new Point(12, 0), RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Same(tabList, pointer!.Captured);
+
+        pointer.Capture(null);
+        scope.Window.MouseMove(Center(2), RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(order, scope.ViewModel.Tabs);
+        scope.Window.MouseUp(Center(2), MouseButton.Left);
+    });
+
+    [Fact]
+    public void EscapeCancelsATabDragBeforeDoingAnythingElse() => fixture.Run(() =>
+    {
+        using var scope = new WindowScope();
+        scope.ViewModel.NewDocumentCommand.Execute(null);
+        scope.ViewModel.NewDocumentCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        scope.Window.UpdateLayout();
+        var tabList = scope.Window.FindControl<ListBox>("TabList")!;
+        Point Center(int index)
+        {
+            var container = tabList.ContainerFromIndex(index)!;
+            return container.TranslatePoint(new Point(container.Bounds.Width / 2, container.Bounds.Height / 2), scope.Window)!.Value;
+        }
+
+        var panel = (SearchPanel)typeof(MainWindow)
+            .GetField("_searchPanel", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(scope.Window)!;
+        scope.Window.MouseDown(Center(0), MouseButton.Left);
+        scope.Window.MouseMove(Center(0) + new Point(12, 0), RawInputModifiers.LeftMouseButton);
+        panel.Open();
+        scope.Window.FindControl<TextEditor>("Editor")!.TextArea.Focus();
+        Dispatcher.UIThread.RunJobs();
+        var order = scope.ViewModel.Tabs.ToArray();
+
+        scope.Window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        scope.Window.MouseMove(Center(2), RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(panel.IsOpened);
+        Assert.Equal(order, scope.ViewModel.Tabs);
+        scope.Window.MouseUp(Center(2), MouseButton.Left);
+        scope.Window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        Assert.False(panel.IsOpened);
+    });
+
     [Fact]
     public void TabListShowsBothDocumentAndSettingsEntries() => fixture.Run(() =>
     {
@@ -41,14 +106,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.Equal(2, tabList.ItemCount);
     });
 
-    /// <summary>
-    /// 横タブ 1 枚の「ピン留め」「閉じる」の入口と、固定中の見た目。
-    ///
-    /// ピン留めは常時表示のボタンではなく、行の右クリックメニュー（姉妹アプリ Kiriha と同じ作り）から行う。
-    /// 固定タブは末尾が閉じるボタンの代わりにピンの目印（Path）になるので、
-    /// 「未固定は閉じるボタン、固定はピンの目印」の切り替えまで実ツリーで確かめる。
-    /// 右クリックは実際のマウス入力で起こし、表示された MenuFlyout の項目を検査する。
-    /// </summary>
     [Fact]
     public void TabRowsOfferPinAndCloseInTheContextMenuAndShowPinnedState() => fixture.Run(() =>
     {
@@ -59,8 +116,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         var row = FindTabRow(scope.Window, document);
         var flyout = RightClick(scope.Window, row);
 
-        // 右クリックメニュー: 先頭が新しいタブ、続いて状態で文言が変わるピン留め、閉じる。
-        // 項目の順序・有効条件の全体は ContextMenuTests が確かめる。
         var pinItem = MenuItemOf(flyout, "タブをピン留め");
         var closeItem = MenuItemOf(flyout, "タブを閉じる");
         Assert.Equal("新しいタブを右に開く", FlyoutLayout(flyout.Items)[0]);
@@ -70,7 +125,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.Equal(new KeyGesture(Key.W, KeyModifiers.Control), closeItem.InputGesture);
         flyout.Hide();
 
-        // 常時表示のピンボタンは持たない。未固定では閉じるボタンが出て、ピンの目印は出ない。
         Assert.DoesNotContain(scope.Window.GetVisualDescendants().OfType<Button>(),
             button => button.Classes.Contains("tabpin"));
         var close = row.GetVisualDescendants().OfType<Button>().Single(button => button.Classes.Contains("tabclose"));
@@ -80,25 +134,40 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.True(close.IsEffectivelyVisible);
         Assert.False(mark.IsEffectivelyVisible);
 
-        // メニューの項目で固定する。固定中は閉じるボタンが隠れ、ピンの目印が出る。
-        ClickMenuItem(pinItem);
+        ClickMenuItem(pinItem, () => document.IsPinned);
 
         Assert.True(document.IsPinned);
         Assert.False(close.IsEffectivelyVisible);
         Assert.True(mark.IsEffectivelyVisible);
         Assert.Equal("ピン留めを解除", ToolTip.GetTip(mark));
-        // 横タブではベールと左端のバーを持たず、ピンの印だけで固定を示す。
         Assert.DoesNotContain(row.Children.OfType<Border>(), border => border.IsVisible);
 
-        // もう一度右クリックすると文言が「ピン留めを解除」になり、選ぶと解除。閉じるボタンが戻る。
         var pinnedFlyout = RightClick(scope.Window, row);
         var unpinItem = MenuItemOf(pinnedFlyout, "ピン留めを解除");
-        ClickMenuItem(unpinItem);
+        ClickMenuItem(unpinItem, () => !document.IsPinned);
 
         Assert.False(document.IsPinned);
         Assert.True(close.IsEffectivelyVisible);
         Assert.False(mark.IsEffectivelyVisible);
         Assert.DoesNotContain(row.Children.OfType<Border>(), border => border.IsVisible);
+    });
+
+    [Fact]
+    public void PinningTheSelectedTabKeepsItSelectedAfterItMoves() => fixture.Run(() =>
+    {
+        using var scope = new WindowScope();
+        Dispatcher.UIThread.RunJobs();
+        var viewModel = scope.ViewModel;
+        viewModel.SelectedDocument!.Text = "first";
+        viewModel.NewDocumentCommand.Execute(null);
+        SettleTabStrip(scope.Window);
+        var second = viewModel.SelectedDocument!;
+
+        second.IsPinned = true;
+        SettleTabStrip(scope.Window);
+
+        Assert.Same(second, viewModel.Tabs[0]);
+        Assert.Same(second, viewModel.SelectedTab);
     });
 
     [Fact]
@@ -112,7 +181,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         var row = FindTabRow(scope.Window, settings);
         var flyout = RightClick(scope.Window, row);
 
-        // 設定タブはピン留めできない（CanPin=false）。項目ごと出さず、閉じる手段は残る。
         Assert.False(settings.CanPin);
         Assert.DoesNotContain(flyout.Items.OfType<MenuItem>(), item => item.Header as string is "タブをピン留め" or "ピン留めを解除");
         Assert.Contains(flyout.Items.OfType<MenuItem>(), item => item.Header as string == "タブを閉じる");
@@ -120,9 +188,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.True(close.IsEffectivelyVisible);
     });
 
-    /// <summary>
-    /// 行と余白の右クリック（実際のマウス入力）が、それぞれのメニューを出す。タブ一覧の余白は新しいタブと閉じたタブを開く。
-    /// </summary>
     [Fact]
     public void RightClickOnTabRowsAndBlankSpaceShowsTheirOwnMenus() => fixture.Run(() =>
     {
@@ -132,18 +197,16 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         scope.Window.UpdateLayout();
         var tabList = TabList(scope.Window);
 
-        // 余白（タブの右）。
         var blank = RightClick(scope.Window, tabList, new Point(tabList.Bounds.Width - 6, tabList.Bounds.Height / 2));
         Assert.Equal(["新しいタブ", "閉じたタブを開く"], FlyoutLayout(blank.Items));
         Assert.Equal(new KeyGesture(Key.N, KeyModifiers.Control), MenuItemOf(blank, "新しいタブ").InputGesture);
         Assert.Equal(
             new KeyGesture(Key.T, KeyModifiers.Control | KeyModifiers.Shift), MenuItemOf(blank, "閉じたタブを開く").InputGesture);
         var tabCount = scope.ViewModel.Tabs.Count;
-        ClickMenuItem(MenuItemOf(blank, "新しいタブ"));
+        ClickMenuItem(MenuItemOf(blank, "新しいタブ"), () => scope.ViewModel.Tabs.Count > tabCount);
         Assert.Equal(tabCount + 1, scope.ViewModel.Tabs.Count);
         blank.Hide();
 
-        // 行。ファイルのあるタブにはファイル操作が付く。
         scope.Window.UpdateLayout();
         var fileTab = scope.ViewModel.Documents.Single(document => document.FilePath == paths[0]);
         var rowMenu = RightClick(scope.Window, FindTabRow(scope.Window, fileTab));
@@ -159,7 +222,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         rowMenu.Hide();
     });
 
-    /// <summary>キーボード（メニューキー・Shift+F10）で起動したメニューは選択中のタブが対象。並べ替えても選択は保たれる。</summary>
     [Fact]
     public void KeyboardContextRequestTargetsTheSelectedTabAndSortingKeepsIt() => fixture.Run(() =>
     {
@@ -176,12 +238,11 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         tabList.RaiseEvent(new ContextRequestedEventArgs());
         PumpUntilNew(scope.Window, before);
         var flyout = scope.Window.ShownContextFlyout!;
-        // 最後のタブなので右側のタブを閉じる対象が無い。
         Assert.False(MenuItemOf(flyout, "右側のタブを閉じる").IsEnabled);
         Assert.True(MenuItemOf(flyout, "他のタブを閉じる").IsEnabled);
 
         var sort = MenuItemOf(flyout, "タブの詳細操作").Items.OfType<MenuItem>().Single(item => item.Header as string == "名前順に並べ替え");
-        ClickMenuItem(sort);
+        ClickMenuItem(sort, () => scope.ViewModel.Documents.First().FilePath == paths[1]);
 
         Assert.Same(last, scope.ViewModel.SelectedTab);
         Assert.Same(last, tabList.SelectedItem);
@@ -205,13 +266,13 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         PumpUntilNew(scope.Window, before);
         var flyout = scope.Window.ShownContextFlyout!;
-        ClickMenuItem(flyout.Items.OfType<MenuItem>().Single(item => (item.Header as string)!.StartsWith("a.txt", StringComparison.Ordinal)));
-        PumpUntil(() => scope.ViewModel.SelectedDocument?.FilePath == paths[0]);
+        ClickMenuItem(
+            flyout.Items.OfType<MenuItem>().Single(item => (item.Header as string)!.StartsWith("a.txt", StringComparison.Ordinal)),
+            () => scope.ViewModel.SelectedDocument?.FilePath == paths[0]);
 
         Assert.Equal(paths[0], scope.ViewModel.SelectedDocument!.FilePath);
     });
 
-    /// <summary>実描画で、文書ツールバーの履歴ボタンと開いたメニューを Light / Dark で PNG に保存する目視用の E2E。</summary>
     [Fact(Skip = "実描画E2E: FUMILUME_E2E_RENDER=1 で個別実行",
         SkipType = typeof(HeadlessAppFixture), SkipUnless = nameof(HeadlessAppFixture.UsesSkia))]
     public void TheHistoryButtonAndMenuRenderForLightAndDark() => fixture.Run(() =>
@@ -259,7 +320,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.Empty(scope.ViewModel.RecentClosedTabPaths);
     });
 
-    /// <summary>フォルダツリーの右クリックはそのノードを選ぶが、ファイルは開かない（一時タブも作らない）。</summary>
     [Fact]
     public void RightClickInTheFolderTreeSelectsTheNodeWithoutOpeningFilesAndShowsItsMenu() => fixture.Run(() =>
     {
@@ -269,11 +329,11 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(paths[0])!, "sub"));
         MainWindowE2ETestHelper.Pump(scope.ViewModel.OpenFolderPathAsync(Path.GetDirectoryName(paths[0])!));
         scope.Window.UpdateLayout();
-        var tree = scope.Window.FindControl<TreeView>("FolderTree")!;
+        var tree = scope.Window.FindControl<FolderTreeList>("FolderTree")!;
         var file = scope.ViewModel.FolderRoots[0].Children.Single(node => !node.IsDirectory);
         var tabsBefore = scope.ViewModel.Tabs.ToArray();
 
-        var item = tree.GetVisualDescendants().OfType<TreeViewItem>().First(candidate => ReferenceEquals(candidate.DataContext, file));
+        var item = tree.GetVisualDescendants().OfType<FolderTreeItem>().First(candidate => ReferenceEquals(candidate.DataContext, file));
         var flyout = RightClick(scope.Window, item.GetVisualDescendants().OfType<Grid>().First());
 
         Assert.Same(file, scope.ViewModel.SelectedFolderNode);
@@ -283,9 +343,8 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.Equal(new KeyGesture(Key.Enter), MenuItemOf(flyout, "開く").InputGesture);
         flyout.Hide();
 
-        // 貼り付けは、クリップボードにファイルがあるときだけ有効（フォルダのノード）。
         var sub = scope.ViewModel.FolderRoots[0].Children.Single(node => node.IsDirectory);
-        var subItem = tree.GetVisualDescendants().OfType<TreeViewItem>().First(candidate => ReferenceEquals(candidate.DataContext, sub));
+        var subItem = tree.GetVisualDescendants().OfType<FolderTreeItem>().First(candidate => ReferenceEquals(candidate.DataContext, sub));
         var withoutClipboard = RightClick(scope.Window, subItem.GetVisualDescendants().OfType<Grid>().First());
         Assert.False(MenuItemOf(withoutClipboard, "貼り付け").IsEnabled);
         withoutClipboard.Hide();
@@ -294,7 +353,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.True(MenuItemOf(withClipboard, "貼り付け").IsEnabled);
         withClipboard.Hide();
 
-        // 余白は更新と折りたたみだけ。
         var blank = RightClick(scope.Window, tree, new Point(tree.Bounds.Width / 2, tree.Bounds.Height - 6));
         Assert.Equal(["最新の情報に更新", "すべて折りたたむ"], FlyoutLayout(blank.Items));
         blank.Hide();
@@ -323,10 +381,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         return paths;
     }
 
-    /// <summary>
-    /// タブが収まるときは ‹ › が出ず、はみ出すと出る。押すと 1 タブ幅ずつ横へ送られ、端では無効になる。
-    /// ＋は収まるときはタブのすぐ右、はみ出すときは列の右端（キャプションボタンの手前）に収まる。
-    /// </summary>
     [Fact]
     public void TabStripShowsScrollButtonsOnlyWhenTabsOverflowAndScrollsByOneTab() => fixture.Run(() =>
     {
@@ -369,7 +423,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         SettleTabStrip(scope.Window);
         Assert.True(next.IsEnabled);
 
-        // 縦ホイールも横スクロールに効く。
         var before = viewer.Offset.X;
         var center = tabList.TranslatePoint(new Point(tabList.Bounds.Width / 2, tabList.Bounds.Height / 2), scope.Window)!.Value;
         scope.Window.MouseWheel(center, new Vector(0, -1));
@@ -377,7 +430,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.NotEqual(before, viewer.Offset.X);
     });
 
-    /// <summary>選択したタブは、スクロール位置にかかわらず見える位置へ送られる。</summary>
     [Fact]
     public void SelectingATabScrollsItIntoViewWhenTabsOverflow() => fixture.Run(() =>
     {
@@ -394,7 +446,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         }
     });
 
-    /// <summary>＋は新しい文書タブを 1 つ足して選ぶ。窓の移動はこの 3 つのボタンの上では始めず、余白では始める。</summary>
     [Fact]
     public void NewTabButtonAddsAndSelectsADocumentAndTabButtonsDoNotMoveTheWindow() => fixture.Run(() =>
     {
@@ -402,7 +453,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         OpenManyTabs(scope, 2);
         var before = scope.ViewModel.Tabs.ToArray();
         var add = TabAction(scope.Window, "NewTabButton");
-        // Command は実クリックでだけ実行される（Click イベントを直接起こしても呼ばれない）。
         var point = add.TranslatePoint(new Point(add.Bounds.Width / 2, add.Bounds.Height / 2), scope.Window)!.Value;
         scope.Window.MouseDown(point, MouseButton.Left);
         scope.Window.MouseUp(point, MouseButton.Left);
@@ -422,7 +472,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         var strip = scope.Window.FindControl<Grid>("TabStrip")!;
         Assert.False(MainWindow.IsOnWindowControl(strip));
 
-        // ＋の右の余白（タブ一覧の外）の右クリックも、タブ一覧の余白と同じメニュー。
         SettleTabStrip(scope.Window);
         var blank = RightClick(scope.Window, strip, new Point(strip.Bounds.Width - 4, strip.Bounds.Height / 2));
         Assert.Equal(["新しいタブ", "閉じたタブを開く"], FlyoutLayout(blank.Items));
@@ -435,7 +484,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         return container.TranslatePoint(new Point(container.Bounds.Width / 2, container.Bounds.Height / 2), window)!.Value;
     }
 
-    /// <summary>from のタブ中央を押し、dx だけ横へ 3 段階で動かして離す。</summary>
     private static void DragTab(WindowScope scope, int from, double dx)
     {
         var start = TabCenter(scope.Window, from);
@@ -450,10 +498,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         SettleTabStrip(scope.Window);
     }
 
-    /// <summary>
-    /// タブのドラッグ並べ替え（実マウス）。4px 以内の動きは選択クリックだけで並びを変えず、超えると指の位置へ並びが動き、
-    /// 選択はドラッグしたタブへ移る。ピン留め群と設定タブの境界は越えず、設定タブは掴めない。
-    /// </summary>
     [Fact]
     public void DraggingATabReordersWithinItsGroupAndNeverPastSettings() => fixture.Run(() =>
     {
@@ -464,7 +508,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         string[] Names() => [.. scope.ViewModel.Tabs.Select(tab => tab.TabTitle)];
         var vm = scope.ViewModel;
 
-        // 4px 以内: 選択だけ。並びも窓ドラッグの開始もなし。
         var first = vm.Tabs[0];
         vm.SelectedTab = vm.Tabs[3];
         DragTab(scope, 0, 3);
@@ -472,16 +515,13 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.Same(first, vm.SelectedTab);
         Assert.True(MainWindow.IsOnWindowControl(((Control)TabList(scope.Window).ContainerFromIndex(0)!)));
 
-        // 超えたら指のタブの位置へ。先頭を 2 枚右へ。
         DragTab(scope, 0, 180 * 2);
         Assert.Equal(["b.txt", "c.txt", "a.txt", "d.txt"], Names());
         Assert.Same(first, vm.SelectedTab);
 
-        // 左の外まで引いても先頭で止まる。
         DragTab(scope, 2, -2000);
         Assert.Equal(["a.txt", "b.txt", "c.txt", "d.txt"], Names());
 
-        // ピン留め群は通常群へ出ず、通常群はピン留め群へ入らない。
         vm.Tabs[0].IsPinned = true;
         SettleTabStrip(scope.Window);
         DragTab(scope, 0, 180 * 3);
@@ -489,7 +529,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         DragTab(scope, 2, -180 * 2);
         Assert.Equal(["a.txt", "c.txt", "b.txt", "d.txt"], Names());
 
-        // 設定タブは掴めず、他のタブも設定タブの後ろへ行かない。
         vm.OpenSettingsCommand.Execute(null);
         SettleTabStrip(scope.Window);
         var settingsIndex = vm.Tabs.Count - 1;
@@ -500,7 +539,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.Equal(["a.txt", "c.txt", "b.txt", "d.txt"], Names().Take(4));
     });
 
-    /// <summary>タブの閉じる「×」の上の押下はドラッグにならず、並びが変わらない。通常のクリックでは閉じる。</summary>
     [Fact]
     public void PressingTheCloseButtonNeverStartsATabDrag() => fixture.Run(() =>
     {
@@ -552,7 +590,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
     private static ListBox TabList(Window window)
         => window.GetVisualDescendants().OfType<ListBox>().Single(list => list.Classes.Contains("workspacetabs"));
 
-    /// <summary>実際のマウスの右クリックを起こし、表示された右クリックメニューを返す。</summary>
     private static MenuFlyout RightClick(MainWindow window, Control target, Point? at = null)
     {
         window.UpdateLayout();
@@ -586,21 +623,13 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
     private static string[] FlyoutLayout(ItemCollection items)
         => [.. items.Select(item => item is MenuItem menuItem ? menuItem.Header as string ?? string.Empty : "-")];
 
-    /// <summary>メニュー項目を選ぶ（押された後の非同期処理まで流す）。</summary>
-    private static void ClickMenuItem(MenuItem item)
+    private static void ClickMenuItem(MenuItem item, Func<bool> applied)
     {
         item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
-        for (var i = 0; i < 50; i++)
-        {
-            Dispatcher.UIThread.RunJobs();
-            Thread.Sleep(2);
-        }
+        PumpUntil(applied);
+        Dispatcher.UIThread.RunJobs();
     }
 
-    /// <summary>
-    /// 実描画で横タブの形（先頭・中央・固定・設定・検索結果の選択）を Light / Dark で PNG に保存する目視用の E2E。
-    /// 各状態を、ホバーなし（<c>-plain</c>）と非選択タブへホバーの擬似クラスを付けた（<c>-hover</c>）で撮る。
-    /// </summary>
     [Fact(Skip = "実描画E2E: FUMILUME_E2E_RENDER=1 で個別実行",
         SkipType = typeof(HeadlessAppFixture), SkipUnless = nameof(HeadlessAppFixture.UsesSkia))]
     public void WorkspaceTabsRenderForLightAndDark() => fixture.Run(() =>
@@ -609,8 +638,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.False(string.IsNullOrEmpty(directory), "FUMILUME_E2E_ARTIFACTS に保存先を指定してください。");
         Directory.CreateDirectory(directory);
 
-        // 7 枚のタブ（各 180）が横スクロールなしで全部収まる幅。スクロールがあると先頭タブの x が選択で変わり、
-        // 形・ホバー・余白の見比べができなくなる（タブ列の横スクロールは別単位）。
         using var scope = new WindowScope(1800, 560);
         var paths = WriteFiles(scope, "alpha.txt", "beta.txt", "gamma.txt", "delta.txt", "pinned-notes.md");
         MainWindowE2ETestHelper.Pump(scope.ViewModel.OpenPathsAsync(paths));
@@ -625,7 +652,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
 
         var documents = paths.Select(path => scope.ViewModel.Documents.Single(doc => doc.FilePath == path)).ToArray();
         documents[4].IsPinned = true;
-        // IsModified を直接立てると、遅れて届くファイル監視の通知で再計算されて戻る。実際に本文を編集する。
         documents[1].Text += "未保存の編集";
         Dispatcher.UIThread.RunJobs();
 
@@ -657,7 +683,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
                     .ElementAt(1);
                 foreach (var hovered in new[] { false, true })
                 {
-                    // ホバー相当: 実ポインタは使えないので、擬似クラスを直接立てて Style を当てる。
                     ((IPseudoClasses)hover.Classes).Set(":pointerover", hovered);
                     for (var i = 0; i < 6; i++)
                     {
@@ -666,7 +691,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
                         Thread.Sleep(40);
                     }
 
-                    // 未保存の印が撮影の時点で出ていること。
                     Assert.True(documents[1].IsModified, $"撮影前に未保存の状態が戻った（{theme.Key}-{label}）");
                     var unsavedTab = TabContainers(scope.Window).Single(item => ReferenceEquals(item.DataContext, documents[1]));
                     var mark = unsavedTab.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == "●");
@@ -685,13 +709,11 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
                         AssertSelectedTabPixels(scope.Window, frame, tab.IsSettingsTab ? "SettingsPageBg" : "ContentBg");
                     }
 
-                    // 先頭タブは選択に関係なく、タブ列の左端＋ListBox の左 Padding（28）から始まる。
                     var list = TabList(scope.Window);
                     var firstLeft = TabContainers(scope.Window).Min(item => item.TranslatePoint(new Point(0, 0), scope.Window)!.Value.X);
                     var listLeft = list.TranslatePoint(new Point(0, 0), scope.Window)!.Value.X;
                     Assert.Equal(listLeft + 28, firstLeft, 0.5);
 
-                    // ホバー面（TabHoverBg）は、ホバー中だけ非選択タブの左寄り（アイコンより左の余白の内側）に出る。
                     Assert.True(Application.Current!.TryGetResource("TabHoverBg", scope.Window.ActualThemeVariant, out var hoverBrush));
                     var hoverColor = Assert.IsAssignableFrom<ISolidColorBrush>(hoverBrush).Color;
                     var hoverOrigin = hover.TranslatePoint(new Point(0, 0), scope.Window)!.Value;
@@ -699,7 +721,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
                     if (hovered)
                     {
                         AssertSameColor(hoverColor, probe, $"ホバー面（{label}）");
-                        // 左右に余白があり、タブ境界いっぱいには伸びない。
                         Assert.False(
                             Math.Abs(hoverColor.R - FramePixel(frame, (int)hoverOrigin.X + 1, (int)hoverOrigin.Y + (int)hover.Bounds.Height / 2).R) <= 2,
                             "ホバー面が左端いっぱいまで伸びている");
@@ -717,11 +738,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         }
     });
 
-    /// <summary>
-    /// タブがはみ出した状態（窓幅 700・タブ 10 枚）の実描画を PNG に保存する。先頭（スクロールなし）・
-    /// 中ほどの選択（両側が切れる）・末尾の選択（右端までスクロール）を Light / Dark で撮り、
-    /// ‹ › ＋が列に収まりキャプションボタンと重ならないことと、切れた状態でも選択形が欠けないことを画素で確かめる。
-    /// </summary>
     [Fact(Skip = "実描画E2E: FUMILUME_E2E_RENDER=1 で個別実行",
         SkipType = typeof(HeadlessAppFixture), SkipUnless = nameof(HeadlessAppFixture.UsesSkia))]
     public void WorkspaceTabsRenderWhenOverflowing() => fixture.Run(() =>
@@ -734,7 +750,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         OpenManyTabs(scope, 10);
         var tabs = scope.ViewModel.Tabs;
         scope.ViewModel.Documents.First(doc => doc.FilePath?.EndsWith("tab1.txt", StringComparison.Ordinal) == true).IsPinned = true;
-        // 直接 IsModified を立てると監視通知で戻るので、本文を編集する。
         scope.ViewModel.Documents.First(doc => doc.FilePath?.EndsWith("tab6.txt", StringComparison.Ordinal) == true).Text += "未保存の編集";
         var states = new (string Label, int Index)[] { ("first", 0), ("middle", 5), ("last", tabs.Count - 1) };
         foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
@@ -781,7 +796,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         var offset = y * buffer.RowBytes + x * 4;
         var bytes = new byte[4];
         System.Runtime.InteropServices.Marshal.Copy(buffer.Address + offset, bytes, 0, 4);
-        // Skia の既定は BGRA（Rgba8888 のときは R と B が入れ替わる）。
         return buffer.Format == Avalonia.Platform.PixelFormat.Rgba8888
             ? Color.FromRgb(bytes[0], bytes[1], bytes[2])
             : Color.FromRgb(bytes[2], bytes[1], bytes[0]);
@@ -792,10 +806,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
             Math.Abs(expected.R - actual.R) <= 2 && Math.Abs(expected.G - actual.G) <= 2 && Math.Abs(expected.B - actual.B) <= 2,
             $"{what}: 期待 {expected} / 実際 {actual}");
 
-    /// <summary>
-    /// 実描画の画素で選択形を確かめる: 面が本文パネル上端の色（アクセントの青ではない）、外側の角は抜けている、
-    /// 足元（本文パネルの上枠の行）も面の色で一続きになっている。
-    /// </summary>
     private static void AssertSelectedTabPixels(Window window, Avalonia.Media.Imaging.WriteableBitmap frame, string surfaceKey)
     {
         Assert.True(Application.Current!.TryGetResource(surfaceKey, window.ActualThemeVariant, out var brush));
@@ -809,7 +819,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         AssertSameColor(surface, FramePixel(frame, left + 3, top + (int)item.Bounds.Height / 2), "選択タブの面");
         AssertSameColor(surface, FramePixel(frame, left + 90, bottom), "足元（本文パネルの上枠の行）");
         var corner = FramePixel(frame, left + 1, top + 1);
-        // タブ列の地の色は暗いテーマでは本文面と同じ色になるので、「面と違う」ではなく「タブの外の地と同じ」で見る。
         AssertSameColor(FramePixel(frame, left - 15, top + 1), corner, "左上の外側の角が地の色（角丸で抜けている）");
         var flare = FramePixel(frame, left - 1, bottom - 1);
         AssertSameColor(surface, flare, "左足元の逆角丸の付け根");
@@ -821,7 +830,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
     private static Border Separator(ListBoxItem item)
         => item.GetVisualDescendants().OfType<Border>().First(border => border.Name == "PART_Separator");
 
-    /// <summary>既定のタブは 180x43 で、アイコンを持たず、題名は左端から 16、×の中心は右端から 21。</summary>
     [Fact]
     public void DefaultTabsHaveTheFixedSizeAndLayout() => fixture.Run(() =>
     {
@@ -854,7 +862,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.Contains(TabContainers(scope.Window), item => ((WorkspaceTabViewModel)item.DataContext!).IsUnsaved);
     });
 
-    /// <summary>選択形（TabShape）は選択中の容器だけに見え、当たり判定を持たない（クリックは矩形の容器が受ける）。</summary>
     [Fact]
     public void OnlyTheSelectedTabShowsAnInertTabShape() => fixture.Run(() =>
     {
@@ -877,7 +884,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.Equal(1, items.Count(item => item.IsSelected));
     });
 
-    /// <summary>区切り線は、先頭・選択中・選択の右隣のタブで消え、選択が動けば付け直される。</summary>
     [Fact]
     public void SeparatorsDisappearAtTheFirstSelectedAndRightNeighbourTabs() => fixture.Run(() =>
     {
@@ -901,7 +907,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         }
     });
 
-    /// <summary>タブ列は本文パネルの上枠を覆うよう 1px 下へ伸び、先頭タブは本文パネルの角丸の分だけ右から始まる。</summary>
     [Fact]
     public void TabStripOverlapsTheContentTopBorderAndLeavesRoomForTheFirstCorner() => fixture.Run(() =>
     {
@@ -921,7 +926,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.True(firstLeft - islandLeft >= 23, $"先頭タブの左端が本文パネルの左端から {firstLeft - islandLeft}px しか離れていません。");
     });
 
-    /// <summary>選択形の塗りは本文パネル上端の色に合わせる（文書は ContentBg、設定タブは SettingsPageBg）。</summary>
     [Fact]
     public void SelectedTabShapeFillFollowsTheContentSurface() => fixture.Run(() =>
     {
@@ -950,7 +954,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.Equal(Resource("ContentBg"), ShapeFill());
     });
 
-    /// <summary>タブ一覧から、指定したタブの行（右クリックメニューを持つ Grid）を探す。</summary>
     private static Grid FindTabRow(Window window, WorkspaceTabViewModel tab)
         => window.GetVisualDescendants()
             .OfType<ListBox>()
@@ -959,11 +962,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
             .OfType<Grid>()
             .First(grid => grid.ColumnDefinitions.Count == 3 && ReferenceEquals(grid.DataContext, tab));
 
-    /// <summary>ウィンドウ 1 つ分の後始末（設定の隔離と、開いたウィンドウを閉じるところまで）。</summary>
-    /// <summary>
-    /// タブ列の寸法は動的リソースと行定義に固定値で置いてある。キーが欠けてもビルドは通るので、
-    /// 実際に並んだ寸法で確かめる。
-    /// </summary>
     [Fact]
     public void TabStripIsLaidOutWithTheFixedMetrics() => fixture.Run(() =>
     {
@@ -975,20 +973,16 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
 
         Assert.Equal(43, item.Bounds.Height);
         Assert.Equal(49, scope.Window.FindControl<Grid>("WorkspaceGrid")!.RowDefinitions[0].ActualHeight);
-        // タブ列は本文パネルの上枠を覆うため、行より 1px（下マージン -1）高い。
         Assert.Equal(50, scope.Window.FindControl<Grid>("TabStrip")!.Bounds.Height);
         Assert.Equal(new Thickness(28, 0, 14, 0), list.Padding);
         Assert.Equal(new Thickness(-14, 0, -14, -1), shape.Margin);
-        // TabShape の登録時の既定（足元 9）と区別できる値で、半径のキー欠落を見つける。
         Assert.Equal(14, shape.TopRadius);
         Assert.Equal(14, shape.FlareRadius);
 
-        // あふれたときの余白は別のリソースキーから来る。
         list.Classes.Add("overflowing");
         Assert.Equal(new Thickness(14, 0), list.Padding);
     });
 
-    /// <summary>タブ列は本文パネルと同じ列に置かれ、右端がキャプションボタンの左端より内側に収まる。</summary>
     [Fact]
     public void TabStripSitsOverTheContentColumnAndLeavesRoomForCaptionButtons() => fixture.Run(() =>
     {
@@ -1006,7 +1000,6 @@ public sealed class MainWindowTabTests(HeadlessAppFixture fixture)
         Assert.True(stripRight <= captionLeft, $"タブ列の右端 {stripRight} がキャプションボタンの左端 {captionLeft} を越えています。");
     });
 
-    /// <summary>タブの上（とその中のボタン）では窓の移動・最大化を始めず、タブ列の余白では始める。</summary>
     [Fact]
     public void WindowDragIgnoresTabsButStartsOnTheTabStripBlankSpace() => fixture.Run(() =>
     {

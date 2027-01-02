@@ -1,16 +1,11 @@
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Fumilume.Services;
 
-/// <summary>
-/// ファイル名・パスに関する純粋関数（検証、比較、URI、引用、コピー名）。
-///
-/// 名前の検証方針: Windows では Windows の規則（禁止文字・予約名・末尾の点と空白）を適用する。
-/// macOS では Windows の規則までは課さず、OS が使えない文字（<c>/</c>、<c>:</c>、NUL）と空・<c>.</c>・<c>..</c> だけを断る。
-/// Mac 上で作ったファイルを Windows へ持ち出せなくなる懸念はあるが、既存の（Windows 規則に反する）名前の改名を
-/// Mac で妨げないことを優先する。<c>windowsRules</c> を明示する経路はテストと他 OS の判定に使う。
-/// </summary>
-public static class FileNameRules
+public readonly record struct PathResolution(string FullPath, string? UnusableName);
+
+public static partial class FileNameRules
 {
     private const string WindowsInvalidChars = "\\/:*?\"<>|";
 
@@ -21,16 +16,10 @@ public static class FileNameRules
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     };
 
-    /// <summary>入力の前後の空白を除いた、実際に使う名前。</summary>
     public static string Normalize(string input) => input.Trim();
 
-    /// <summary>現在の OS の規則で名前（区切りを含まない 1 要素）を検証する。問題なければ null、あればエラー文言。</summary>
     public static string? Validate(string input) => Validate(input, OperatingSystem.IsWindows());
 
-    /// <summary>
-    /// 名前を検証する。問題なければ null、あればそのまま画面へ出せる日本語のエラー文言。
-    /// 空、<c>.</c>・<c>..</c>、区切りや禁止文字、Windows 規則では予約名（拡張子付きを含む）と末尾の点・空白を断る。
-    /// </summary>
     public static string? Validate(string input, bool windowsRules)
     {
         var name = Normalize(input);
@@ -52,7 +41,6 @@ public static class FileNameRules
         return null;
     }
 
-    /// <summary>同名のファイル・フォルダが既にあるときのエラー文言。</summary>
     public static string ExistsMessage(string name)
         => $"「{name}」というファイルまたはフォルダは、この場所に既にあります。別の名前を指定してください。";
 
@@ -72,14 +60,292 @@ public static class FileNameRules
         return false;
     }
 
-    /// <summary>Windows の予約デバイス名か（<c>CON</c>・<c>con.txt</c>・<c>NUL .log</c> など拡張子付きも該当）。</summary>
     public static bool IsReservedDeviceName(string name)
         => ReservedDeviceNames.Contains(name.Split('.')[0].TrimEnd());
 
-    /// <summary>
-    /// <paramref name="path"/> が <paramref name="ancestor"/> 自身かその配下か。大文字小文字を区別せず、
-    /// 区切り文字を正規化し、末尾の区切りを無視する（<c>C:\a</c> と <c>C:\ab</c> は別）。
-    /// </summary>
+    public static string? FindUnusableName(string path)
+        => OperatingSystem.IsWindows() ? Resolve(path).UnusableName : null;
+
+    public static string? FindUnusableNameInChain(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        if (path.Length == 0 || path.Contains('\0'))
+        {
+            return path;
+        }
+
+        for (var current = path; current is { Length: > 0 }; current = Path.GetDirectoryName(current))
+        {
+            if (FindUnusableName(current, windowsRules: true) is { } name)
+            {
+                return name;
+            }
+        }
+
+        return !path.StartsWith(@"\\?\", StringComparison.Ordinal)
+            && IsForeignDevice(NormalizeWithoutExpandingShortNames(path))
+                ? Path.GetFileName(path)
+                : null;
+    }
+
+    public static PathResolution Resolve(string input, string? baseDirectory = null)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return new(baseDirectory is null ? Path.GetFullPath(input) : Path.GetFullPath(input, baseDirectory), null);
+        }
+
+        if (input.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            return new(input, null);
+        }
+
+        var target = baseDirectory is null ? input : Rebase(input, baseDirectory);
+        if (target.Length == 0 || target.Contains('\0'))
+        {
+            return new(target, target);
+        }
+
+        try
+        {
+            if (FindUnusableName(target, windowsRules: true) is { } unusable)
+            {
+                var refused = new[] { Qualify(target), NormalizeWithoutExpandingShortNames(target) }
+                    .FirstOrDefault(IsRefused);
+                return new(refused ?? @"\\.\Fumilume.Unusable\" + unusable, unusable);
+            }
+
+            var full = NormalizeWithoutExpandingShortNames(target);
+            if (IsForeignDevice(full))
+            {
+                return new(full, Path.GetFileName(full));
+            }
+
+            if (full.Contains('~'))
+            {
+                full = ExpandShortNames(full);
+            }
+
+            return string.Equals(NormalizeWithoutExpandingShortNames(full), full, StringComparison.Ordinal)
+                ? new(full, null)
+                : new(full, Path.GetFileName(Path.TrimEndingDirectorySeparator(full)));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+        {
+            return new(target, Path.GetFileName(target));
+        }
+    }
+
+    private static bool IsRefused(string path)
+        => FindUnusableName(path, windowsRules: true) is not null
+            || IsForeignDevice(NormalizeWithoutExpandingShortNames(path));
+
+    private static string Rebase(string input, string baseDirectory)
+    {
+        var unified = input.Replace('/', '\\');
+        if (unified.Length == 0 || Path.IsPathFullyQualified(unified))
+        {
+            return input;
+        }
+
+        var root = Path.GetPathRoot(baseDirectory) ?? string.Empty;
+        if (unified.StartsWith('\\'))
+        {
+            return root.TrimEnd('\\') + unified;
+        }
+
+        if (unified.Length >= 2 && unified[1] == ':')
+        {
+            return root.StartsWith(unified[..2], StringComparison.OrdinalIgnoreCase)
+                ? Path.Join(baseDirectory, unified[2..])
+                : input;
+        }
+
+        return Path.Join(baseDirectory, unified);
+    }
+
+    private static bool IsForeignDevice(string full)
+    {
+        if (!full.StartsWith(@"\\.\", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var device = full[4..];
+        return !(device.Length >= 3 && device[1] == ':' && device[2] == '\\'
+            || device.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)
+            || device.StartsWith("Volume{", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string ExpandShortNames(string path)
+    {
+        var (literal, prefix) = path.StartsWith(@"\\.\", StringComparison.Ordinal) ? (@"\\?\" + path[4..], @"\\.\")
+            : path.StartsWith(@"\\", StringComparison.Ordinal) ? (@"\\?\UNC\" + path[2..], @"\\")
+            : (@"\\?\" + path, string.Empty);
+        var expanded = ExpandLiteral(literal);
+        var literalPrefix = prefix == @"\\" ? @"\\?\UNC\" : @"\\?\";
+        return prefix + expanded[literalPrefix.Length..];
+    }
+
+    private static string ExpandLiteral(string path)
+    {
+        var buffer = new char[path.Length + 260];
+        while (true)
+        {
+            var length = GetLongPathName(path, buffer, (uint)buffer.Length);
+            if (length == 0)
+            {
+                var parent = Path.GetDirectoryName(path);
+                return parent is { Length: > 0 } && parent.Contains('~')
+                    ? Path.Join(ExpandLiteral(parent), Path.GetFileName(path))
+                    : path;
+            }
+
+            if (length < buffer.Length)
+            {
+                return new string(buffer, 0, (int)length);
+            }
+
+            buffer = new char[length];
+        }
+    }
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetLongPathNameW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint GetLongPathName(string path, [Out] char[] buffer, uint capacity);
+
+    public static string? FindUnusableName(string path, bool windowsRules)
+    {
+        if (!windowsRules
+            || path.Length == 0
+            || path.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        try
+        {
+            var target = Path.TrimEndingDirectorySeparator(path);
+            var expected = ResolveDotSegments(Qualify(target));
+            var actual = Path.TrimEndingDirectorySeparator(NormalizeWithoutExpandingShortNames(target));
+            return string.Equals(expected, actual, StringComparison.Ordinal)
+                ? null
+                : FirstRewrittenName(expected, actual);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return Path.GetFileName(path);
+        }
+    }
+
+    private static string NormalizeWithoutExpandingShortNames(string path)
+    {
+        if (!OperatingSystem.IsWindows() || path.Contains('\0'))
+        {
+            return Path.GetFullPath(path);
+        }
+
+        var buffer = new char[path.Length + 260];
+        while (true)
+        {
+            var length = GetFullPathName(path, (uint)buffer.Length, buffer, 0);
+            if (length == 0)
+            {
+                throw new ArgumentException(null, nameof(path));
+            }
+
+            if (length < buffer.Length)
+            {
+                return new string(buffer, 0, (int)length);
+            }
+
+            buffer = new char[length];
+        }
+    }
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetFullPathNameW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint GetFullPathName(string path, uint capacity, [Out] char[] buffer, nint filePart);
+
+    internal static string Qualify(string path)
+    {
+        var unified = path.Replace('/', '\\');
+        if (Path.IsPathFullyQualified(unified))
+        {
+            return unified;
+        }
+
+        if (unified.Length >= 2 && unified[1] == ':')
+        {
+            return NormalizeWithoutExpandingShortNames(unified[..2] + ".").TrimEnd('\\') + '\\' + unified[2..];
+        }
+
+        var current = CurrentDirectoryAsTheSystemHoldsIt();
+        return unified.StartsWith('\\')
+            ? Path.GetPathRoot(current + '\\')!.TrimEnd('\\') + unified
+            : current + '\\' + unified;
+    }
+
+    private static string CurrentDirectoryAsTheSystemHoldsIt()
+    {
+        var current = NormalizeWithoutExpandingShortNames(".");
+        if (current.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
+        {
+            current = @"\\" + current[8..];
+        }
+        else if (current.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            current = current[4..];
+        }
+
+        return current.TrimEnd('\\');
+    }
+
+    private static string ResolveDotSegments(string path)
+    {
+        var root = Path.GetPathRoot(path) ?? string.Empty;
+        var names = new List<string>();
+        foreach (var name in SplitBelowRoot(path))
+        {
+            if (name is not (".." or "."))
+            {
+                names.Add(name);
+            }
+            else if (name == ".." && names.Count > 0)
+            {
+                names.RemoveAt(names.Count - 1);
+            }
+        }
+
+        return Path.TrimEndingDirectorySeparator(root.TrimEnd('\\') + '\\' + string.Join('\\', names));
+    }
+
+    private static string[] SplitBelowRoot(string path)
+        => path[(Path.GetPathRoot(path)?.Length ?? 0)..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
+
+    private static string FirstRewrittenName(string expected, string actual)
+    {
+        var expectedNames = SplitBelowRoot(expected);
+        var actualNames = SplitBelowRoot(actual);
+        if (expectedNames.Length == 0)
+        {
+            return expected;
+        }
+
+        if (!string.Equals(Path.GetPathRoot(expected), Path.GetPathRoot(actual), StringComparison.Ordinal))
+        {
+            return expectedNames[^1];
+        }
+
+        return expectedNames.Where((name, index) => index >= actualNames.Length || name != actualNames[index])
+            .FirstOrDefault() ?? expectedNames[^1];
+    }
+
+    public static string UnusableNameMessage(string name)
+        => $"「{name}」: この名前は扱えません。Windows が末尾の「.」や空白、デバイス名を別の対象として解釈し、取り違えるおそれがあるため、何も変更していません。";
+
     public static bool IsSameOrDescendant(string path, string ancestor)
     {
         var p = NormalizePath(path);
@@ -93,11 +359,9 @@ public static class FileNameRules
         return p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>2 つのパスが同じ場所か（大文字小文字・区切り・末尾の区切りを無視）。</summary>
     public static bool ArePathsEqual(string left, string right)
         => string.Equals(NormalizePath(left), NormalizePath(right), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>ドライブ直下（<c>C:\</c>）やファイルシステムの根（<c>/</c>、UNC の共有ルート）そのものか。</summary>
     public static bool IsFileSystemRoot(string path)
     {
         var normalized = NormalizePath(path);
@@ -106,19 +370,17 @@ public static class FileNameRules
             && string.Equals(normalized.TrimEnd(Path.DirectorySeparatorChar), root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string NormalizePath(string path)
+    internal static string NormalizePath(string path)
     {
         var full = path;
         try
         {
-            full = Path.GetFullPath(path);
+            full = NormalizeWithoutExpandingShortNames(path);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            // 解決できないパスは入力のまま比較する。
         }
 
-        // Path.GetFullPath は Windows で '/' を '\' にそろえる。Mac では '\' は名前の一部なので触らない。
         if (full.Length <= 1)
         {
             return full;
@@ -129,10 +391,6 @@ public static class FileNameRules
         return trimmed.Length < root.Length ? root : trimmed;
     }
 
-    /// <summary>
-    /// ローカルパスを file URI にする。空白・非 ASCII・<c>#</c>・<c>%</c> はパーセントエンコードし、
-    /// UNC は <c>file://server/share/...</c> にする。作れないときは null。
-    /// </summary>
     public static string? ToFileUri(string path)
     {
         if (!Path.IsPathFullyQualified(path))
@@ -178,10 +436,8 @@ public static class FileNameRules
         return builder.ToString();
     }
 
-    /// <summary>パスを <c>"パス"</c> の形（二重引用符で囲む）にする。「パスのコピー」の形式。</summary>
     public static string ToQuotedPath(string path) => $"\"{path}\"";
 
-    /// <summary>Markdown のリンク <c>[名前](file:///...)</c> にする。URI にできないときは null。</summary>
     public static string? ToMarkdownLink(string title, string path)
     {
         var uri = ToFileUri(path);
@@ -195,10 +451,6 @@ public static class FileNameRules
         return $"[{escapedTitle}]({escapedUri})";
     }
 
-    /// <summary>
-    /// 同じフォルダへコピーするときの名前。<paramref name="number"/> が 1 以下は「名前 のコピー.拡張子」、
-    /// 2 以上は「名前 のコピー 2.拡張子」。フォルダと、拡張子の無い名前・先頭が点だけの名前（<c>.gitignore</c>）は末尾に付ける。
-    /// </summary>
     public static string GetCopyName(string leafName, int number, bool isDirectory)
     {
         var extension = isDirectory ? string.Empty : Path.GetExtension(leafName);

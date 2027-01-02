@@ -5,7 +5,6 @@ using AvaloniaEdit.Indentation.CSharp;
 
 namespace Fumilume.Services;
 
-/// <summary>ファイル形式に合う Enter 後のインデント規則を選ぶ。</summary>
 internal static class EditorIndentationService
 {
     public static IIndentationStrategy Resolve(string? filePath, TextEditorOptions options)
@@ -20,7 +19,6 @@ internal static class EditorIndentationService
         };
     }
 
-    /// <summary>指定位置の行を字下げし、字下げ直後のカーソル位置を返す。</summary>
     public static int IndentLine(
         TextDocument document,
         int offset,
@@ -42,7 +40,6 @@ internal static class EditorIndentationService
     }
 }
 
-/// <summary>JSON の括弧の深さから、現在行の字下げを決める。</summary>
 internal sealed class JsonIndentationStrategy(
     string indentationString,
     BracketLanguage language = BracketLanguage.Json) : IIndentationStrategy
@@ -79,15 +76,10 @@ internal sealed class JsonIndentationStrategy(
             OffsetChangeMappingType.RemoveAndInsert);
     }
 
-    /// <summary>
-    /// 文書内で深さ1の行に付いている字下げを1段分として使い、既存の書式と食い違わないようにする。
-    /// 見つからないときだけ設定の字下げ文字列を使う。
-    /// </summary>
     private string DetectIndentUnit(TextDocument document, IReadOnlyList<BracketToken> tokens, int excludedLineNumber)
     {
         var depth = 0;
         var tokenIndex = 0;
-        // document.Lines の列挙は UI スレッド専有の検査に掛かるので、行番号で辿る。
         for (var lineNumber = 1; lineNumber <= document.LineCount; lineNumber++)
         {
             var line = document.GetLineByNumber(lineNumber);

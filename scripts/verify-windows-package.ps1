@@ -1,4 +1,3 @@
-# 署名・pack後の配布実物を検証する。失敗時は呼出元のuploadへ進ませない。
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$PackageRoot,
@@ -11,9 +10,6 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# 出力先の安全検査は他のリリーススクリプトと共通の Assert-ReleasePath を使う。
-# Root を空にすると「配下にあること」の判定を省略する（最上位の WorkRoot / RecordRoot 用）。
-# リポジトリ・.codex 配下の禁止、artifacts 名の禁止、リンク拒否は場所と無関係に常に行う。
 . (Join-Path $PSScriptRoot 'ReleasePath.Common.ps1')
 function Assert-SafePath([string]$Path, [string]$Root = '') { return Assert-ReleasePath $Path $Root }
 
@@ -66,7 +62,6 @@ function Get-SignedExecutable([string]$Path, [string]$Machine, [switch]$Applicat
 
 function Expand-CheckedZip([string]$Path, [string]$Destination) {
     $Destination = Assert-SafePath $Destination $verificationRoot
-    # 再実行でも古い展開内容を混ぜず、削除を必要としない固有ディレクトリを使う。
     [IO.Directory]::CreateDirectory($Destination) | Out-Null
     $archive = [IO.Compression.ZipFile]::OpenRead($Path)
     try {
@@ -83,7 +78,6 @@ function Expand-CheckedZip([string]$Path, [string]$Destination) {
     return $Destination
 }
 
-# 最上位の作業先・記録先は場所を固定しない（呼出元 release-local.ps1 が検証済みの値を渡す）。
 $WorkRoot = Assert-SafePath $WorkRoot
 $RecordRoot = Assert-SafePath $RecordRoot
 $PackageRoot = Assert-SafePath $PackageRoot $WorkRoot
@@ -126,7 +120,6 @@ try {
         if ($packageExecutables.Count -ne 1) { throw 'nupkgのFumilume.exeが一意ではありません' }
         $portablePath = Assert-SafePath (Join-Path $PackageRoot "Fumilume-$channel-Portable.zip") $PackageRoot
         $portableDir = Expand-CheckedZip $portablePath (Join-Path $verificationRoot "$runId\$runtime\portable")
-        # PortableのルートはVelopack launcher、current配下が配布アプリ本体。
         $portableExecutablePath = Assert-SafePath (Join-Path $portableDir 'current\Fumilume.exe') $portableDir
         $portableExecutable = Get-Item -LiteralPath $portableExecutablePath
         $launcherPath = Assert-SafePath (Join-Path $portableDir 'Fumilume.exe') $portableDir

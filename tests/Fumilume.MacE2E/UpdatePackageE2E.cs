@@ -27,7 +27,6 @@ internal static class UpdatePackageE2E
             if (!File.Exists(feed)) throw new FileNotFoundException("Mac ARM64 update feed is missing", feed);
             var packages = Path.Combine(output, "packages");
             Directory.CreateDirectory(packages);
-            // インストール状態だけを隔離した locator とし、feed/SDK/package は実配布物を使う。
             var locator = new TestVelopackLocator("Fumilume", installedVersion, packages);
             var manager = new UpdateManager(new SimpleFileSource(new DirectoryInfo(artifacts)),
                 new UpdateOptions { ExplicitChannel = channel }, locator);

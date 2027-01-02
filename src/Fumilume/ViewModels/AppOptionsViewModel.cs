@@ -4,24 +4,13 @@ using Fumilume.Services;
 
 namespace Fumilume.ViewModels;
 
-/// <summary>
-/// 設定タブとエディタ本体が共有するオプション。<see cref="AppSettings"/> をそのまま包み、
-/// 変更のたびに settings.json へ書き戻す。
-///
-/// オプションを <see cref="MainWindowViewModel"/> ではなくこの型に置くのは、設定タブ
-/// （<see cref="SettingsTabViewModel"/>）とメイン画面の双方から同じ実体を参照させるため。
-/// どちらか一方に置くと、もう一方が親を辿るバインディングになって参照方向が二重になる。
-/// </summary>
 public sealed class AppOptionsViewModel : ObservableObject
 {
     private readonly AppSettings _settings;
 
     public AppOptionsViewModel(AppSettings settings) => _settings = settings;
 
-    /// <summary>永続化される実体。ウィンドウ位置のようにビューが直接書き込む値もここから触る。</summary>
     public AppSettings Settings => _settings;
-
-    // ===== 表示 =====
 
     public bool ShowLineNumbers
     {
@@ -47,7 +36,6 @@ public sealed class AppOptionsViewModel : ObservableObject
         set => SetOption(_settings.HighlightCurrentLine, value, v => _settings.HighlightCurrentLine = v);
     }
 
-    /// <summary>拡張子に応じた構文の色分け。</summary>
     public bool EnableSyntaxHighlighting
     {
         get => _settings.EnableSyntaxHighlighting;
@@ -78,8 +66,6 @@ public sealed class AppOptionsViewModel : ObservableObject
             v => _settings.LineHeightFactor = v);
     }
 
-    // ===== 記号の表示 =====
-
     public bool ShowSpaces
     {
         get => _settings.ShowSpaces;
@@ -109,8 +95,6 @@ public sealed class AppOptionsViewModel : ObservableObject
         get => _settings.ShowControlCharacters;
         set => SetOption(_settings.ShowControlCharacters, value, v => _settings.ShowControlCharacters = v);
     }
-
-    // ===== フォント =====
 
     public string UiFontFamily
     {
@@ -153,8 +137,6 @@ public sealed class AppOptionsViewModel : ObservableObject
             AppSettingsDefaults.NormalizeFontSize(value),
             v => _settings.FontSize = v);
     }
-
-    // ===== 編集 =====
 
     public int IndentationSize
     {
@@ -225,8 +207,6 @@ public sealed class AppOptionsViewModel : ObservableObject
         set => SetOption(_settings.EnableHyperlinks, value, v => _settings.EnableHyperlinks = v);
     }
 
-    // ===== 検索 =====
-
     public bool SearchMatchCase
     {
         get => _settings.SearchMatchCase;
@@ -244,8 +224,6 @@ public sealed class AppOptionsViewModel : ObservableObject
         get => _settings.SearchUseCaretWord;
         set => SetOption(_settings.SearchUseCaretWord, value, v => _settings.SearchUseCaretWord = v);
     }
-
-    // ===== ファイル =====
 
     public bool RestoreCaretPosition
     {
@@ -280,16 +258,12 @@ public sealed class AppOptionsViewModel : ObservableObject
         set => SetOption(_settings.ConfirmOnExit, value, v => _settings.ConfirmOnExit = v);
     }
 
-    /// <summary>終了時のタブを次回起動時に復元する。ON の間は未保存でも確認せずに閉じられる。</summary>
     public bool RestoreSession
     {
         get => _settings.RestoreSession;
         set => SetOption(_settings.RestoreSession, value, v => _settings.RestoreSession = v);
     }
 
-    // ===== 外観 =====
-
-    /// <summary>"System" / "Light" / "Dark"。設定タブの ComboBox が Tag 経由でこの文字列を渡す。</summary>
     public string ThemeMode
     {
         get => _settings.ThemeMode;
@@ -314,8 +288,6 @@ public sealed class AppOptionsViewModel : ObservableObject
         set => SetOption(_settings.UseAcrylic, value, v => _settings.UseAcrylic = v);
     }
 
-    // ===== ウィンドウ / 更新 =====
-
     public bool RememberWindowBounds
     {
         get => _settings.RememberWindowBounds;
@@ -328,7 +300,6 @@ public sealed class AppOptionsViewModel : ObservableObject
         set => SetOption(_settings.CheckUpdatesOnStartup, value, v => _settings.CheckUpdatesOnStartup = v);
     }
 
-    /// <summary>次に検索を開くときの初期値として、使った条件を覚える。</summary>
     public void RememberGrepQuery(GrepQuery query)
     {
         _settings.GrepPattern = query.Pattern;
@@ -336,8 +307,6 @@ public sealed class AppOptionsViewModel : ObservableObject
         _settings.GrepFileMask = query.FileMask;
         _settings.GrepIncludeSubfolders = query.IncludeSubfolders;
 
-        // 大文字小文字と正規表現は 1 ファイル内の検索と同じ設定を使う（別々に覚えると食い違う）。
-        // 保存は最後に 1 回だけ行う（設定 1 件ごとの保存は fsync を伴う）。
         SetOption(_settings.SearchMatchCase, query.MatchCase, v => _settings.SearchMatchCase = v,
             persist: false, propertyName: nameof(SearchMatchCase));
         SetOption(_settings.SearchUseRegex, query.UseRegex, v => _settings.SearchUseRegex = v,
@@ -345,9 +314,6 @@ public sealed class AppOptionsViewModel : ObservableObject
         Persist();
     }
 
-    // ===== 左サイドのパネル =====
-
-    /// <summary>前回開いていた左パネル。設定タブには出さず、操作した結果だけを覚える。</summary>
     public SidePanelKind SidePanel
         => Enum.TryParse<SidePanelKind>(_settings.SidePanel, out var kind)
             && Enum.GetNames<SidePanelKind>().Contains(_settings.SidePanel)
@@ -366,7 +332,6 @@ public sealed class AppOptionsViewModel : ObservableObject
         Persist();
     }
 
-    /// <summary>左パネルを開いているか。旧設定（項目なし）は開いている扱い。</summary>
     public bool SidePanelOpen => _settings.SidePanelOpen;
 
     public void RememberSidePanelOpen(bool open)
@@ -380,7 +345,6 @@ public sealed class AppOptionsViewModel : ObservableObject
         Persist();
     }
 
-    /// <summary>ビュー側（ウィンドウ位置の保存など）が設定を直接書き換えたあとの保存経路。</summary>
     public void Persist() => SettingsService.Save(_settings);
 
     private bool SetOption<T>(

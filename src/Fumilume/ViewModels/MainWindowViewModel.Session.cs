@@ -3,52 +3,91 @@ using Fumilume.Services;
 
 namespace Fumilume.ViewModels;
 
-/// <summary>
-/// 前回終了時のワークスペースを控え、次回起動時に戻す面（メモ帳と同じ扱い）。
-///
-/// 「未保存でも確認せずに閉じられる」ことと「次に開いたとき同じ状態から続けられる」ことは同じ約束の
-/// 表と裏なので、保存（<see cref="CaptureSession"/>）と復元（<see cref="RestoreSessionAsync"/>）を
-/// ここへまとめてある。ディスクの読み書きそのものは <see cref="SessionStateService"/> の担当。
-/// </summary>
 public sealed partial class MainWindowViewModel
 {
-    /// <summary>控えを読めなかった未保存タブの数。復元のあいだだけ数え、終わったら利用者へ知らせる。</summary>
     private int _sessionBuffersLost;
 
-    /// <summary>
-    /// 初回復元でまだ処理していないタブ。復元途中の同期終了では現在のタブへ足し、前回の一覧を欠落させない。
-    /// </summary>
+    private readonly List<string> _unrestoredTabNames = [];
+
+    private bool _sessionTabDeclined;
+
     private readonly Queue<SessionTabState> _pendingSessionTabs = new();
 
-    /// <summary>
-    /// 復元を完了できなかった未保存タブ。終了時の再保存へ混ぜ、前回の控えを次回も参照できるようにする。
-    /// </summary>
     private readonly List<SessionTabState> _unrestoredSessionTabs = [];
 
-    /// <summary>前回終了時に選ばれていたタブ。復元途中の同期保存でも選択位置を保つ。</summary>
+    private bool _sessionHeld;
+
     private SessionTabState? _sessionSelectedTabState;
 
-    /// <summary>前回選択タブを復元済みだが、復元処理全体はまだ終わっていない場合の選択候補。</summary>
     private WorkspaceTabViewModel? _restoredSessionSelectedTab;
 
-    /// <summary>復元内容が揃うまでだけ残す、起動直後の空文書。</summary>
     private DocumentViewModel? _sessionRestorePlaceholder;
 
-    /// <summary>文書の初回復元が終わるまで保持する、前回の設定タブの開閉状態。</summary>
     private bool _pendingSettingsTabOpen;
 
-    /// <summary>存在するセッション一覧を読めなかったため、既存の一覧と控えを上書きしてはいけない状態。</summary>
     private bool _sessionLoadFailed;
 
-    /// <summary>回復用スナップショットを全件回収できず、合流・清掃を延期している状態。</summary>
     private bool _sessionRecoveryDeferred;
 
-    /// <summary>前回終了時のタブを戻す。1 枚も戻せなければ何もしない（起動直後の空文書が残る）。</summary>
+    internal readonly record struct UnseenSession(int Count, bool Unknown)
+    {
+        public bool Any => Count > 0 || Unknown;
+
+        public bool IsWithin(UnseenSession accepted)
+            => Count <= accepted.Count && (!Unknown || accepted.Unknown);
+    }
+
+    private static bool HoldsUnsavedText(SessionTabState tab)
+        => tab.IsModified && (tab.Text is not null || tab.BufferReadStatus == SessionBufferReadStatus.Unavailable);
+
+    private UnseenSession FindUnseenSession()
+    {
+        if (_initialization is null)
+        {
+            return default;
+        }
+
+        if (_sessionHeld)
+        {
+            return new UnseenSession(
+                _pendingSessionTabs.Concat(_unrestoredSessionTabs).Count(HoldsUnsavedText),
+                _sessionLoadFailed || _sessionRecoveryDeferred);
+        }
+
+        var stored = SessionStateService.LoadWithStatus();
+        return new UnseenSession(
+            stored.State.Tabs.Count(HoldsUnsavedText),
+            stored.Failed || stored.RecoveryDeferred);
+    }
+
+    private void AdoptStoredSession()
+    {
+        if (_sessionHeld)
+        {
+            return;
+        }
+
+        var stored = SessionStateService.LoadWithStatus();
+        _sessionLoadFailed = stored.Failed;
+        _sessionRecoveryDeferred = stored.RecoveryDeferred;
+        _unrestoredSessionTabs.AddRange(stored.State.Tabs.Where(HoldsUnsavedText));
+        _sessionHeld = true;
+    }
+
+    private void DiscardStoredSession()
+    {
+        _sessionLoadFailed = false;
+        _sessionRecoveryDeferred = false;
+        _unrestoredSessionTabs.Clear();
+        SessionStateService.Clear();
+    }
+
     private async Task RestoreSessionAsync(SessionState session)
     {
-        await _openPathsGate.WaitAsync();
-        try
+        _unrestoredTabNames.Clear();
+        using (var work = AcceptRead(() => null))
         {
+            await work.StartAsync();
             BeginDeferMonitoredFilesRefresh();
             try
             {
@@ -59,9 +98,12 @@ public sealed partial class MainWindowViewModel
                 EndDeferMonitoredFilesRefresh();
             }
         }
-        finally
+
+        if (_unrestoredTabNames.Count > 0)
         {
-            _openPathsGate.Release();
+            await _dialogs.ShowErrorAsync(
+                "復元できないタブがありました",
+                $"{_unrestoredTabNames.Count:N0} 件のタブを復元できませんでした。\n\n{string.Join('\n', _unrestoredTabNames)}");
         }
     }
 
@@ -82,22 +124,31 @@ public sealed partial class MainWindowViewModel
             : null;
         _restoredSessionSelectedTab = null;
 
-        // コンストラクタが用意した空文書。復元できたぶんがあれば要らなくなる。
         var initial = Tabs.OfType<DocumentViewModel>().FirstOrDefault();
         _sessionRestorePlaceholder = initial;
+        var selectedAtStart = SelectedTab;
 
         WorkspaceTabViewModel? selected = null;
         for (var index = 0; index < session.Tabs.Count; index++)
         {
             var state = session.Tabs[index];
+            _sessionTabDeclined = false;
             var restored = await RestoreTabAsync(state);
             _pendingSessionTabs.Dequeue();
             if (restored is null)
             {
+                if (!_sessionTabDeclined)
+                {
+                    _unrestoredTabNames.Add(state.FilePath ?? state.UntitledName ?? UntitledNameFor(1));
+                }
+
                 if (state.IsModified)
                 {
                     _sessionBuffersLost++;
-                    _unrestoredSessionTabs.Add(state);
+                    if (state.FilePath is not null || state.BufferReadStatus != SessionBufferReadStatus.Missing)
+                    {
+                        _unrestoredSessionTabs.Add(state);
+                    }
                 }
 
                 continue;
@@ -117,23 +168,25 @@ public sealed partial class MainWindowViewModel
         }
 
         var restoredTabs = Tabs.Where(tab => !ReferenceEquals(tab, initial)).ToArray();
+        var keepSelection = SelectedTab is not null && !ReferenceEquals(SelectedTab, selectedAtStart);
         if (restoredTabs.Length > 0)
         {
-            if (initial is not null && IsPristine(initial))
+            if (initial is not null && IsPristine(initial) && !(keepSelection && ReferenceEquals(SelectedTab, initial)))
             {
                 RemovePristineDocument(initial);
             }
 
-            SelectedTab = selected ?? restoredTabs[0];
+            if (!keepSelection || SelectedTab is null || !Tabs.Contains(SelectedTab))
+            {
+                SelectedTab = selected is not null && Tabs.Contains(selected) ? selected : restoredTabs[0];
+            }
 
-            // 復元した「無題 N」と同じ名前を次の新規文書へ振らないよう、採番を追い越させる。
             _untitledSequence = Tabs.OfType<DocumentViewModel>()
                 .Select(document => ParseUntitledNumber(document.UntitledName))
                 .DefaultIfEmpty(_untitledSequence)
                 .Max();
         }
 
-        // 控えを失ったときは、1 枚も戻せなかった場合でも黙って空の画面を出さない。
         if (_sessionBuffersLost > 0)
         {
             StatusMessage = $"未保存の内容を {_sessionBuffersLost:N0} 件復元できませんでした";
@@ -149,14 +202,36 @@ public sealed partial class MainWindowViewModel
     {
         try
         {
-            if (state.FilePath is { } path && FindOpenFileTab(Path.GetFullPath(path)) is { } existing)
+            if (state.FilePath is { } known && (state.IsModified || state.DiskHash is not null))
+            {
+                if (await RefuseKnownPathAsync(known))
+                {
+                    return null;
+                }
+            }
+            else if (state.FilePath is { } saved)
+            {
+                var resolved = await _files.ResolvePathAsync(saved);
+                if (resolved.UnusableName is { } unusable)
+                {
+                    await _dialogs.ShowErrorAsync("この名前は扱えません", FileNameRules.UnusableNameMessage(unusable));
+                    return null;
+                }
+
+                if (!string.Equals(resolved.FullPath, saved, StringComparison.Ordinal))
+                {
+                    state = state.Clone();
+                    state.FilePath = resolved.FullPath;
+                }
+            }
+
+            if (state.FilePath is { } path && FindOpenFileTab(path) is { } existing)
             {
                 if (!state.IsModified)
                 {
-                    return existing;
+                    return await IsOtherItemAsync(existing, path) ? null : existing;
                 }
 
-                // 旧セッションの重複した未保存本文を捨てず、保存先の無い文書として救出する。
                 if (state.Text is null)
                 {
                     return null;
@@ -174,7 +249,6 @@ public sealed partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
-            // 1 枚の失敗で残りの復元を止めない。
             AppLogger.For<MainWindowViewModel>().Warn(
                 $"タブを復元できませんでした: {state.FilePath ?? state.UntitledName}",
                 ex);
@@ -188,43 +262,39 @@ public sealed partial class MainWindowViewModel
 
         if (state.IsModified && state.Text is { } unsaved)
         {
-            // 未保存の内容が正本。ディスクは読まない（読むと復元した内容を上書きしてしまう）。
             document.RestoreUnsaved(
                 state.FilePath,
-                new TextDocumentContent(unsaved, ParseEncoding(state.Encoding), state.NewLine));
-            // 控えた時点のディスク状態。初回の監視通知で現在と比べ、閉じている間の外部更新を見分ける。
+                new TextDocumentContent(unsaved, ParseEncoding(state.Encoding), ParseNewLine(state.NewLine)));
             if (state.FilePath is not null)
             {
                 document.SetRestoredDiskStamp(
-                    DiskStamp.FromSession(state.DiskLastWriteUtcTicks, state.DiskLength));
+                    DiskStamp.FromSession(state.DiskLastWriteUtcTicks, state.DiskLength),
+                    state.DiskHash);
             }
         }
         else if (state.IsModified)
         {
-            // 未保存だったのに控えが読めない（外部から消された・読み取りに失敗した）。
-            // 一時的な読込失敗なら参照を残して次回再試行し、実在しない場合だけディスクへ戻す。
             AppLogger.For<MainWindowViewModel>().Warn(
                 $"未保存の内容を復元できませんでした: {state.FilePath ?? state.UntitledName}");
             if (state.BufferReadStatus == SessionBufferReadStatus.Unavailable ||
                 state.FilePath is not { } lostPath ||
-                !File.Exists(lostPath) ||
-                !await ConfirmLargeFileAsync(lostPath, requireTextReader: true))
+                !await _files.FileExistsAsync(lostPath) ||
+                !await ConfirmRestoredFileSizeAsync(lostPath))
             {
                 return null;
             }
 
-            document.Load(lostPath, await _files.ReadAsync(lostPath));
+            document.Load(lostPath, await _files.ReadPreferringAsync(lostPath, ParseEncoding(state.Encoding)));
             _sessionBuffersLost++;
         }
         else if (state.FilePath is { } path)
         {
-            // 未保存の変更が無いタブはディスクが正本。消えていればタブごと諦める。
-            if (!File.Exists(path) || !await ConfirmLargeFileAsync(path, requireTextReader: true))
+            if (!await _files.FileExistsAsync(path) || !await ConfirmRestoredFileSizeAsync(path))
             {
                 return null;
             }
 
-            document.Load(path, await _files.ReadAsync(path));
+            document.Load(path, await _files.ReadPreferringAsync(path, ParseEncoding(state.Encoding)));
         }
 
         ApplyDocumentViewState(document, state);
@@ -232,10 +302,17 @@ public sealed partial class MainWindowViewModel
         return document;
     }
 
+    private async Task<bool> ConfirmRestoredFileSizeAsync(string path)
+    {
+        var accepted = await ConfirmLargeFileAsync(path, requireTextReader: true);
+        _sessionTabDeclined = !accepted;
+        return accepted;
+    }
+
     private async Task<PdfDocumentViewModel?> RestorePdfTabAsync(SessionTabState state)
     {
         if (state.FilePath is not { } path ||
-            !File.Exists(path) ||
+            !await _files.FileExistsAsync(path) ||
             !await ConfirmLargeFileAsync(path))
         {
             return null;
@@ -246,12 +323,6 @@ public sealed partial class MainWindowViewModel
         return pdf;
     }
 
-    /// <summary>
-    /// 開いた PDF を控えの見え方（表示上端のページと位置・拡大率）へ合わせる。
-    ///
-    /// <see cref="PdfDocumentViewModel.OpenAsync"/> が描いたのは 1 ページ目・等倍なので、
-    /// 倍率と位置を戻して、その位置のページを描き直す。範囲外のページは 1 ページ目のままにする。
-    /// </summary>
     internal static async Task ApplyPdfViewStateAsync(PdfDocumentViewModel pdf, SessionTabState state)
     {
         var mode = Enum.TryParse<PdfZoomMode>(state.PdfZoomMode, out var parsed) && Enum.IsDefined(parsed)
@@ -266,7 +337,6 @@ public sealed partial class MainWindowViewModel
         await pdf.RestoreViewAsync(mode, state.PdfZoom > 0 ? state.PdfZoom : null, pageIndex, offset);
     }
 
-    /// <summary>カーソル・選択・印・プレビュー状態を戻す。控えた位置は本文より長いことがあるので必ず丸める。</summary>
     private static void ApplyDocumentViewState(DocumentViewModel document, SessionTabState state)
     {
         var length = document.EditorDocument.TextLength;
@@ -275,6 +345,7 @@ public sealed partial class MainWindowViewModel
         var selectionStart = Math.Clamp(state.SelectionStart, 0, length);
         document.SelectionStart = selectionStart;
         document.SelectionLength = Math.Clamp(state.SelectionLength, 0, length - selectionStart);
+        document.RequestReveal();
 
         document.IsMarkdownPreview = state.IsMarkdownPreview && document.IsMarkdown;
         document.IsCsvPreview = state.IsCsvPreview && document.IsCsv;
@@ -286,7 +357,6 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>今のワークスペースを控えの形にする。未保存の本文はここでだけ持ち出す。</summary>
     internal SessionState CaptureSession()
     {
         var session = new SessionState
@@ -300,26 +370,56 @@ public sealed partial class MainWindowViewModel
         var selectedTabCaptured = false;
         var restoredSelectionIndex = -1;
 
-        // 触られていない空文書しか無い状態（最後のタブを閉じて補充された空文書を含む）は、控えない。
-        // 控えると次回起動で空の「無題」が復元され、ダブルクリックで開いたファイルの隣に必ず出てしまう。
-        // 控えが空でも、起動時の空文書は開いたファイルに押し出されるので、何も開かなければ空文書が 1 枚出る。
         var loneBlankDocument = Tabs.Count(IsContentTab) == 1
-            ? Tabs.OfType<DocumentViewModel>().FirstOrDefault(IsPristine)
+            ? Tabs.OfType<DocumentViewModel>().FirstOrDefault(IsBlankUntitled)
             : null;
 
-        foreach (var tab in Tabs)
+        var closed = _closedForShell;
+        var selected = SelectedTab;
+        var entries = Tabs.Cast<object>().ToList();
+        object? selectedEntry = selected;
+        if (closed is not null)
+        {
+            if (closed.Filler is { } filler && closed.States.Count > 0 && IsPristine(filler))
+            {
+                entries.Remove(filler);
+            }
+
+            foreach (var state in closed.States.OrderBy(item => item.Index))
+            {
+                var open = Tabs.OfType<PdfDocumentViewModel>()
+                    .FirstOrDefault(pdf => FileNameRules.ArePathsEqual(pdf.FilePath, state.Target));
+                if (open is not null && !state.Reopening)
+                {
+                    continue;
+                }
+
+                if (open is not null)
+                {
+                    entries.Remove(open);
+                }
+
+                entries.Insert(Math.Clamp(state.Index, 0, entries.Count), state);
+                if (ReferenceEquals(selected, closed.StandIn)
+                    && closed.SelectedBefore is PdfDocumentViewModel before
+                    && FileNameRules.ArePathsEqual(before.FilePath, state.Path))
+                {
+                    selectedEntry = state;
+                }
+            }
+        }
+
+        foreach (var tab in entries)
         {
             if (loneBlankDocument is not null && ReferenceEquals(tab, loneBlankDocument))
             {
                 continue;
             }
 
-            // 復元が全部失敗したときにコンストラクタが残した空文書は、前回タブの代用品にすぎない。
-            // 失敗したタブと一緒に保存すると次回起動で空タブが増えるため、控えからは外す。
             if ((_pendingSessionTabs.Count > 0 || _unrestoredSessionTabs.Count > 0) &&
                 ReferenceEquals(tab, _sessionRestorePlaceholder) &&
                 tab is DocumentViewModel placeholder &&
-                IsPristine(placeholder))
+                IsBlankUntitled(placeholder))
             {
                 continue;
             }
@@ -328,6 +428,7 @@ public sealed partial class MainWindowViewModel
             {
                 DocumentViewModel document => CaptureDocument(document),
                 PdfDocumentViewModel pdf => CapturePdf(pdf),
+                ClosedPdfState state => CaptureClosedPdf(state),
                 _ => null,
             };
 
@@ -336,7 +437,7 @@ public sealed partial class MainWindowViewModel
                 continue;
             }
 
-            if (ReferenceEquals(tab, SelectedTab))
+            if (ReferenceEquals(tab, selectedEntry))
             {
                 session.SelectedTabIndex = session.Tabs.Count;
                 selectedTabCaptured = true;
@@ -349,8 +450,6 @@ public sealed partial class MainWindowViewModel
             session.Tabs.Add(captured);
         }
 
-        // 復元途中で同期終了しても、まだ処理していない前回タブを一覧から落とさない。
-        // 1 枚の復元失敗や、復元処理全体の例外が起きても、未保存の控えを一覧から落とさない。
         foreach (var tab in _pendingSessionTabs.Concat(_unrestoredSessionTabs))
         {
             if (!selectedTabCaptured && ReferenceEquals(tab, _sessionSelectedTabState))
@@ -367,35 +466,76 @@ public sealed partial class MainWindowViewModel
             session.SelectedTabIndex = restoredSelectionIndex;
         }
 
+        AppendUnopenedPaths(session);
         return session;
     }
 
-    private static SessionTabState CaptureDocument(DocumentViewModel document)
+    private IReadOnlyList<string> _unopenedPaths = [];
+
+    private void AppendUnopenedPaths(SessionState session)
     {
-        var stamp = document.CaptureDiskStamp();
+        foreach (var fullPath in _unopenedPaths.Where(path => Path.IsPathFullyQualified(path)
+                     && FileNameRules.FindUnusableNameInChain(path) is null))
+        {
+            if (session.Tabs.Any(tab => string.Equals(tab.FilePath, fullPath, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            var isPdf = string.Equals(Path.GetExtension(fullPath), ".pdf", StringComparison.OrdinalIgnoreCase);
+            session.Tabs.Add(new SessionTabState
+            {
+                Kind = isPdf ? SessionTabKinds.Pdf : SessionTabKinds.Document,
+                FilePath = fullPath,
+            });
+        }
+    }
+
+    private SessionTabState CaptureDocument(DocumentViewModel document)
+    {
         var state = CaptureDocumentCore(document);
-        state.DiskLastWriteUtcTicks = stamp?.LastWriteUtcTicks;
-        state.DiskLength = stamp?.Length;
+        if (state.IsModified)
+        {
+            var stamp = document.CaptureDiskStamp();
+            state.DiskLastWriteUtcTicks = stamp?.LastWriteUtcTicks;
+            state.DiskLength = stamp?.Length;
+            state.DiskHash = document.CaptureDiskHash();
+        }
+
         return state;
     }
 
-    private static SessionTabState CaptureDocumentCore(DocumentViewModel document) => new()
+    private SessionTabState CaptureDocumentCore(DocumentViewModel document)
     {
-        Kind = SessionTabKinds.Document,
-        FilePath = document.FilePath,
-        UntitledName = document.UntitledName,
-        IsModified = document.IsModified,
-        Encoding = document.Encoding.ToString(),
-        NewLine = document.NewLine,
-        CaretIndex = document.CaretIndex,
-        SelectionStart = document.SelectionStart,
-        SelectionLength = document.SelectionLength,
-        IsMarkdownPreview = document.IsMarkdownPreview,
-        IsCsvPreview = document.IsCsvPreview,
-        IsPinned = document.IsPinned,
-        Bookmarks = document.HasBookmarks ? [.. document.Bookmarks.Lines] : [],
-        // 本文を控えるのは未保存のときだけ。保存済みで変更が無ければディスクが正本。
-        Text = document.IsModified ? document.Text : null,
+        var keepsText = document.IsModified || document.FilePath is not null && Order.IsWritingOlderText(document);
+        return new()
+        {
+            Kind = SessionTabKinds.Document,
+            FilePath = document.FilePath,
+            UntitledName = document.UntitledName,
+            IsModified = keepsText,
+            Encoding = document.Encoding.ToString(),
+            NewLine = document.NewLine,
+            CaretIndex = document.CaretIndex,
+            SelectionStart = document.SelectionStart,
+            SelectionLength = document.SelectionLength,
+            IsMarkdownPreview = document.IsMarkdownPreview,
+            IsCsvPreview = document.IsCsvPreview,
+            IsPinned = document.IsPinned,
+            Bookmarks = document.HasBookmarks ? [.. document.Bookmarks.Lines] : [],
+            Text = keepsText ? document.Text : null,
+        };
+    }
+
+    private static SessionTabState CaptureClosedPdf(ClosedPdfState state) => new()
+    {
+        Kind = SessionTabKinds.Pdf,
+        FilePath = state.Target,
+        PdfPage = state.PageIndex + 1,
+        PdfPageOffset = state.Fraction,
+        PdfZoom = state.Zoom,
+        PdfZoomMode = state.ZoomMode.ToString(),
+        IsPinned = state.IsPinned,
     };
 
     private static SessionTabState CapturePdf(PdfDocumentViewModel pdf)
@@ -414,11 +554,13 @@ public sealed partial class MainWindowViewModel
     }
 
     private static DocumentEncoding ParseEncoding(string value)
-        => Enum.TryParse<DocumentEncoding>(value, ignoreCase: true, out var parsed)
+        => Enum.TryParse<DocumentEncoding>(value, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
             ? parsed
             : DocumentEncoding.Utf8;
 
-    /// <summary>「無題」なら 1、「無題 N」なら N。それ以外（保存済みファイル由来）は 0。</summary>
+    private static string ParseNewLine(string value)
+        => DocumentNewLines.IsSupported(value) ? value : Environment.NewLine;
+
     private static int ParseUntitledNumber(string untitledName)
     {
         if (string.Equals(untitledName, UntitledNameFor(1), StringComparison.Ordinal))

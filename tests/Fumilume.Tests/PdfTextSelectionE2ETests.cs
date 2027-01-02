@@ -18,12 +18,9 @@ using static Fumilume.Tests.MainWindowE2ETestHelper;
 
 namespace Fumilume.Tests;
 
-/// <summary>実PDFの読込・抽出・描画から入力とクリップボードまでを確認する。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class PdfTextSelectionE2ETests(HeadlessAppFixture fixture)
 {
-    // 想定失敗: 正逆ドラッグ、改行/空白、日本語、回転/CropBox、拡大/スクロール、
-    // ページ/タブ切替、文字なしページ、空選択コピー。暗号化とDispose競合は別途検証対象。
     private const string Expected = "Alpha beta\nGamma delta\n日本語";
     public static bool IsRealRendering => HeadlessAppFixture.UsesSkia;
 
@@ -119,7 +116,6 @@ public sealed class PdfTextSelectionE2ETests(HeadlessAppFixture fixture)
         Layout(scope.Window, 1);
         Assert.Equal(selected, pdf.SelectedText);
 
-        // ページ移動・スクロール・倍率の変更では選択を解除しない。見えなくなったページの選択もコピーできる。
         Pump(pdf.NextPageCommand.ExecuteAsync(null));
         Layout(scope.Window, pdf.CurrentPage);
         Assert.True(pdf.HasTextSelection);
@@ -127,7 +123,6 @@ public sealed class PdfTextSelectionE2ETests(HeadlessAppFixture fixture)
         Assert.True(scope.ViewModel.CopyPdfSelectionCommand.CanExecute(null));
         Record(scope, "navigation", new { pdf.CurrentPage, pdf.Zoom, pdf.SelectedText, pdf.HasTextSelection, scroll.Offset });
 
-        // 別のページの文字以外をクリックすると解除される。
         ClickBlank(scope, pdf.CurrentPage);
         Assert.False(pdf.HasTextSelection);
         Assert.Equal(string.Empty, pdf.SelectedText);
@@ -149,7 +144,6 @@ public sealed class PdfTextSelectionE2ETests(HeadlessAppFixture fixture)
         Assert.True(view.TextPage is null || view.TextPage.Characters.Count == 0);
         var layer = scope.LayerFor(6);
         layer.Focus();
-        // 文字のないページの全選択は、前のページの選択を引き継がず解除する。
         scope.Window.KeyPress(Key.A, RawInputModifiers.Control, default, null);
         Assert.False(pdf.HasTextSelection);
         Assert.False(scope.ViewModel.CopyPdfSelectionCommand.CanExecute(null));
@@ -170,7 +164,6 @@ public sealed class PdfTextSelectionE2ETests(HeadlessAppFixture fixture)
         var layer = scope.LayerFor(1);
         var (start, end) = DragPoints(scope, 1, reverse: false);
         scope.Window.MouseDown(start, MouseButton.Left);
-        // ドラッグ中に隣のページの描画が始まって終わっても、このページの捕捉は保たれる。
         var neighbor = pdf.GetPage(2)!;
         neighbor.IsLoading = true;
         neighbor.ErrorMessage = "一時的";
@@ -191,7 +184,6 @@ public sealed class PdfTextSelectionE2ETests(HeadlessAppFixture fixture)
     private static void ClickBlank(Scope scope, int pageNumber)
     {
         var layer = scope.LayerFor(pageNumber);
-        // 文字がない左上の隅（余白）をクリックする。
         var point = layer.TranslatePoint(new Point(2, 2), scope.Window)!.Value;
         scope.Window.MouseDown(point, MouseButton.Left);
         scope.Window.MouseUp(point, MouseButton.Left);
@@ -202,9 +194,6 @@ public sealed class PdfTextSelectionE2ETests(HeadlessAppFixture fixture)
     {
         Layout(scope.Window, pageNumber);
         var layer = scope.LayerFor(pageNumber);
-        // fixtureの本文行列から決めたglyph内の点。抽出結果のBoundsには依存させない。
-        // HelveticaのAは(40,220)から幅約10.67、最後の日本語glyphは(72,150)から幅16。
-        // PDF座標は左下原点。CropBoxで原点を移し、Rotateで時計回りに表示座標へ変換する。
         var crop = pageNumber == 5 ? new Rect(20, 20, 280, 240) : new Rect(0, 0, 320, 280);
         var rotation = pageNumber <= 4 ? (pageNumber - 1) * 90 : 0;
         var displaySize = rotation is 90 or 270
@@ -281,7 +270,6 @@ public sealed class PdfTextSelectionE2ETests(HeadlessAppFixture fixture)
 
             var size = new Size(page.Width, page.Height);
             var pixel = 1 / window.RenderScaling;
-            // 初期フィットの描画とスクロール要求の適用が終わり、同じ表示寸法が続いてから入力する。
             if (!pdf.IsLoading && pdf.ScrollRequest is null && page.Image is not null && page.TextPage is not null
                 && Math.Abs(layer.Bounds.Width - size.Width) <= pixel
                 && Math.Abs(layer.Bounds.Height - size.Height) <= pixel
@@ -294,23 +282,23 @@ public sealed class PdfTextSelectionE2ETests(HeadlessAppFixture fixture)
 
     private static void Record(Scope scope, string name, object result)
     {
-        Directory.CreateDirectory(EvidenceDirectory);
-        File.WriteAllText(Path.Combine(EvidenceDirectory, $"pdf-selection-{name}.json"),
+        if (EvidenceDirectory is not { } directory) return;
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, $"pdf-selection-{name}.json"),
             JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
         if (!HeadlessAppFixture.UsesSkia) return;
         using var frame = scope.Window.CaptureRenderedFrame();
         Assert.NotNull(frame);
-        frame.Save(Path.Combine(EvidenceDirectory, $"pdf-selection-{name}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        frame.Save(Path.Combine(directory, $"pdf-selection-{name}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
     }
 
-    private static string EvidenceDirectory => Environment.GetEnvironmentVariable("FUMILUME_E2E_ARTIFACTS")
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Codex", "TaskArtifacts", "Fumilume", "pdf-selection-20261014-01", "evidence");
+    private static string? EvidenceDirectory
+        => Environment.GetEnvironmentVariable("FUMILUME_E2E_ARTIFACTS") is { Length: > 0 } directory ? directory : null;
 
     private sealed class Scope : IDisposable
     {
-        public string StoragePath { get; } = Path.Combine(Path.GetTempPath(), "Codex", "Fumilume",
-            "pdf-selection-20261014-01", $"e2e-{Guid.NewGuid():N}");
+        private readonly TemporaryStorage _storage = new();
+        public string StoragePath => _storage.Path;
         public MainWindow Window { get; }
         public MainWindowViewModel ViewModel { get; }
         public PdfTextSelectionLayer LayerFor(int pageNumber)
@@ -320,8 +308,6 @@ public sealed class PdfTextSelectionE2ETests(HeadlessAppFixture fixture)
 
         public Scope()
         {
-            Directory.CreateDirectory(StoragePath);
-            AppStoragePaths.OverrideDirectory(StoragePath);
             Window = new MainWindow(new AppSettings { RestoreSession = false, CheckUpdatesOnStartup = false });
             ViewModel = (MainWindowViewModel)Window.DataContext!;
             Window.Show();
@@ -333,13 +319,16 @@ public sealed class PdfTextSelectionE2ETests(HeadlessAppFixture fixture)
             var path = Path.Combine(StoragePath, name);
             var bytes = CreatePdf();
             File.WriteAllBytes(path, bytes);
-            Directory.CreateDirectory(EvidenceDirectory);
-            File.WriteAllBytes(Path.Combine(EvidenceDirectory, name), bytes);
-            File.WriteAllText(Path.Combine(EvidenceDirectory, "REPRODUCE.txt"),
-                "Windows / fixed global.json SDK. Set FUMILUME_E2E_RENDER=1 and FUMILUME_E2E_ARTIFACTS to this directory.\n" +
-                "dotnet test Fumilume.slnx -c Release --no-restore --filter FullyQualifiedName~PdfTextSelectionE2ETests\n" +
-                "PDF fixtures, expected/actual JSON and PNG are retained for reproduction.\n" +
-                "Temporary storage: Temp/Codex/Fumilume/pdf-selection-20261014-01/e2e-*; clean this run with Prunlet after tests.\n");
+            if (EvidenceDirectory is { } directory)
+            {
+                Directory.CreateDirectory(directory);
+                File.WriteAllBytes(Path.Combine(directory, name), bytes);
+                File.WriteAllText(Path.Combine(directory, "REPRODUCE.txt"),
+                    "Windows / fixed global.json SDK. Set FUMILUME_E2E_RENDER=1 and FUMILUME_E2E_ARTIFACTS to this directory.\n" +
+                    "dotnet test Fumilume.slnx -c Release --no-restore --filter FullyQualifiedName~PdfTextSelectionE2ETests\n" +
+                    "PDF fixtures, expected/actual JSON and PNG are retained for reproduction.\n");
+            }
+
             return path;
         }
 
@@ -348,8 +337,7 @@ public sealed class PdfTextSelectionE2ETests(HeadlessAppFixture fixture)
             ViewModel.Options.RestoreSession = true;
             Window.Close();
             Dispatcher.UIThread.RunJobs();
-            AppStoragePaths.OverrideDirectory(null);
-            // 清掃は実行担当が対象を確認してPrunletで行う。
+            _storage.Dispose();
         }
     }
 

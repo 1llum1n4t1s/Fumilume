@@ -55,12 +55,13 @@ public sealed class ProgramLifecycleTests
     }
 
     [Theory]
-    [InlineData(WindowCloseReason.OSShutdown, true)]
-    [InlineData(WindowCloseReason.ApplicationShutdown, false)]
+    [InlineData(WindowCloseReason.OSShutdown, false)]
+    [InlineData(WindowCloseReason.ApplicationShutdown, true)]
     [InlineData(WindowCloseReason.WindowClosing, false)]
-    [InlineData(WindowCloseReason.OwnerWindowClosing, false)]
     public void OnlySystemShutdownUsesSynchronousSessionPersistence(
         WindowCloseReason reason,
-        bool expected)
-        => Assert.Equal(expected, MainWindow.RequiresSynchronousShutdownPersistence(reason));
+        bool onlyOnWindows)
+        => Assert.Equal(
+            reason == WindowCloseReason.OSShutdown || onlyOnWindows && OperatingSystem.IsWindows(),
+            MainWindow.RequiresSynchronousShutdownPersistence(reason));
 }

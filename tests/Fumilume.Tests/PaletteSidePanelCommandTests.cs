@@ -4,13 +4,8 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// コマンドパレットからサイドパネルの面を出す。パネルを閉じていても、選んだ面を開いて表示する。
-/// 画面の配置を使わないので、ウィンドウを作らずビューモデルで確かめる。
-/// </summary>
 public sealed class PaletteSidePanelCommandTests : IDisposable
 {
-    /// <summary>パネルの開閉と面の選択は設定へ保存されるので、実ユーザーの settings.json を守るために隔離する。</summary>
     private readonly TemporaryStorage _storage = new();
 
     public void Dispose() => _storage.Dispose();

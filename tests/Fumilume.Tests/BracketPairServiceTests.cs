@@ -7,6 +7,29 @@ namespace Fumilume.Tests;
 
 public sealed class BracketPairServiceTests
 {
+    [Fact]
+    public void TenThousandNestedInterpolationsDoNotExhaustTheStack()
+    {
+        var text = string.Concat(Enumerable.Repeat("$\"{", 10_000)) + "1"
+            + string.Concat(Enumerable.Repeat("}\"", 10_000)) + ";();";
+
+        var analysis = BracketPairService.Analyze(text, BracketLanguage.CSharp);
+
+        Assert.Equal("()", Characters(analysis));
+    }
+
+    [Theory]
+    [InlineData("$\"abc\n();")]
+    [InlineData("$\"abc\r\n();")]
+    [InlineData("$\"abc\\\n();")]
+    [InlineData("$\"{ $\"abc\n}\"; ();")]
+    public void AnUnterminatedInterpolatedStringStopsAtTheEndOfItsLine(string code)
+    {
+        var analysis = BracketPairService.Analyze(code, BracketLanguage.CSharp);
+
+        Assert.Equal("()", Characters(analysis));
+    }
+
     [Theory]
     [InlineData(@"C:\tmp\Program.cs", "CSharp")]
     [InlineData(@"C:\tmp\data.json", "Json")]
@@ -73,6 +96,15 @@ public sealed class BracketPairServiceTests
     [InlineData("@$\"{Get(\"[\")}\"")]
     [InlineData("$@\"\"\"text\"")]
     [InlineData("@$\"\"\"text\"")]
+    [InlineData("$\"{Get(\n\"[\")}\"")]
+    [InlineData("$@\"line\n[\"")]
+    [InlineData("$\"{d:yyyy'}\"")]
+    [InlineData("$\"{d:hh\\\"}\"")]
+    [InlineData("$@\"{d:yyyy\"\"}\"")]
+    [InlineData("$\"{global::A.B,3:'[}\"")]
+    [InlineData("$\"{(a ? b : \"[\")}\"")]
+    [InlineData("$\"\"\"{Get(\"\"\" [ \"\"\")}\"\"\"")]
+    [InlineData("$$\"\"\"{ {{d:'}} \"\"\"")]
     public void InterpolatedStringEndsBeforeFollowingCode(string literal)
     {
         var analysis = BracketPairService.Analyze($"M({literal}); N();", BracketLanguage.CSharp);

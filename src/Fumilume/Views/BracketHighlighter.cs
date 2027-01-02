@@ -9,7 +9,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Views;
 
-/// <summary>括弧の深さ別前景色と、カーソル脇の対応ペアをエディタへ描く。</summary>
 internal sealed class BracketHighlighter
 {
     private static readonly Color[] DarkColors =
@@ -63,7 +62,6 @@ internal sealed class BracketHighlighter
         _enabled = enabled;
         ClearCache();
 
-        // 構文ハイライト本体は先頭へ挿入される。深さ別配色を最後に適用するため末尾を維持する。
         var transformers = _editor.TextArea.TextView.LineTransformers;
         transformers.Remove(_colorizer);
         transformers.Add(_colorizer);
@@ -84,8 +82,6 @@ internal sealed class BracketHighlighter
             return;
         }
 
-        // 先頭側の括弧が変わると後続行すべての深さが変わりうる。AvaloniaEdit の部分再描画だけでは
-        // 画面内の後続行が古い色を保つため、文書更新が終わった描画優先度で 1 回にまとめて引き直す。
         _redrawPending = true;
         Dispatcher.UIThread.Post(() =>
         {
@@ -108,7 +104,6 @@ internal sealed class BracketHighlighter
         var language = _enabled ? BracketPairService.LanguageFor(_filePath) : BracketLanguage.None;
         if (language == BracketLanguage.None)
         {
-            // Analyze は言語なしなら空を返す。全文文字列を作らずに同じ結果を返す。
             return BracketAnalysis.Empty;
         }
 

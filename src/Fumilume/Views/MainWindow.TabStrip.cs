@@ -7,11 +7,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Views;
 
-/// <summary>
-/// 横タブ列の補助。区切り線（<c>noseparator</c>）と設定タブの塗り（<c>settingstab</c>）を、
-/// 選択変更・容器準備・並び替えのたびにタブの容器（ListBoxItem）の Classes へ付け直す。
-/// 区切り線は各タブの左端にあり、先頭・選択中・選択の右隣では消す（選択タブの形が左右へはみ出すため）。
-/// </summary>
 public sealed partial class MainWindow
 {
     internal const string NoSeparatorClass = "noseparator";
@@ -24,23 +19,19 @@ public sealed partial class MainWindow
         if (this.FindControl<ListBox>("TabList") is { } tabList)
         {
             tabList.AddHandler(ScrollViewer.ScrollChangedEvent, (_, _) => UpdateTabScrollButtons());
-            // タブのドラッグ並べ替え。選択クリックを壊さないよう Tunnel で見るだけにし、4px 動くまで何もしない。
             tabList.AddHandler(PointerPressedEvent, TabList_PointerPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel);
             tabList.AddHandler(PointerMovedEvent, TabList_PointerMoved, Avalonia.Interactivity.RoutingStrategies.Tunnel);
             tabList.AddHandler(PointerReleasedEvent, TabList_PointerReleased, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-            tabList.AddHandler(PointerCaptureLostEvent, (_, _) => EndTabDrag(), Avalonia.Interactivity.RoutingStrategies.Tunnel);
-            tabList.AddHandler(KeyDownEvent, TabList_KeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            tabList.AddHandler(PointerCaptureLostEvent, (_, _) => EndTabDrag(), Avalonia.Interactivity.RoutingStrategies.Direct);
 
             if (this.FindControl<TabStripPanel>("TabStripLayout") is { } panel)
             {
                 var motion = new TabStripMotion(this, tabList, panel, TabScrollStep);
                 _tabMotion = motion;
-                // ListBox の購読との順序には頼らない（容器は DataContext で引き、無ければ準備の通知を待つ）。
                 _viewModel.Tabs.CollectionChanged += (_, args) => motion.OnTabsChanged(args, _viewModel.Tabs);
             }
         }
 
-        // 縦ホイールも横スクロールに使う（ListBox の ScrollViewer は縦が Disabled で、縦の回転を拾わない）。
         this.FindControl<Grid>("TabStrip")?.AddHandler(
             PointerWheelChangedEvent, TabStrip_PointerWheelChanged, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
@@ -50,7 +41,6 @@ public sealed partial class MainWindow
     internal TabStripMotion TabMotion => _tabMotion
         ?? throw new InvalidOperationException("タブ列を初期化できませんでした。");
 
-    /// <summary>セッション復元と起動引数のタブを開き終えてから、タブ列の動きを有効にする。</summary>
     private async Task EnableTabMotionAfterAsync(Task initialization)
     {
         await initialization;
@@ -71,7 +61,6 @@ public sealed partial class MainWindow
         EndTabDrag();
         if (sender is ListBox tabList
             && e.GetCurrentPoint(tabList).Properties.IsLeftButtonPressed
-            // 閉じる「×」などタブ内のボタンの上の押下はボタン自身の操作に任せ、ドラッグ候補にしない。
             && (e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) is null
             && (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true) is { DataContext: WorkspaceTabViewModel { IsSettingsTab: false } tab })
         {
@@ -103,7 +92,6 @@ public sealed partial class MainWindow
 
             _tabDragging = true;
             _tabMotion?.FinishAll();
-            // 並べ替えで容器が作り直されても捕捉が切れないよう、項目ではなく ListBox に置く。
             e.Pointer.Capture(tabList);
         }
 
@@ -124,15 +112,6 @@ public sealed partial class MainWindow
         }
     }
 
-    private void TabList_KeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Escape && _dragTab is not null)
-        {
-            EndTabDrag();
-            e.Handled = true;
-        }
-    }
-
     private void EndTabDrag()
     {
         var wasDragging = _tabDragging;
@@ -140,7 +119,6 @@ public sealed partial class MainWindow
         _tabDragging = false;
         if (wasDragging && this.FindControl<ListBox>("TabList") is { } tabList)
         {
-            // 並べ替え後も選択タブが見える位置にあるようにする。
             Dispatcher.UIThread.Post(() => EnsureSelectedTabShapeVisible(tabList), DispatcherPriority.Background);
         }
     }
@@ -151,7 +129,6 @@ public sealed partial class MainWindow
     private void TabScrollRight_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
         => ScrollTabsBy(TabScrollStep());
 
-    /// <summary>‹ › 1 回で送る量。タブ 1 枚分（なければ既定の幅）。</summary>
     private double TabScrollStep()
         => this.TryFindResource("TabItemWidth", ActualThemeVariant, out var width) && width is double step
             ? step
@@ -184,7 +161,6 @@ public sealed partial class MainWindow
         UpdateTabScrollButtons();
     }
 
-    /// <summary>‹ › は、横にずらせる向きだけ押せる（端では無効）。</summary>
     private void UpdateTabScrollButtons()
     {
         UpdateTabEdgeCut();
@@ -207,10 +183,6 @@ public sealed partial class MainWindow
 
     internal const string EdgeCutClass = "edgecut";
 
-    /// <summary>
-    /// 表示範囲の左右端で一部しか見えていないタブへ <c>edgecut</c> を付ける。
-    /// 切れたタブの「×」だけが残ると持ち主のない × に見えて誤って押すため、スタイルがその × を隠す。
-    /// </summary>
     private void UpdateTabEdgeCut()
     {
         if (this.FindControl<ListBox>("TabList") is not { } tabList
@@ -244,7 +216,6 @@ public sealed partial class MainWindow
                 return;
             }
 
-            // タブを何枚も一度に用意しても、全タブを走査する更新は 1 回にまとめる。
             _tabEdgeCutPending = true;
             Dispatcher.UIThread.Post(() =>
             {
@@ -274,10 +245,6 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>
-    /// ListBox 標準の「選択を表示範囲へ」は容器の矩形だけを見るので、選択形が左右へはみ出す分（TabCornerRadius）が
-    /// ScrollViewer に切られる。選択タブの形ごと収まるよう横オフセットを直す（先頭は 0、末尾は端）。
-    /// </summary>
     internal static void EnsureSelectedTabShapeVisible(ListBox tabList)
     {
         var index = tabList.SelectedIndex;

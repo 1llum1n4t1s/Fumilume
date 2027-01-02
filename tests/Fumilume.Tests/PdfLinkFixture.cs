@@ -3,24 +3,12 @@ using System.Text;
 
 namespace Fumilume.Tests;
 
-/// <summary>リンク注釈付きPDFを手書きxrefで生成する、テスト共有のヘルパー。</summary>
-/// <remarks>
-/// 宛先・アクション・矩形はPDF構文の断片をそのまま渡す。断片中の <c>{page:N}</c>（Nは1始まり）は
-/// そのページオブジェクトへの間接参照（例: <c>6 0 R</c>）に置換される。
-/// 例: <c>Dest = "[{page:2} /XYZ 0 200 null]"</c>、<c>Dest = "/Chapter1"</c>、<c>Action = "&lt;&lt; /S /GoTo /D [{page:2} /Fit] &gt;&gt;"</c>。
-/// </remarks>
 internal static class PdfLinkFixture
 {
-    /// <summary>ページ上のテキスト（Helvetica、ASCIIのみ）。左下基点のユーザー空間座標。</summary>
     internal sealed record FixtureText(string Text, double X, double Y, double Size = 16);
 
-    /// <summary>
-    /// リンク注釈。Rect/Dest/Actionがnullならそのキーを出力しない。
-    /// <see cref="Subtype"/>の既定はLink、<see cref="Flags"/>がnullなら/Fを出力しない。
-    /// </summary>
     internal sealed record FixtureLink(string? Rect, string? Dest = null, string? Action = null, int? Flags = null, string Subtype = "Link");
 
-    /// <summary>1ページ。<see cref="CropBox"/>は <c>"[20 20 300 260]"</c> 形式、<see cref="Rotate"/>は/Rotate。</summary>
     internal sealed record FixturePage(
         IReadOnlyList<FixtureText>? Texts = null,
         IReadOnlyList<FixtureLink>? Links = null,
@@ -28,10 +16,6 @@ internal static class PdfLinkFixture
         int Rotate = 0,
         string MediaBox = "[0 0 320 280]");
 
-    /// <summary>
-    /// PDFのバイト列を作る。<paramref name="namesTreeDests"/>は /Root /Names /Dests の名前ツリー、
-    /// <paramref name="catalogDests"/>は /Root /Dests 辞書の項目（名前→宛先の断片。名前は空白を含まないこと）。
-    /// </summary>
     internal static byte[] Build(
         IReadOnlyList<FixturePage> pages,
         IReadOnlyDictionary<string, string>? namesTreeDests = null,
@@ -101,7 +85,6 @@ internal static class PdfLinkFixture
         return Encoding.ASCII.GetBytes(builder.ToString());
     }
 
-    /// <summary>PDFを指定フォルダーへ書き、フルパスを返す。</summary>
     internal static string Write(string directory, string name, byte[] bytes)
     {
         Directory.CreateDirectory(directory);

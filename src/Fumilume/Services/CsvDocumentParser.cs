@@ -2,7 +2,6 @@ using System.Text;
 
 namespace Fumilume.Services;
 
-/// <summary>CSV プレビューへ渡す、表示上限適用後の表データ。</summary>
 public sealed record CsvDocument(
     IReadOnlyList<IReadOnlyList<string>> Rows,
     int TotalRowCount,
@@ -20,7 +19,6 @@ public sealed record CsvDocument(
 
 internal readonly record struct CsvCellSourceRange(int Offset, int Length);
 
-/// <summary>CSV 全文中の1レコード。プレビュー上限外の構造編集にも利用する。</summary>
 internal sealed record CsvSourceRow(
     IReadOnlyList<string> Values,
     IReadOnlyList<CsvCellSourceRange> CellSourceRanges,
@@ -28,14 +26,12 @@ internal sealed record CsvSourceRow(
     int ContentLength,
     int DelimiterLength);
 
-/// <summary>表示上限を適用していないCSV全文の解析結果。</summary>
 internal sealed record CsvSourceDocument(
     IReadOnlyList<CsvSourceRow> Rows,
     int TotalRowCount,
     int TotalColumnCount,
     bool HasUnterminatedQuotedField);
 
-/// <summary>RFC 4180 形式を基礎に、Excel 由来の不揃いな CSV も表へ変換する。</summary>
 public static class CsvDocumentParser
 {
     public const int MaxPreviewRows = 1_000;
@@ -64,7 +60,6 @@ public static class CsvDocumentParser
             ? ParseCore(csv, ',', storeAll: true, cancellationToken: cancellationToken)
             : null;
 
-    /// <summary>Excelのクリップボード形式であるタブ区切りテキストを全文解析する。</summary>
     internal static CsvSourceDocument? ParseTsvSource(
         string? tsv,
         CancellationToken cancellationToken = default)
@@ -83,7 +78,6 @@ public static class CsvDocumentParser
             return true;
         }
 
-        // 全値を保持する解析の前に、文字数とセル数だけを割り当てなしで検査する。
         if (source.Length > MaximumEditableSourceLength)
         {
             return false;
@@ -249,7 +243,6 @@ public static class CsvDocumentParser
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        // 行末の改行はレコード終端であり、その後ろに空レコードを作らない。
         if (csv[^1] is not ('\r' or '\n') || inQuotes)
         {
             AddField(csv.Length);
@@ -301,7 +294,6 @@ public static class CsvDocumentParser
 
             if (storeAll || totalRows < MaxPreviewRows)
             {
-                // 行は ToArray で複製済みなので、リストは使い回す。
                 row!.Clear();
                 rowSourceRanges!.Clear();
             }

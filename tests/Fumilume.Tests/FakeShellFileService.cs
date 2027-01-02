@@ -2,11 +2,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// テスト用の <see cref="IShellFileService"/>。一時フォルダ上で実際にファイルを動かし、呼び出しを記録する。
-/// ごみ箱は <see cref="TrashFolder"/> への退避で代える。失敗・取り消しは <see cref="Inject"/> で 1 回ぶんだけ差し込める。
-/// クリップボードはプロセス内に持つ。
-/// </summary>
 public sealed class FakeShellFileService(string trashFolder) : IShellFileService
 {
     public const string RenameOperation = "Rename";
@@ -24,20 +19,16 @@ public sealed class FakeShellFileService(string trashFolder) : IShellFileService
     private FileClipboardContent? _clipboard;
     private long _token;
 
-    /// <summary>削除（ごみ箱）の退避先。</summary>
     public string TrashFolder { get; } = trashFolder;
 
     public bool CanShowProperties { get; set; }
 
-    /// <summary>呼び出しの記録（操作名, 引数の要約）。</summary>
     public List<(string Operation, string Detail)> Calls { get; } = [];
 
-    /// <summary>ごみ箱へ移した元のパス。</summary>
     public List<string> TrashedPaths { get; } = [];
 
     public FileClipboardContent? Clipboard => _clipboard;
 
-    /// <summary>次の <paramref name="operation"/>（定数）を、何もせずこの結果で終わらせる（1 回で解除）。</summary>
     public void Inject(string operation, ShellOperationOutcome outcome, string? message = null)
         => _injected[operation] = (outcome, message ?? "注入された失敗");
 
@@ -58,6 +49,9 @@ public sealed class FakeShellFileService(string trashFolder) : IShellFileService
     }
 
     public Task<ShellOperationResult> RenameAsync(string path, string newName)
+        => After(() => RenameNow(path, newName));
+
+    private Task<ShellOperationResult> RenameNow(string path, string newName)
     {
         if (TakeInjected(RenameOperation, $"{path}|{newName}") is { } injected)
         {
@@ -81,10 +75,13 @@ public sealed class FakeShellFileService(string trashFolder) : IShellFileService
             return Task.FromResult(ShellOperationResult.Failed(ex.Message));
         }
 
-        return Task.FromResult(ShellOperationResult.Success([new ShellTransfer(path, target)]));
+        return Task.FromResult(ShellOperationResult.Success([new ShellTransfer(path, target, MovedWhole: true)]));
     }
 
     public Task<ShellOperationResult> MoveToTrashAsync(IReadOnlyList<string> paths)
+        => After(() => MoveToTrashNow(paths));
+
+    private Task<ShellOperationResult> MoveToTrashNow(IReadOnlyList<string> paths)
     {
         if (TakeInjected(TrashOperation, string.Join("|", paths)) is { } injected)
         {
@@ -111,9 +108,20 @@ public sealed class FakeShellFileService(string trashFolder) : IShellFileService
         return Task.FromResult(ShellOperationResult.Success(completed));
     }
 
+    public Func<IReadOnlyList<string>, string, ShellOperationResult>? TransferInstead { get; set; }
+
     public Task<ShellOperationResult> TransferAsync(
         IReadOnlyList<string> sources, string destinationFolder, bool move, bool renameOnCollision)
+        => After(() => TransferNow(sources, destinationFolder, move, renameOnCollision));
+
+    private Task<ShellOperationResult> TransferNow(
+        IReadOnlyList<string> sources, string destinationFolder, bool move, bool renameOnCollision)
     {
+        if (TransferInstead is { } instead)
+        {
+            return Task.FromResult(instead(sources, destinationFolder));
+        }
+
         var detail = $"{string.Join("|", sources)}=>{destinationFolder};move={move};rename={renameOnCollision}";
         if (TakeInjected(TransferOperation, detail) is { } injected)
         {
@@ -167,7 +175,7 @@ public sealed class FakeShellFileService(string trashFolder) : IShellFileService
                 return Task.FromResult(ShellOperationResult.Failed(ex.Message, completed));
             }
 
-            completed.Add(new ShellTransfer(source, target));
+            completed.Add(new ShellTransfer(source, target, move));
         }
 
         return Task.FromResult(skipped == 0
@@ -176,6 +184,9 @@ public sealed class FakeShellFileService(string trashFolder) : IShellFileService
     }
 
     public Task<ShellOperationResult> CreateFileAsync(string path)
+        => After(() => CreateFileNow(path));
+
+    private Task<ShellOperationResult> CreateFileNow(string path)
     {
         if (TakeInjected(CreateFileOperation, path) is { } injected)
         {
@@ -195,6 +206,9 @@ public sealed class FakeShellFileService(string trashFolder) : IShellFileService
     }
 
     public Task<ShellOperationResult> CreateFolderAsync(string path)
+        => After(() => CreateFolderNow(path));
+
+    private Task<ShellOperationResult> CreateFolderNow(string path)
     {
         if (TakeInjected(CreateFolderOperation, path) is { } injected)
         {
@@ -218,7 +232,35 @@ public sealed class FakeShellFileService(string trashFolder) : IShellFileService
         return Task.FromResult(ShellOperationResult.Success([new ShellTransfer(path, path)]));
     }
 
+    public Func<IReadOnlyList<string>, Task>? HoldClipboardPreparation { get; set; }
+
+    public int DiscardedPreparations { get; private set; }
+
+    public long ClipboardSequence => _token;
+
+    public void CopyOutside(string? path = null, bool isCut = false)
+    {
+        _token++;
+        _clipboard = path is null ? null : new FileClipboardContent([path], isCut, _token);
+    }
+
+    public async Task<PreparedClipboard> PrepareFileClipboardAsync(IReadOnlyList<string> paths, bool isCut)
+    {
+        if (HoldClipboardPreparation is { } hold)
+        {
+            await hold(paths);
+        }
+
+        return new PreparedClipboard(() => SetFileClipboardAsync(paths, isCut), () => DiscardedPreparations++);
+    }
+
     public Task<bool> SetFileClipboardAsync(IReadOnlyList<string> paths, bool isCut)
+    {
+        var stored = SetFileClipboardNow(paths, isCut);
+        return After(() => stored);
+    }
+
+    private Task<bool> SetFileClipboardNow(IReadOnlyList<string> paths, bool isCut)
     {
         Calls.Add((SetClipboardOperation, $"{string.Join("|", paths)};cut={isCut}"));
         if (_injected.Remove(SetClipboardOperation))
@@ -230,7 +272,31 @@ public sealed class FakeShellFileService(string trashFolder) : IShellFileService
         return Task.FromResult(true);
     }
 
-    public Task<FileClipboardContent?> GetFileClipboardAsync() => Task.FromResult(_clipboard);
+    public Func<Task>? Latency { get; set; }
+
+    public Func<Task>? ReadLatency { get; set; }
+
+    private async Task<T> After<T>(Func<Task<T>> operation)
+    {
+        if (Latency is { } latency)
+        {
+            await latency();
+        }
+
+        return await operation();
+    }
+
+    private static async Task<FileClipboardContent?> AfterRead(Task read, FileClipboardContent? held)
+    {
+        await read;
+        return held;
+    }
+
+    public Task<FileClipboardContent?> GetFileClipboardAsync()
+    {
+        var held = _clipboard;
+        return ReadLatency is { } latency ? AfterRead(latency(), held) : Task.FromResult(held);
+    }
 
     public Task<bool> HasFileClipboardAsync() => Task.FromResult(_clipboard is not null);
 
@@ -242,6 +308,7 @@ public sealed class FakeShellFileService(string trashFolder) : IShellFileService
         }
 
         _clipboard = null;
+        _token++;
         return Task.FromResult(true);
     }
 
@@ -272,7 +339,6 @@ public sealed class FakeShellFileService(string trashFolder) : IShellFileService
     {
         if (caseOnly)
         {
-            // 大文字小文字だけの変更は、一度別名を経由する。
             var temp = source + "." + Guid.NewGuid().ToString("N");
             MoveCore(source, temp);
             MoveCore(temp, target);

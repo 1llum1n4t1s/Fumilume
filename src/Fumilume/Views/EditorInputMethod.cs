@@ -9,7 +9,6 @@ using AvaloniaEdit.Rendering;
 
 namespace Fumilume.Views;
 
-/// <summary>AvaloniaEdit の IME 接続を保ち、本文を変更せず未確定文字を表示する。</summary>
 internal sealed class EditorInputMethod : TextInputMethodClient
 {
     private readonly TextEditor _editor;
@@ -103,7 +102,6 @@ internal sealed class EditorInputMethod : TextInputMethodClient
     {
         var caret = _inner?.CursorRectangle ?? default;
         var point = TextViewVisual.TranslatePoint(caret.Position, _layer) ?? default;
-        // 行末・画面下端でも変換中の文字が切れないよう、表示領域内へ寄せる。
         using var layout = CreateLayout(default);
         return new Point(
             Math.Clamp(point.X, 0, Math.Max(0, _layer.Bounds.Width - layout.WidthIncludingTrailingWhitespace)),

@@ -1,17 +1,11 @@
 namespace Fumilume.Services;
 
-/// <summary>
-/// シェルを使わずにファイル・フォルダをコピー・移動する（macOS 実装が使う。OS 非依存なので Windows でもテストできる）。
-/// 衝突は上書きしない。<c>renameOnCollision</c> が true なら「名前 のコピー」「名前 のコピー 2」の形で自動改名し、
-/// false なら飛ばして件数を <see cref="ShellOperationResult.ErrorMessage"/> に入れる。済んだ分は常に Completed に入れる。
-/// </summary>
 public static class ManagedFileTransfer
 {
     public static ShellOperationResult Transfer(
         IReadOnlyList<string> sources, string destinationFolder, bool move, bool renameOnCollision)
         => Transfer(sources, destinationFolder, move, renameOnCollision, null);
 
-    /// <summary>テスト用の差し込み口。別ボリュームの移動（コピーしてから元を消す経路）を強制し、元の削除を差し替える。</summary>
     internal sealed record Hooks(bool ForceCopyThenDelete, Action<string> DeleteSource);
 
     internal static ShellOperationResult Transfer(
@@ -22,7 +16,14 @@ public static class ManagedFileTransfer
             return ShellOperationResult.Success();
         }
 
-        var destination = TrimEnd(Path.GetFullPath(destinationFolder));
+        var resolved = sources.Append(destinationFolder).Select(path => FileNameRules.Resolve(path)).ToArray();
+        if (resolved.FirstOrDefault(item => item.UnusableName is not null).UnusableName is { } unusable)
+        {
+            return ShellOperationResult.Failed(FileNameRules.UnusableNameMessage(unusable));
+        }
+
+        var destination = TrimEnd(resolved[^1].FullPath);
+        sources = [.. resolved[..^1].Select(item => item.FullPath)];
         if (!Directory.Exists(destination))
         {
             return ShellOperationResult.Failed($"転送先のフォルダが見つかりません: {destination}");
@@ -30,8 +31,8 @@ public static class ManagedFileTransfer
 
         foreach (var source in sources)
         {
-            var full = TrimEnd(Path.GetFullPath(source));
-            if (IsRealDirectory(full) && FileNameRules.IsSameOrDescendant(destination, full))
+            var full = TrimEnd(source);
+            if (IsRealDirectory(full) && FileIdentity.IsSameOrInside(destination, full))
             {
                 return ShellOperationResult.Failed($"「{Path.GetFileName(full)}」を自分自身またはその中へは{(move ? "移動" : "コピー")}できません。");
             }
@@ -42,13 +43,13 @@ public static class ManagedFileTransfer
         var failed = new List<string>();
         foreach (var source in sources)
         {
-            var full = TrimEnd(Path.GetFullPath(source));
+            var full = TrimEnd(source);
             try
             {
                 switch (TransferOne(full, destination, move, renameOnCollision, hooks, out var target, out var warning))
                 {
                     case Step.Done:
-                        completed.Add(new ShellTransfer(full, target));
+                        completed.Add(new ShellTransfer(full, target, MovedWhole: move));
                         if (warning is not null)
                         {
                             failed.Add(warning);
@@ -106,7 +107,9 @@ public static class ManagedFileTransfer
         }
 
         var leaf = Path.GetFileName(source);
-        var sameFolder = FileNameRules.ArePathsEqual(Path.GetDirectoryName(source) ?? string.Empty, destination);
+        var sameFolder = FileIdentity.IsSameItem(
+            Path.TrimEndingDirectorySeparator(Path.GetDirectoryName(source) ?? string.Empty),
+            Path.TrimEndingDirectorySeparator(destination));
         if (move && sameFolder)
         {
             target = source;
@@ -156,11 +159,15 @@ public static class ManagedFileTransfer
         }
     }
 
-    /// <summary>戻り値は、コピーは済んだが元を消せなかったときの警告（それ以外は null）。</summary>
     private static string? MoveEntry(string source, string target, bool isDirectory, Hooks? hooks)
     {
-        if (!isDirectory || IsLink(source))
+        if (!isDirectory)
         {
+            if (IsLink(source))
+            {
+                return CopyThenDelete(source, target, hooks);
+            }
+
             File.Move(source, target, overwrite: false);
             return null;
         }
@@ -177,7 +184,6 @@ public static class ManagedFileTransfer
         }
         catch (IOException) when (Directory.Exists(source) && !Exists(target))
         {
-            // 別ボリュームなど。全部コピーできてから元を消す。コピーが途中で失敗したら、作りかけを消して元を残す。
             return CopyThenDelete(source, target, hooks);
         }
     }
@@ -194,7 +200,7 @@ public static class ManagedFileTransfer
             throw;
         }
 
-        // コピーは全部済んでいるので、元の削除に失敗しても例外にせず、移動先を済んだ分として返す（データは消さない）。
+        var kind = Directory.Exists(source) ? "フォルダ" : "ファイル";
         try
         {
             if (hooks is not null)
@@ -203,26 +209,39 @@ public static class ManagedFileTransfer
             }
             else
             {
-                Directory.Delete(source, recursive: true);
+                DeleteEntry(source);
             }
 
             return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return $"「{Path.GetFileName(source)}」: コピーは完了しましたが、元のフォルダを削除できませんでした。{ex.Message}";
+            return $"「{Path.GetFileName(source)}」: コピーは完了しましたが、元の{kind}を削除できませんでした。{ex.Message}";
         }
+    }
+
+    private static void DeleteEntry(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            File.Delete(path);
+            return;
+        }
+
+        Directory.Delete(path, recursive: !IsLink(path));
     }
 
     private static void TryDeleteTree(string path)
     {
         try
         {
-            Directory.Delete(path, recursive: true);
+            if (Exists(path))
+            {
+                DeleteEntry(path);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // 作りかけの後始末に失敗しても、元のエラーを優先して返す。
         }
     }
 

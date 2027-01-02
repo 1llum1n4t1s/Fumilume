@@ -1,72 +1,154 @@
 [CmdletBinding()]
-param([string]$WorkRoot, [string]$RecordRoot, [string]$StatePath)
+param(
+    [string]$WorkRoot,
+    [string]$RecordRoot,
+    [string]$StatePath,
+    [ValidateSet('All', 'StartMac', 'PackageWindows', 'Publish')][string]$Stage = 'All',
+    [string]$MacRunId,
+    [string]$HashListSha256
+)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'R2Artifact.Common.ps1')
+. (Join-Path $PSScriptRoot 'ReleaseVerify.Common.ps1')
 $repoRoot = Split-Path -Parent $PSScriptRoot
-# 出力先の安全検査（Assert-ReleasePath）は 配布スクリプト共通の実装を使う。
 . (Join-Path $PSScriptRoot 'ReleasePath.Common.ps1')
 $roots = Resolve-ReleaseRoots $WorkRoot $RecordRoot
 $WorkRoot = $roots.WorkRoot
 $RecordRoot = $roots.RecordRoot
 Set-Location $repoRoot
 $repository = '1llum1n4t1s/Fumilume'
+$baseUrl = 'https://fumilume.kagayoi.com'
+$pollSeconds = 15
+$maximumConsecutiveFailures = 5
+$macTimeout = [TimeSpan]::FromMinutes(120)
 $version = Get-ReleaseVersion
 $releaseTag = "v$version"
+
+function Invoke-WindowsPackaging {
+    & (Join-Path $PSScriptRoot 'release-local.ps1') -SkipUpload -WorkRoot $WorkRoot -RecordRoot $RecordRoot
+}
+
+if ($Stage -eq 'PackageWindows') {
+    Invoke-WindowsPackaging
+    return
+}
+
 $head = (& git rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Git HEADを取得できません。' }
 $dirty = @(& git status --porcelain --untracked-files=all)
 if ($dirty.Count -gt 0) { throw '検証済みソースをcommit/pushしてからリリースしてください。' }
-# リリースタグ以外で起動した Mac run の成果物を、同じ SHA というだけで使わないよう、タグ名 (head_branch) でも絞る。
+
+function Invoke-GhApi {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$RequiredProperty)
+    for ($failures = 1; ; $failures++) {
+        $output = @(& gh api $Path)
+        $reason = "gh api の終了コード $LASTEXITCODE"
+        if ($LASTEXITCODE -eq 0) {
+            try {
+                $response = ($output -join "`n") | ConvertFrom-Json
+                if ($response -and $response.PSObject.Properties[$RequiredProperty]) { return $response }
+                $reason = "応答に $RequiredProperty がありません"
+            } catch { $reason = '応答を JSON として解析できません' }
+        }
+        if ($failures -gt $maximumConsecutiveFailures) { throw "GitHub の状態取得に連続 $failures 回失敗しました: $Path ($reason)" }
+        Write-Warning "GitHub の状態取得を再試行します ($failures/$maximumConsecutiveFailures): $reason"
+        Start-Sleep -Seconds $pollSeconds
+    }
+}
+
+$tagRef = Invoke-GhApi "repos/$repository/git/ref/tags/$releaseTag" 'object'
+if ($tagRef.object.type -ne 'commit' -or $tagRef.object.sha -ne $head) { throw 'リリースタグが軽量タグでない、または検証対象HEADと一致しません。' }
+
 function Get-MacRun {
-    $response = (& gh api "repos/$repository/actions/workflows/macos-release.yml/runs?head_sha=$head&branch=$releaseTag&per_page=100" | ConvertFrom-Json)
-    if ($LASTEXITCODE -ne 0) { throw 'Mac CIの状態を取得できません。' }
+    $response = Invoke-GhApi "repos/$repository/actions/workflows/macos-release.yml/runs?head_sha=$head&branch=$releaseTag&per_page=100" 'workflow_runs'
     return $response.workflow_runs | Sort-Object created_at -Descending | Select-Object -First 1
 }
-# 正本は main の commit に付けた軽量タグ v<版>。Mac run の有無に関わらず毎回、タグが軽量タグ (commit を直接指す) で、
-# HEAD と一致することを確認する (注釈付きタグは object.type が tag になるため拒否される)。
-$tagRef = (& gh api "repos/$repository/git/ref/tags/$releaseTag" | ConvertFrom-Json)
-if ($LASTEXITCODE -ne 0 -or $tagRef.object.type -ne 'commit' -or $tagRef.object.sha -ne $head) { throw 'リリースタグが軽量タグでない、または検証対象HEADと一致しません。' }
-$run = Get-MacRun
-if (-not $run) {
-    & gh workflow run macos-release.yml --repo $repository --ref $releaseTag
-    if ($LASTEXITCODE -ne 0) { throw 'Mac CIの開始に失敗しました。' }
-    # 起動した run が一覧 API に出るまで 5 秒を超えることがあるため、最大約 1 分照会を繰り返す。
-    for ($attempt = 1; $attempt -le 12 -and -not $run; $attempt++) {
-        Start-Sleep -Seconds 5
-        $run = Get-MacRun
-    }
-    if (-not $run) { throw 'Mac CIの実行を特定できません。' }
+
+function Get-MacRunById([string]$Id) { return Invoke-GhApi "repos/$repository/actions/runs/$Id" 'status' }
+
+function Assert-MacRunIdentity($Run) {
+    if ($Run.head_sha -ne $head -or $Run.head_branch -cne $releaseTag) { throw "Mac CIの実行がリリースタグの commit と一致しません: $($Run.html_url)" }
 }
-if ($run.status -ne 'completed') {
-    & gh run watch $run.id --repo $repository --compact --exit-status
-    if ($LASTEXITCODE -ne 0) { throw "Mac CIが成功しませんでした: $($run.html_url)" }
-    # watch の完了直後は REST の応答に完了状態がまだ反映されていないことがあるため、反映されるまで最大約 1 分待つ。
-    for ($attempt = 1; $attempt -le 12; $attempt++) {
-        $run = (& gh api "repos/$repository/actions/runs/$($run.id)" | ConvertFrom-Json)
-        if ($LASTEXITCODE -ne 0) { throw 'Mac CIの取得失敗。' }
-        if ($run.status -eq 'completed' -and $run.conclusion) { break }
-        Write-Host "Mac CIの完了状態の反映待ち ($attempt/12): status=$($run.status)"
-        Start-Sleep -Seconds 5
+
+function Assert-MacRunNotFailed($Run) {
+    if ($Run.status -eq 'completed' -and $Run.conclusion -and $Run.conclusion -ne 'success') {
+        throw "Mac CIが成功していません ($($Run.conclusion))。Mac の run を 'gh run rerun $($Run.id)' で成功させてから再実行してください: $($Run.html_url)"
     }
 }
-if ($run.conclusion -ne 'success' -or $run.head_sha -ne $head) { throw "Mac署名・公証・E2E検証が未完了: $($run.html_url)" }
+
+function Start-MacRun {
+    $run = Get-MacRun
+    if (-not $run) {
+        & gh workflow run macos-release.yml --repo $repository --ref $releaseTag | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'Mac CIの開始に失敗しました。' }
+        for ($attempt = 1; $attempt -le 12 -and -not $run; $attempt++) {
+            Start-Sleep -Seconds $pollSeconds
+            $run = Get-MacRun
+        }
+        if (-not $run) { throw 'Mac CIの実行を特定できません。' }
+    }
+    Assert-MacRunNotFailed $run
+    return $run
+}
+
+function Wait-MacRun([string]$Id) {
+    $deadline = [DateTime]::UtcNow + $macTimeout
+    while ($true) {
+        $run = Get-MacRunById $Id
+        Assert-MacRunIdentity $run
+        if ($run.status -eq 'completed' -and $run.conclusion) {
+            Assert-MacRunNotFailed $run
+            return $run
+        }
+        if ([DateTime]::UtcNow -ge $deadline) { throw "Mac CIが $($macTimeout.TotalMinutes) 分で完了しません: $($run.html_url)" }
+        Write-Host "Mac CIの完了待ち: status=$($run.status)"
+        Start-Sleep -Seconds $pollSeconds
+    }
+}
+
+if ($Stage -eq 'StartMac') {
+    return [string](Start-MacRun).id
+}
+
+if (-not $MacRunId) { $MacRunId = [string](Start-MacRun).id }
+if (-not $StatePath) { $StatePath = Join-Path $RecordRoot "release-$head.json" }
+$StatePath = Assert-ReleasePath $StatePath $RecordRoot
+$state = @{head=$head;runId=$MacRunId;workRoot=$WorkRoot;windowsPackaged=$false;windowsPublished=$false;macPublished=$false}
+if (Test-Path -LiteralPath $StatePath) {
+    $saved = Get-Content $StatePath -Raw | ConvertFrom-Json
+    if ($saved.head -ne $head -or [string]$saved.runId -ne $MacRunId -or $saved.workRoot -ne $WorkRoot) { throw '再開記録とCI入力・作業先が一致しません。' }
+    foreach ($name in @('windowsPackaged', 'windowsPublished', 'macPublished')) {
+        if ($saved.PSObject.Properties[$name]) { $state[$name] = $saved.$name }
+    }
+}
+
+function Save-ReleaseState {
+    New-Item -ItemType Directory -Path (Split-Path -Parent $StatePath) -Force | Out-Null
+    $state | ConvertTo-Json | Set-Content -LiteralPath $StatePath -Encoding utf8
+}
+
+$windowsPackages = Assert-ReleasePath (Join-Path $WorkRoot 'packages\windows') $WorkRoot
+$windowsHashList = Assert-ReleasePath (Join-Path $WorkRoot 'packages\windows.sha256') $WorkRoot
+if ($Stage -eq 'All' -and -not $state.windowsPackaged -and -not $state.windowsPublished) {
+    & (Join-Path $PSScriptRoot 'release-local.ps1') -PreflightOnly -WorkRoot $WorkRoot -RecordRoot $RecordRoot
+    Invoke-WindowsPackaging
+    $state.windowsPackaged = $true
+    Save-ReleaseState
+}
+if (-not $state.windowsPublished) {
+    if ($HashListSha256 -and (Get-FileHash -LiteralPath $windowsHashList -Algorithm SHA256).Hash -ne $HashListSha256) {
+        throw 'Windows配布物のハッシュ一覧が package ジョブの出力と一致しません。'
+    }
+    Assert-ReleaseHashList -ListPath $windowsHashList -Directory $windowsPackages
+}
+
+$run = Wait-MacRun $MacRunId
 $attemptId = [Guid]::NewGuid().ToString('N')
 $download = Join-Path $WorkRoot "packages\mac-ci-$($run.id)-$attemptId"
 $evidence = Join-Path $WorkRoot "verification\mac-ci-$($run.id)-$attemptId"
 $download = Assert-ReleasePath $download $WorkRoot
 $evidence = Assert-ReleasePath $evidence $WorkRoot
-if (-not $StatePath) { $StatePath = Join-Path $RecordRoot "release-$head.json" }
-$StatePath = Assert-ReleasePath $StatePath $RecordRoot
-New-Item -ItemType Directory -Path (Split-Path -Parent $StatePath) -Force | Out-Null
-$state = @{head=$head;runId=$run.id;workRoot=$WorkRoot;windowsPublished=$false;macPublished=$false}
-if (Test-Path -LiteralPath $statePath) {
-    $saved = Get-Content $statePath -Raw | ConvertFrom-Json
-    if ($saved.head -ne $head -or $saved.runId -ne $run.id -or $saved.workRoot -ne $WorkRoot) { throw '再開記録とCI入力・作業先が一致しません。' }
-    $state.windowsPublished = $saved.windowsPublished
-    $state.macPublished = $saved.macPublished
-}
-# 成功した単一 Mac job の commit/run/attempt を固定し、新しい専用ディレクトリへ取得する。
 $artifactToken = $env:CLOUDFLARE_API_TOKEN
 if (-not $artifactToken) { $artifactToken = (Get-Content 'D:\Dev\Secret\secrets.json' -Raw | ConvertFrom-Json).cloudflare.api_token }
 $artifactIdentity = @{
@@ -86,18 +168,18 @@ try {
 } finally { $artifactToken = $null; $artifactIdentity = $null }
 $checksum = @(Get-ChildItem -LiteralPath $evidence -Recurse -Filter SHA256SUMS)
 if ($checksum.Count -ne 1) { throw 'Mac CIのハッシュ記録を特定できません。' }
-foreach ($line in Get-Content $checksum[0].FullName) {
-    if ($line -notmatch '^([a-fA-F0-9]{64})\s+\./([^/\\]+)$') { throw '不正なCIハッシュ記録。' }
-    if ((Get-FileHash (Join-Path $download $Matches[2]) -Algorithm SHA256).Hash -ne $Matches[1]) { throw 'CI成果物のSHA256不一致。' }
-}
+Assert-ReleaseHashList -ListPath $checksum[0].FullName -Directory $download
+Assert-MacArtifacts -Directory $download -Version $version
+
+Assert-PublishedFeedNotNewer -BaseUrl $baseUrl -Version $version -Channels @('win', 'win-arm64', 'osx-arm64')
 if (-not $state.windowsPublished) {
-    & (Join-Path $PSScriptRoot 'release-local.ps1') -WorkRoot $WorkRoot -RecordRoot $RecordRoot
+    & (Join-Path $PSScriptRoot 'release-local.ps1') -PublishExisting -WorkRoot $WorkRoot -RecordRoot $RecordRoot
     $state.windowsPublished = $true
-    $state | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding utf8
+    Save-ReleaseState
 }
 if (-not $state.macPublished) {
     & (Join-Path $PSScriptRoot 'publish-macos.ps1') -ArtifactsPath $download -WorkRoot $WorkRoot -RecordRoot $RecordRoot
     $state.macPublished = $true
-    $state | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding utf8
+    Save-ReleaseState
 }
 Write-Host "Windows / Apple Silicon Mac リリース完了: source=$head, Mac CI=$($run.html_url)"

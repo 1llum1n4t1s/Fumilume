@@ -2,15 +2,10 @@ using System.Text;
 
 namespace Fumilume.Services;
 
-/// <summary>VS Code の <c>editor.fontFamily</c> と同じカンマ区切りの指定を解釈する。</summary>
 public static class EditorFontFamily
 {
     private static readonly string[] FallbackFamilies = ["Cascadia Mono", "Consolas", "monospace"];
 
-    /// <summary>
-    /// 単一引用符・二重引用符で囲んだ名前を受け取り、Avalonia のフォールバック一覧へ変換する。
-    /// 入力途中の引用符や空欄があっても例外にせず、最後は等幅フォントへ落とす。
-    /// </summary>
     public static string ToAvalonia(string? value)
     {
         var families = Parse(value);
@@ -19,7 +14,6 @@ public static class EditorFontFamily
             families[index] = AppFontFamilies.ResolveEditorFont(families[index]);
         }
 
-        // generic family まで明示されている場合は、VS Code 側で指定した順序をそのまま尊重する。
         if (families.Contains("monospace", StringComparer.OrdinalIgnoreCase))
         {
             return string.Join(", ", families);

@@ -4,10 +4,6 @@ using System.Text;
 
 namespace Fumilume.Services;
 
-/// <summary>
-/// 同じユーザーの Fumilume を 1 プロセスにまとめ、後続起動の引数を最初のプロセスへ渡す。
-/// セッションの一覧と未保存バッファを複数プロセスが別々の時点から上書きしないための境界でもある。
-/// </summary>
 internal sealed class SingleInstanceCoordinator : IDisposable
 {
     private readonly FileStream? _lease;
@@ -18,21 +14,80 @@ internal sealed class SingleInstanceCoordinator : IDisposable
     private Action<IReadOnlyList<string>>? _argumentsHandler;
     private bool _disposed;
 
-    private SingleInstanceCoordinator(FileStream? lease, string pipeName)
+    private static readonly TimeSpan ListenRetryDelay = TimeSpan.FromMilliseconds(200);
+
+    private readonly Func<string, NamedPipeServerStream> _createServer;
+
+    private SingleInstanceCoordinator(
+        FileStream? lease, string pipeName, Func<string, NamedPipeServerStream> createServer)
     {
         _lease = lease;
         _pipeName = pipeName;
-        if (IsPrimary)
+        _createServer = createServer;
+        ResumeAccepting();
+    }
+
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(2);
+
+    private CancellationTokenSource? _accepting;
+
+    internal async Task StopAcceptingAsync()
+    {
+        if (_disposed)
         {
-            _ = ListenAsync();
+            return;
         }
+
+        _accepting?.Cancel();
+        await Listening.WaitAsync(StopTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    }
+
+    internal void StopAccepting()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _accepting?.Cancel();
+        Task.WaitAny([Listening], StopTimeout);
+    }
+
+    internal void ResumeAccepting()
+    {
+        if (!IsPrimary || _disposed || _accepting is { IsCancellationRequested: false })
+        {
+            return;
+        }
+
+        _accepting?.Dispose();
+        _accepting = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
+        var accepting = _accepting.Token;
+        var stopping = _stopping.Token;
+        var previous = Listening;
+        Listening = Task.Run(async () =>
+        {
+            await previous.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await ListenAsync(accepting, stopping);
+        });
     }
 
     public bool IsPrimary => _lease is not null;
 
+    internal Task Listening { get; private set; } = Task.CompletedTask;
+
+    internal Func<NamedPipeClientStream, int, CancellationToken, Task> Connect { get; set; }
+        = static (pipe, timeout, token) => pipe.ConnectAsync(timeout, token);
+
     public static SingleInstanceCoordinator Create(
         string instanceName = "Fumilume",
         string? lockDirectory = null)
+        => Create(instanceName, lockDirectory, CreateServer);
+
+    internal static SingleInstanceCoordinator Create(
+        string instanceName,
+        string? lockDirectory,
+        Func<string, NamedPipeServerStream> createServer)
     {
         var directory = Path.GetFullPath(lockDirectory ?? AppStoragePaths.Directory);
         Directory.CreateDirectory(directory);
@@ -41,7 +96,6 @@ internal sealed class SingleInstanceCoordinator : IDisposable
         FileStream? lease;
         try
         {
-            // Unix の DeleteOnClose はロック用パスを先に消し、後続起動が別ファイルを作れる。
             lease = new FileStream(
                 lockPath,
                 FileMode.OpenOrCreate,
@@ -56,10 +110,17 @@ internal sealed class SingleInstanceCoordinator : IDisposable
         }
 
         var identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(lockPath)))[..24];
-        return new SingleInstanceCoordinator(lease, $"Kagayoi.Fumilume.{identity}");
+        return new SingleInstanceCoordinator(lease, $"Kagayoi.Fumilume.{identity}", createServer);
     }
 
-    /// <summary>後続プロセスから届いた引数の受け手を登録する。UI 準備前に届いた分も順に渡す。</summary>
+    private static NamedPipeServerStream CreateServer(string pipeName)
+        => new(
+            pipeName,
+            PipeDirection.In,
+            maxNumberOfServerInstances: 1,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
     public void SetArgumentsHandler(Action<IReadOnlyList<string>> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
@@ -78,7 +139,6 @@ internal sealed class SingleInstanceCoordinator : IDisposable
         }
     }
 
-    /// <summary>後続プロセスの起動引数を最初のプロセスへ転送する。</summary>
     public async Task<bool> ForwardArgumentsAsync(
         IEnumerable<string> arguments,
         CancellationToken cancellationToken = default,
@@ -96,7 +156,7 @@ internal sealed class SingleInstanceCoordinator : IDisposable
                 _pipeName,
                 PipeDirection.Out,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            await pipe.ConnectAsync(connectionTimeoutMilliseconds, cancellationToken);
+            await Connect(pipe, connectionTimeoutMilliseconds, cancellationToken);
 
             await using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true);
             foreach (var argument in arguments)
@@ -108,38 +168,42 @@ internal sealed class SingleInstanceCoordinator : IDisposable
             await writer.FlushAsync(cancellationToken);
             return true;
         }
-        catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException
+                                       or OperationCanceledException)
         {
             AppLogger.For<SingleInstanceCoordinator>().Warn("起動引数を既存の Fumilume へ転送できませんでした。", ex);
             return false;
         }
     }
 
-    private async Task ListenAsync()
+    private async Task ListenAsync(CancellationToken accepting, CancellationToken stopping)
     {
-        while (!_stopping.IsCancellationRequested)
+        var failing = false;
+        while (!accepting.IsCancellationRequested)
         {
             try
             {
-                await using var pipe = new NamedPipeServerStream(
-                    _pipeName,
-                    PipeDirection.In,
-                    maxNumberOfServerInstances: 1,
-                    PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-                await pipe.WaitForConnectionAsync(_stopping.Token);
+                await using var pipe = _createServer(_pipeName);
+                await pipe.WaitForConnectionAsync(accepting);
 
                 using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
-                var encoded = await reader.ReadToEndAsync(_stopping.Token);
+                var encoded = await reader.ReadToEndAsync(stopping);
                 DispatchArguments(DecodeArguments(encoded));
+                failing = false;
             }
-            catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+            catch (OperationCanceledException) when (accepting.IsCancellationRequested)
             {
                 return;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
             {
-                AppLogger.For<SingleInstanceCoordinator>().Warn("後続起動の引数を受信できませんでした。", ex);
+                if (!failing)
+                {
+                    AppLogger.For<SingleInstanceCoordinator>().Warn("後続起動の引数を受信できませんでした。", ex);
+                }
+
+                failing = true;
+                await Task.Delay(ListenRetryDelay, accepting).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
         }
     }

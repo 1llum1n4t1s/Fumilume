@@ -8,10 +8,6 @@ using static Fumilume.Tests.MainWindowE2ETestHelper;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 保存したマクロが実ウィンドウのパレットに表示され再生できること。壊れた保存の読み込みは
-/// <see cref="MacroStoreTests"/>・<see cref="MacroPaletteTests"/> へ移した。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class GogoMacroE2ETests(HeadlessAppFixture fixture)
 {
@@ -47,7 +43,8 @@ public sealed class GogoMacroE2ETests(HeadlessAppFixture fixture)
             OpenPalette(window, vm);
             vm.CommandPaletteQuery = "保存00";
             Dispatcher.UIThread.RunJobs();
-            vm.SelectedPaletteCommand = Assert.Single(vm.CommandPaletteResults);
+            Assert.Equal(2, vm.CommandPaletteResults.Count);
+            vm.SelectedPaletteCommand = vm.CommandPaletteResults[0];
             Pump(vm.RunSelectedPaletteCommandCommand.ExecuteAsync(null));
             Assert.Equal("復元", vm.Documents.Single().Text);
             vm.Documents.Single().EditorDocument.UndoStack.Undo();

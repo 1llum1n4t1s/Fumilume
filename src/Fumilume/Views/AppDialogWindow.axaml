@@ -12,8 +12,6 @@
         WindowDecorations="BorderOnly"
         Background="Transparent"
         UseLayoutRounding="True">
-    <!-- 体裁はメインウィンドウと同じ Styles/CommonStyles.axaml を共有する。
-         アクリルの可否は設定に追従させるためコードビハインドで決める。 -->
     <Panel>
         <Border x:Name="FallbackLayer" Background="{DynamicResource FallbackWindowBg}" />
         <ExperimentalAcrylicBorder x:Name="AcrylicLayer" IsHitTestVisible="False">
@@ -25,7 +23,6 @@
         <Border x:Name="AcrylicScrim" Background="{DynamicResource AcrylicScrimBrush}" IsHitTestVisible="False" />
 
         <Grid RowDefinitions="32,*">
-            <!-- Background="Transparent" が無いと Grid がヒットテストされず、掴んで動かせない。 -->
             <Grid x:Name="TitleBar" Grid.Row="0" ColumnDefinitions="*,Auto"
                   Background="Transparent"
                   PointerPressed="TitleBar_PointerPressed">
@@ -45,7 +42,6 @@
                 </Button>
             </Grid>
 
-            <!-- 角丸の切り抜きはコードビハインドの Clip で行う（ClipToBounds は矩形で角丸に追従しない）。 -->
             <Border x:Name="DialogSurface"
                     Grid.Row="1"
                     Margin="6,0,6,6"

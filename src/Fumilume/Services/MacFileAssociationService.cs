@@ -1,6 +1,5 @@
 namespace Fumilume.Services;
 
-/// <summary>macOS の関連付けはアプリバンドルの Info.plist で宣言する。</summary>
 public static class FileAssociationService
 {
     public static IReadOnlyList<SupportedFileType> SupportedTypes => SupportedFileTypes.All;

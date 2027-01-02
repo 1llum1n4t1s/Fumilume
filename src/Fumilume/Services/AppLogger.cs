@@ -3,7 +3,6 @@ using System.Diagnostics;
 
 namespace Fumilume.Services;
 
-/// <summary>アプリ全体のログ設定と終了処理を 1 箇所で管理する。</summary>
 public static class AppLogger
 {
     private static int _initialized;
@@ -47,8 +46,6 @@ public static class AppLogger
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            // ログ先だけが書き込み不可でもエディタは起動させる。構成済みの無出力 factory なら
-            // GetLogger 時の「未構成」警告も出ず、呼び出し側の分岐を増やさずに済む。
             Debug.WriteLine($"Fumilume のログを初期化できませんでした: {ex}");
             LogManager.Configure(builder => builder.SetMinimumLevel("None"));
         }

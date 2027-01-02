@@ -8,7 +8,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Views;
 
-/// <summary>1 ページ分の画像と同じ表示寸法で、PDF の文字位置を選択範囲へ対応させる。</summary>
 public sealed class PdfTextSelectionLayer : Control
 {
     public static readonly StyledProperty<PdfPageViewModel?> PageProperty =
@@ -83,7 +82,6 @@ public sealed class PdfTextSelectionLayer : Control
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        // ビジュアルツリーから外れた（ページが表示範囲を離れた）ときは捕捉を手放す。
         ReleasePointer();
         Unsubscribe();
         base.OnDetachedFromVisualTree(e);
@@ -97,11 +95,8 @@ public sealed class PdfTextSelectionLayer : Control
 
     private void OnPagePropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
-        // 捕捉を手放すのは、このページの文字情報が差し替わったときだけ。
-        // 隣のページの描画や画像の更新で、ドラッグを途切れさせない。
         if (args.PropertyName != nameof(PdfPageViewModel.TextPage)) return;
         ReleasePointer();
-        // リンクの位置が変わりうるので、次のポインター移動まで古いカーソルを残さない。
         Cursor = IbeamCursor;
         InvalidateVisual();
     }
@@ -157,7 +152,6 @@ public sealed class PdfTextSelectionLayer : Control
         return closest;
     }
 
-    /// <summary>表示位置にあるリンクを返す。重なったときは後ろのものを優先する。</summary>
     private PdfLink? HitLink(Point displayPoint)
     {
         if (_page?.TextPage is not { Links.Count: > 0 } page
@@ -189,13 +183,11 @@ public sealed class PdfTextSelectionLayer : Control
         {
             if (_pressedLink is not null)
             {
-                // 文字のない位置のリンク。離したときにたどれるよう捕捉する（選択の解除は離したときに行う）。
                 _capturedPointer = e.Pointer;
                 e.Pointer.Capture(this);
                 e.Handled = true;
                 return;
             }
-            // 文字以外をクリックしたら、どのページの選択も解除する。
             document.ClearSelection();
             return;
         }
@@ -203,7 +195,6 @@ public sealed class PdfTextSelectionLayer : Control
             && document.SelectionPageIndex == page.Index)
             _anchor = document.SelectionStart;
         document.SelectText(page.Index, _anchor, HitCharacter(e.GetPosition(this), nearest: true));
-        // リンク上から始めた文字ドラッグ中は、手のカーソルを残さない。
         Cursor = IbeamCursor;
         _capturedPointer = e.Pointer;
         e.Pointer.Capture(this);
@@ -238,7 +229,6 @@ public sealed class PdfTextSelectionLayer : Control
         }
         var index = HitCharacter(position, nearest: true);
         if (_anchor >= 0 && index >= 0 && _page is { } page) page.Owner.SelectText(page.Index, _anchor, index);
-        // 文字のないリンク部分で押して動かして離したときも、文字以外の位置で押したときと同じく選択を解除する。
         else if (_pressedLink is not null && _anchor < 0) _page?.Owner.ClearSelection();
         ReleasePointer();
         UpdateHoverCursor(position);

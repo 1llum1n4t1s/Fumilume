@@ -1,14 +1,14 @@
+using System.Reflection;
+using Avalonia.Threading;
 using Fumilume.Services;
 using Fumilume.ViewModels;
+using Fumilume.Views;
+using static Fumilume.Tests.MainWindowE2ETestHelper;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 保存したマクロとコマンドパレットの接続。壊れた保存でもパレットと編集が使えること。
-/// 保存の読み込み規則は <see cref="MacroStoreTests"/>、実ウィンドウでの表示は
-/// <see cref="GogoMacroE2ETests"/> が見るので、ここでは画面なしの見え方と再生だけを確かめる。
-/// </summary>
-public sealed class MacroPaletteTests
+[Collection(HeadlessAppCollection.Name)]
+public sealed class MacroPaletteTests(HeadlessAppFixture fixture)
 {
     private static MainWindowViewModel CreateViewModel()
         => new(
@@ -16,7 +16,6 @@ public sealed class MacroPaletteTests
             new StubDialogService(),
             new AppSettings { CheckUpdatesOnStartup = false, RestoreSession = false });
 
-    /// <summary>読み込めない保存があっても、パレットは開いて閉じられ、組み込みのコマンドで編集できる。</summary>
     [Theory]
     [InlineData("null")]
     [InlineData("{\"Macros\":null}")]
@@ -54,7 +53,7 @@ public sealed class MacroPaletteTests
     }
 
     [Fact]
-    public async Task AValidLibraryIsFilteredByNameRunsAndUndoesAsOneEdit()
+    public void AValidLibraryIsFilteredByNameRunsAndUndoesAsOneEdit() => fixture.Run(() =>
     {
         using var storage = new TemporaryStorage();
         Assert.True(MacroStore.Save(new MacroLibrary
@@ -65,19 +64,37 @@ public sealed class MacroPaletteTests
                 new KeyboardMacro { Name = "保存01", Steps = [new MacroStep { Kind = MacroStepKind.InsertText, Text = "別" }] },
             ],
         }));
-        var viewModel = CreateViewModel();
+        var window = new MainWindow(new AppSettings { CheckUpdatesOnStartup = false, RestoreSession = false });
+        var viewModel = (MainWindowViewModel)window.DataContext!;
+        typeof(MainWindowViewModel).GetField("_dialogs", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(viewModel, new StubDialogService());
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
         var document = viewModel.Documents.Single();
         viewModel.OpenCommandPaletteCommand.Execute(null);
 
         viewModel.CommandPaletteQuery = "保存00";
-        viewModel.SelectedPaletteCommand = Assert.Single(viewModel.CommandPaletteResults);
-        await viewModel.RunSelectedPaletteCommandCommand.ExecuteAsync(null);
+        Assert.Equal(
+            ["保存00（1 手）", "保存したマクロを削除: 保存00"],
+            viewModel.CommandPaletteResults.Select(entry => entry.Title));
+        viewModel.SelectedPaletteCommand = viewModel.CommandPaletteResults[0];
+        Pump(viewModel.RunSelectedPaletteCommandCommand.ExecuteAsync(null));
         var played = document.Text;
         document.EditorDocument.UndoStack.Undo();
 
         Assert.Equal("復元", played);
         Assert.Equal(string.Empty, document.Text);
-    }
+
+        viewModel.OpenCommandPaletteCommand.Execute(null);
+        viewModel.CommandPaletteQuery = "削除: 保存00";
+        viewModel.SelectedPaletteCommand = Assert.Single(viewModel.CommandPaletteResults);
+        Pump(viewModel.RunSelectedPaletteCommandCommand.ExecuteAsync(null));
+
+        Assert.Equal(["保存01"], viewModel.SavedMacros.Select(macro => macro.Name));
+        Assert.Equal(["保存01"], MacroStore.Load().Macros.Select(macro => macro.Name));
+        document.MarkSaved(Path.Combine(storage.Path, "closed.txt"));
+        window.Close();
+    });
 
     private sealed class StubDialogService : IEditorDialogService
     {

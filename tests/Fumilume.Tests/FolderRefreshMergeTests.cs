@@ -5,18 +5,11 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// フォルダー更新（MainWindowViewModel.RefreshFolderCommand、中身は MergeNodes）。
-/// 列挙結果に合わせて同じノードを残したまま差分だけ反映するので、ウィンドウ無しで多数のファイルを使って確かめる。
-/// TreeView が選択を保つかどうか（画面側）は ReviewExplorerSettingsE2ETests が持つ。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class FolderRefreshMergeTests(HeadlessAppFixture fixture)
 {
-    /// <summary>大きなフォルダーで差分が通知を出さないことを確かめるテストだけが使う件数。</summary>
     private const int LargeFolder = 512;
 
-    /// <summary>ノードの出入りだけを見るテストの件数。ファイルの作成と列挙の費用を抑える。</summary>
     private const int SmallFolder = 32;
 
     private sealed class Opened(MainWindowViewModel viewModel, string folder) : IDisposable

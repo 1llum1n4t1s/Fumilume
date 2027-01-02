@@ -5,12 +5,6 @@ using Fumilume.Services;
 
 namespace Fumilume.ViewModels;
 
-/// <summary>
-/// フォルダ横断検索の結果タブ（秀丸の grep 結果に当たる）。
-///
-/// 文書と同じ横タブ列へ並べるのは、結果を「一時的なウィンドウ」ではなく
-/// 開いている作業のひとつとして残すため。行を選べば該当ファイルの該当行へ飛べる。
-/// </summary>
 public sealed partial class GrepResultTabViewModel : WorkspaceTabViewModel, IDisposable
 {
     private readonly IGrepService _grep;
@@ -54,10 +48,8 @@ public sealed partial class GrepResultTabViewModel : WorkspaceTabViewModel, IDis
     [NotifyPropertyChangedFor(nameof(HasNoMatches))]
     private bool _hasCompleted;
 
-    /// <summary>検索が終わって 1 件も無かったか（「見つかりません」を出すかどうか）。</summary>
     public bool HasNoMatches => HasCompleted && !IsSearching && Matches.Count == 0;
 
-    /// <summary>検索を実行する。すでに走っているときは何もしない。</summary>
     public async Task RunAsync()
     {
         if (IsSearching || _disposed)
@@ -78,7 +70,6 @@ public sealed partial class GrepResultTabViewModel : WorkspaceTabViewModel, IDis
 
         try
         {
-            // ファイルの読み込みと照合は UI スレッドから外す（件数が多いと目に見えて固まる）。
             var result = await Task.Run(() => _grep.SearchAsync(Query, token), token);
             token.ThrowIfCancellationRequested();
             if (_disposed) return;
@@ -127,12 +118,28 @@ public sealed partial class GrepResultTabViewModel : WorkspaceTabViewModel, IDis
             status += $" ／ 読めない {result.SkippedFiles:N0} ファイルは除外";
         }
 
+        if (result.Notice is { } notice)
+        {
+            status += $" ／ {notice}";
+        }
+
         return status;
+    }
+
+    public GrepMatchItem? ListSelection
+    {
+        get => SelectedMatch;
+        set
+        {
+            if (value is not null)
+            {
+                SelectedMatch = value;
+            }
+        }
     }
 
     private bool CanOpenSelected() => SelectedMatch is not null;
 
-    /// <summary>選んだ行のファイルを開いて、その行へ飛ぶ。</summary>
     [RelayCommand(CanExecute = nameof(CanOpenSelected))]
     private Task OpenSelectedAsync()
         => SelectedMatch is { } item ? _openMatchAsync(item.Match) : Task.CompletedTask;
@@ -148,7 +155,10 @@ public sealed partial class GrepResultTabViewModel : WorkspaceTabViewModel, IDis
     private Task SearchAgainAsync() => RunAsync();
 
     partial void OnSelectedMatchChanged(GrepMatchItem? value)
-        => OpenSelectedCommand.NotifyCanExecuteChanged();
+    {
+        OnPropertyChanged(nameof(ListSelection));
+        OpenSelectedCommand.NotifyCanExecuteChanged();
+    }
 
     private void NotifyCommandStates()
     {
@@ -171,15 +181,12 @@ public sealed partial class GrepResultTabViewModel : WorkspaceTabViewModel, IDis
     }
 }
 
-/// <summary>結果一覧の 1 行。表示に使う形へ整えるだけで、元の一致情報はそのまま持つ。</summary>
 public sealed class GrepMatchItem(GrepMatch match)
 {
     public GrepMatch Match { get; } = match;
 
-    /// <summary>「ファイル名 (行番号)」。</summary>
     public string Location => $"{Path.GetFileName(Match.FilePath)} ({Match.LineNumber:N0})";
 
-    /// <summary>行の中身。字下げは詰めて、1 行の見出しとして読めるようにする。</summary>
     public string Preview => Match.LineText.Trim();
 
     public string Tooltip => $"{Match.FilePath}\n{Match.LineNumber:N0} 行 {Match.Column:N0} 桁";

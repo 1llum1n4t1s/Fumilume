@@ -4,20 +4,10 @@ using Avalonia.Controls.Primitives;
 
 namespace Fumilume.Views;
 
-/// <summary>
-/// 設定画面の検索。カード（<c>HeaderedContentControl.settingscard</c>）を単位に、
-/// 見出し・項目名・補足文をまとめた文字列で照合する。
-///
-/// 走査に視覚ツリーを使わないのは、<see cref="TabControl"/> が選んでいないタブの中身を
-/// 組み立てないため。XAML の読み込み時点で <c>Content</c> と <c>Children</c> は埋まっているので、
-/// そこだけを辿れば選んでいないタブの中身も検索できる。
-/// </summary>
 internal static class SettingsSearch
 {
-    /// <summary>カードに付けておく目印。これが付いた入れ物だけが検索と絞り込みの単位になる。</summary>
     internal const string CardClass = "settingscard";
 
-    /// <summary>この枝に含まれるカードを、XAML に並んでいる順で拾う。</summary>
     public static List<Control> FindCards(object? root)
     {
         var cards = new List<Control>();
@@ -25,7 +15,6 @@ internal static class SettingsSearch
         return cards;
     }
 
-    /// <summary>この枝に出てくる文字をすべて連ねる。照合はこの 1 本の文字列に対して行う。</summary>
     public static string CollectText(object? node)
     {
         var builder = new StringBuilder();
@@ -70,7 +59,6 @@ internal static class SettingsSearch
         }
     }
 
-    /// <summary>XAML が組み立てた時点で埋まっている子。テンプレートの適用には依存しない。</summary>
     private static IEnumerable<object?> Children(object? node)
     {
         switch (node)

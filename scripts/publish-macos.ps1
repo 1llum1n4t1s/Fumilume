@@ -3,8 +3,8 @@ param([Parameter(Mandatory)][string]$ArtifactsPath, [string]$WorkRoot, [string]$
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'R2Distribution.Common.ps1')
-# 出力先の安全検査（Assert-ReleasePath）は 配布スクリプト共通の実装を使う。
 . (Join-Path $PSScriptRoot 'ReleasePath.Common.ps1')
+. (Join-Path $PSScriptRoot 'ReleaseVerify.Common.ps1')
 $roots = Resolve-ReleaseRoots $WorkRoot $RecordRoot
 $WorkRoot = $roots.WorkRoot
 $RecordRoot = $roots.RecordRoot
@@ -12,25 +12,11 @@ $artifacts = Assert-ReleasePath ((Resolve-Path -LiteralPath $ArtifactsPath).Path
 $version = Get-ReleaseVersion
 $baseUrl = 'https://fumilume.kagayoi.com'
 $bucket = 'fumilume-updates'
-$manifestName = 'releases.osx-arm64.json'
-$manifest = Get-Content (Join-Path $artifacts $manifestName) -Raw | ConvertFrom-Json
-$asset = @($manifest.Assets | Where-Object { $_.Type -eq 'Full' -and $_.Version -eq $version })
-if ($asset.Count -ne 1 -or $manifest.Assets.Count -ne 1) { throw 'Mac更新フィードの版と成果物が一致しません。' }
+Assert-MacArtifacts -Directory $artifacts -Version $version
 $files = @(Get-ChildItem -LiteralPath $artifacts -File)
-foreach ($file in $files) {
-    if ($file.Name -notmatch '^(Fumilume-.+-osx-arm64-full\.nupkg|Fumilume-osx-arm64-(Setup\.pkg|Portable\.zip)|(?:releases|assets)\.osx-arm64\.json|RELEASES-osx-arm64)$') {
-        throw "未許可のMac成果物: $($file.Name)"
-    }
-}
-foreach ($required in @($manifestName,$asset[0].FileName,'Fumilume-osx-arm64-Setup.pkg','Fumilume-osx-arm64-Portable.zip')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $artifacts $required))) { throw "Mac成果物なし: $required" }
-}
-$package = Get-Item -LiteralPath (Join-Path $artifacts $asset[0].FileName)
-if ($package.Length -ne $asset[0].Size -or (Get-FileHash $package.FullName -Algorithm SHA256).Hash -ne $asset[0].SHA256) { throw 'Mac更新パッケージのハッシュが不一致です。' }
 $previousToken = $env:CLOUDFLARE_API_TOKEN
 $previousAccount = $env:CLOUDFLARE_ACCOUNT_ID
 try {
-    # CI (release.yml) では Environment "release" の Secret が環境変数で渡る。ローカルは secrets.json から必要なキーだけ読む。
     if (-not $env:CLOUDFLARE_API_TOKEN) {
         $env:CLOUDFLARE_API_TOKEN = (Get-Content 'D:\Dev\Secret\secrets.json' -Raw | ConvertFrom-Json).cloudflare.api_token
     }
@@ -41,6 +27,7 @@ try {
     if (-not $zone.success -or @($zone.result).Count -ne 1) { throw '公開先のゾーンを一意に確認できません。' }
     $ordered = @($files | Where-Object { $_.Name -notmatch '^(?:releases\..*\.json|assets\..*\.json|RELEASES(?:-.*)?)$' }) +
         @($files | Where-Object { $_.Name -match '^(?:releases\..*\.json|assets\..*\.json|RELEASES(?:-.*)?)$' })
+    Assert-PublishedFeedNotNewer -BaseUrl $baseUrl -Version $version -Channels @('osx-arm64')
     foreach ($file in $ordered) {
         $immutable = $file.Name -match '(?:\.nupkg$|[-_.]\d+\.\d+\.\d+(?:[-_.]|$))'
         $cacheControl = if ($immutable) { 'public, max-age=31536000, immutable' } else { 'no-cache, must-revalidate' }

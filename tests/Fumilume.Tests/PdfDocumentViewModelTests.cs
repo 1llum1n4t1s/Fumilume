@@ -14,7 +14,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
     [Fact]
     public async Task WindowsRendererLoadsAndRendersARealOnePagePdf()
     {
-        // Bitmap のデコードサービスは Avalonia 初期化後に解決される。
         fixture.Run(() => { });
         var path = Path.Combine(Path.GetTempPath(), $"fumilume-pdf-{Guid.NewGuid():N}.pdf");
         try
@@ -31,7 +30,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
             Assert.Throws<ArgumentOutOfRangeException>(() => renderer.GetPageSize(-1));
             Assert.Throws<ArgumentOutOfRangeException>(() => renderer.GetPageSize(1));
             using var small = await renderer.RenderAsync(0, 0.1, TestContext.Current.CancellationToken);
-            // Headless の Bitmap は固定サイズの代替画像なので、描画成功を確認する。
             Assert.True(small.PixelSize.Width > 0);
         }
         finally
@@ -42,7 +40,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
 
     private const string Path1 = @"C:\tmp\guide.pdf";
 
-    /// <summary>View が要求どおりに位置を適用した状態を作る（ViewModel 単体のテストには View がない）。</summary>
     internal static void ApplyPendingScroll(PdfDocumentViewModel pdf)
     {
         if (pdf.ScrollRequest is { } request)
@@ -51,7 +48,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
         }
     }
 
-    /// <summary>利用者がスクロールした状態を作る。</summary>
     internal static void ScrollTo(PdfDocumentViewModel pdf, double offsetY)
     {
         ApplyPendingScroll(pdf);
@@ -80,7 +76,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
         await document.NavigateAsync(99);
         ApplyPendingScroll(document);
 
-        // 最終ページの先頭までは下げ切れなくても、明示した移動先を現在のページとして保つ。
         Assert.Equal(3, document.CurrentPage);
         Assert.Equal("3 / 3", document.PageStatus);
         Assert.Equal("3", document.PageInputText);
@@ -90,10 +85,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
         Assert.True(document.PreviousPageCommand.CanExecute(null));
     }
 
-    /// <summary>
-    /// 現在のページは表示範囲の中心にあるページ。ページ間隔は次のページとし、最上端は 1 ページ目、最下端は最終ページ。
-    /// Stub は 600×800 と 800×600 のページで、(300, 500) のフィットは 0.375 倍になる。
-    /// </summary>
     [Theory]
     [InlineData(0, 1)]
     [InlineData(20, 1)]
@@ -121,7 +112,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
         await document.NavigateAsync(4);
         ApplyPendingScroll(document);
         Assert.Equal(4, document.CurrentPage);
-        // 適用値と同じ位置の通知では動かない。
         document.ReportScroll(0, 798);
         Assert.Equal(4, document.CurrentPage);
 
@@ -151,7 +141,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
         Assert.Null(document.GetPage(1));
         Assert.InRange(document.VisiblePages.Count, 1, 6);
         Assert.All(document.VisiblePages, page => Assert.NotNull(page.Image));
-        // 表示範囲（前後 1 ページを含む）の外側 2 ページ（表示範囲から 3 ページ）までは、画像を保持するために残す。
         var nearest = document.VisiblePages.Min(page => page.Number);
         Assert.NotNull(document.GetPage(nearest - 2));
         Assert.Null(document.GetPage(nearest - 3));
@@ -216,7 +205,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
     {
         fixture.Run(() => { });
         using var document = await OpenWithViewportAsync(new StubPdfRenderer(6));
-        // 0.375 倍で、2 ページ目の中央（上端 336、高さ 225）が表示中心に来る位置。
         ScrollTo(document, 336 + 112.5 - 274);
         Assert.Equal(2, document.CurrentPage);
 
@@ -224,7 +212,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
 
         Assert.Equal(PdfZoomMode.Manual, document.ZoomMode);
         Assert.Equal(0.46875, document.Zoom, precision: 10);
-        // ViewModel はページ寸法をデバイス画素へ揃える（拡大率を渡していなければ 1）。
         var layout = new PdfPageLayout([new(600, 800), .. Enumerable.Repeat(new Avalonia.Size(800, 600), 5)], 0.46875, 300, 1);
         var expected = layout.Top(1) + layout.Height(1) / 2 - 274;
         Assert.Equal(expected, document.ScrollRequest!.OffsetY, precision: 6);
@@ -274,7 +261,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
         await MainWindowViewModel.ApplyPdfViewStateAsync(document,
             new SessionTabState { PdfPage = 3, PdfPageOffset = 0.5, PdfZoom = 0.375, PdfZoomMode = "Manual" });
 
-        // 0.375 倍で、3 ページ目（上端 573、高さ 225）の中ほどが表示上端に来る。
         Assert.Equal(573 + 112.5, document.ScrollRequest!.OffsetY, precision: 6);
         ApplyPendingScroll(document);
         Assert.Equal(3, document.CurrentPage);
@@ -282,7 +268,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
         Assert.Equal(2, page);
         Assert.Equal(0.5, fraction, precision: 6);
 
-        // 旧形式（位置の割合なし）はそのページの先頭。範囲外・非数は 0。
         await MainWindowViewModel.ApplyPdfViewStateAsync(document, new SessionTabState { PdfPage = 4, PdfZoom = 0.375, PdfZoomMode = "Manual" });
         Assert.Equal(810, document.ScrollRequest!.OffsetY, precision: 6);
         foreach (var invalid in new[] { double.NaN, -1, 7, double.PositiveInfinity })
@@ -303,7 +288,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
         fixture.Run(() => { });
         using var document = await OpenWithViewportAsync(new StubPdfRenderer(2));
 
-        // 全ページ共通の倍率で、最も幅の広いページ（800）が表示幅に収まる。
         Assert.Equal(PdfZoomMode.FitWidth, document.ZoomMode);
         Assert.Equal(0.375, document.Zoom);
         var first = document.GetPage(1)!;
@@ -327,7 +311,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
         using var document = await OpenWithViewportAsync(new StubPdfRenderer(2), 600, 400);
         await document.FitHeightCommand.ExecuteAsync(null);
         Assert.Equal(PdfZoomMode.FitHeight, document.ZoomMode);
-        // 最も高いページ（800）が表示高さに収まる。
         Assert.Equal(0.5, document.Zoom);
         Assert.Equal(400, document.GetPage(1)!.Height);
 
@@ -361,14 +344,12 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
         Assert.Equal(5, document.Zoom);
         Assert.Equal(3000, document.GetPage(1)!.Width);
 
-        // 同じ倍率への切り替えでもフィットを解除する。
         await document.UpdateViewportAsync(new(600, 800));
         await document.ActualSizeCommand.ExecuteAsync(null);
         await document.UpdateViewportAsync(new(300, 400));
         Assert.Equal(1, document.Zoom);
     }
 
-    // 表示領域 (300, 200) では、幅に合わせると 0.375 倍、高さに合わせると 0.25 倍になる。
     [Theory]
     [InlineData("FitWidth", 300, 225)]
     [InlineData("FitHeight", 200, 150)]
@@ -483,7 +464,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
             Assert.Equal("Alpha", selected);
             Assert.Equal(0, document.SelectionPageIndex);
 
-            // スクロールしても選択は解除されず、見えなくなったページの文字情報も控えられてコピーできる。
             ScrollTo(document, 985);
             await document.WhenIdleAsync();
             Assert.Equal(6, document.CurrentPage);
@@ -493,7 +473,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
 
             document.SelectAllOnPage(4);
             Assert.Equal(4, document.SelectionPageIndex);
-            // 文字のないページ（画像だけ）の全選択は選択を解除する。
             document.SelectAllOnPage(5);
             Assert.False(document.HasTextSelection);
         }
@@ -503,17 +482,16 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
         }
     }
 
-    /// <summary>同じ PDF を二重に開いても、タブは 1 個のままにする。</summary>
     [Fact]
     public void OpeningTheSamePdfTwiceKeepsOneTab() => fixture.Run(() =>
     {
+        using var storage = new TemporaryStorage();
         var directory = Path.Combine(Path.GetTempPath(), "Codex", "Fumilume", $"pdf-open-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         var pdfPath = Path.Combine(directory, "duplicate.pdf");
         try
         {
             File.WriteAllBytes(pdfPath, PdfTextSelectionE2ETests.CreateFixturePdf());
-            // 空文書を扱うので、ビューモデルは UI スレッドで作って操作する。
             SingleThreadedAsync.Run(async () =>
             {
                 var viewModel = new MainWindowViewModel(new EmptyDocumentFileService(), new MainWindowE2ETestHelper.Dialogs());
@@ -551,7 +529,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
     private static Bitmap NewBitmap()
         => new WriteableBitmap(new PixelSize(2, 2), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
 
-    /// <summary>描画の完了を手で制御する。ネイティブ描画が取消に応答せず、古い処理が後から終わる順序を再現する。</summary>
     internal sealed class PausedRenderer(int pageCount) : IPdfRenderer
     {
         public int PageCount { get; } = pageCount;
@@ -567,7 +544,6 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
             return completion.Task;
         }
 
-        /// <summary>まだ終わっていない要求を、すべて成功させる。</summary>
         public void CompletePending(params TaskCompletionSource<Bitmap>[] except)
         {
             foreach (var request in Requests.ToArray())
@@ -585,14 +561,12 @@ public sealed class PdfDocumentViewModelTests(HeadlessAppFixture fixture)
 
     internal sealed class StubPdfRenderer(int pageCount) : IPdfRenderer
     {
-        /// <summary>このページ番号（0 始まり）以降の描画を失敗させる。</summary>
         public int? FailFromPageIndex { get; init; }
 
         public int PageCount { get; } = pageCount;
 
         public Avalonia.Size GetPageSize(int pageIndex) => pageIndex == 0 ? new(600, 800) : new(800, 600);
 
-        /// <summary>描画要求の記録。復元が実際に描き直したかを見るために使う。</summary>
         public List<(int PageIndex, double Zoom)> Renders { get; } = [];
 
         public Task<Bitmap> RenderAsync(int pageIndex, double zoom, CancellationToken cancellationToken = default)

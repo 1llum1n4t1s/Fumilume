@@ -3,13 +3,6 @@ using AvaloniaEdit.Highlighting;
 
 namespace Fumilume.Services;
 
-/// <summary>
-/// 拡張子から強調表示（構文ハイライト）の定義を決め、One Dark 系の色へ整える。
-///
-/// AvaloniaEdit に同梱されている定義は言語ごとに色の割り当てが異なるため、コメント・文字列・
-/// キーワードなどの意味を共通の役割へ分類する。ダークは Atom One Dark、ライトは同じ色相を持つ
-/// One Light を基準にし、どちらの背景でも読めるコントラストを保つ。
-/// </summary>
 public static class SyntaxHighlightingService
 {
     private enum SyntaxRole
@@ -65,7 +58,6 @@ public static class SyntaxHighlightingService
         };
     }
 
-    // Atom One Dark の正規パレット。演算子・区切りは専用色ではなく本文色を使う。
     private static readonly SyntaxPalette DarkPalette = new(
         Text: Color.Parse("#ABB2BF"),
         Comment: Color.Parse("#5C6370"),
@@ -82,7 +74,6 @@ public static class SyntaxHighlightingService
         Added: Color.Parse("#98C379"),
         Removed: Color.Parse("#E06C75"));
 
-    // Atom One Light の対応パレット。色相の役割を Dark と揃える。
     private static readonly SyntaxPalette LightPalette = new(
         Text: Color.Parse("#383A42"),
         Comment: Color.Parse("#A0A1A7"),
@@ -99,19 +90,13 @@ public static class SyntaxHighlightingService
         Added: Color.Parse("#50A14F"),
         Removed: Color.Parse("#E45649"));
 
-    /// <summary>
-    /// 拡張子から定義を引くときの上書き。独自定義と、AvaloniaEdit の既定解決では合わないものを持つ。
-    /// </summary>
     private static readonly Dictionary<string, string> DefinitionOverrides = new(StringComparer.OrdinalIgnoreCase)
     {
-        // 既定では見出しの文字サイズまで変える MarkDownWithFontSize が選ばれる。
-        // Fumilume は別途プレビューを持つので、編集画面は色だけ変える MarkDown を使う。
         [".md"] = "MarkDown",
         [".markdown"] = "MarkDown",
         [".mdown"] = "MarkDown",
         [".mkd"] = "MarkDown",
 
-        // 同梱されていない設定ファイルは、各形式に合う定義を使う。
         [".toml"] = "TOML",
         [".yaml"] = "YAML",
         [".yml"] = "YAML",
@@ -123,7 +108,6 @@ public static class SyntaxHighlightingService
         [".hh"] = "C++",
         [".hxx"] = "C++",
 
-        // AvaloniaEdit に TypeScript と XAML の定義は無い。文法が近いもので代用する。
         [".ts"] = "JavaScript",
         [".mjs"] = "JavaScript",
         [".cjs"] = "JavaScript",
@@ -137,20 +121,9 @@ public static class SyntaxHighlightingService
         [".svg"] = "XML",
     };
 
-    /// <summary>
-    /// 名前から役割を判定できない色も One 系へ寄せられるよう、定義に最初から入っていた色相を覚えておく。
-    ///
-    /// キーの比較を参照に固定しているのは、<see cref="HighlightingColor"/> が中身で等価判定と
-    /// ハッシュを計算するため。前景色を書き換えた瞬間にハッシュが変わるので、既定の比較では
-    /// 控えを引けなくなってOne系へ変換した色を元の色として覚え直してしまう。
-    /// </summary>
     private static readonly Dictionary<HighlightingColor, Color?> OriginalForegrounds =
         new(ReferenceEqualityComparer.Instance);
 
-    /// <summary>
-    /// 拡張子に対応する定義を、今のテーマに合う配色で返す。対応が無ければ
-    /// <see langword="null"/>（強調しない）。
-    /// </summary>
     public static IHighlightingDefinition? Resolve(string? filePath, bool isDark)
     {
         var definition = ResolveDefinition(filePath);
@@ -163,14 +136,6 @@ public static class SyntaxHighlightingService
         return definition;
     }
 
-    /// <summary>
-    /// 1 つの定義をテーマへ合わせる。
-    ///
-    /// <see cref="HighlightingManager.Instance"/> の定義はプロセスで共有されるため、元の色相を控えてから
-    /// 書き換える。毎回、固定パレットかこの控えを起点にするので、テーマを何度往復しても色が積み上がらない。
-    /// 全定義をまとめて処理しないのは、同梱の定義に単体では読み込めないもの（他の定義から参照される
-    /// 部品）が含まれており、触ろうとすると例外になるため。
-    /// </summary>
     internal static void ApplyTheme(IHighlightingDefinition definition, bool isDark)
     {
         var colors = new HashSet<HighlightingColor>(ReferenceEqualityComparer.Instance);
@@ -179,9 +144,6 @@ public static class SyntaxHighlightingService
             colors.Add(color);
         }
 
-        // Markdown の字下げコードが C# を参照するように、定義の中には別定義の RuleSet を
-        // 入れ子で使うものがある。NamedHighlightingColors は直下の色しか返さないため、
-        // 実際の描画ルールから参照先までたどらないと Blue / Green などの既定色が残る。
         CollectRuleSetColors(
             definition.MainRuleSet,
             new HashSet<HighlightingRuleSet>(ReferenceEqualityComparer.Instance),
@@ -261,7 +223,6 @@ public static class SyntaxHighlightingService
         }
         catch (HighlightingDefinitionInvalidException ex)
         {
-            // 定義が読めないのは色が付かないだけのこと。編集はそのまま続けられる。
             AppLogger.For("Fumilume.SyntaxHighlightingService").Warn(
                 $"強調表示の定義を読み込めませんでした: {extension}",
                 ex);
@@ -352,7 +313,6 @@ public static class SyntaxHighlightingService
     private static bool HasAny(string value, params string[] candidates)
         => candidates.Any(candidate => value.Contains(candidate, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>未知の役割も元の色相に近い One 系の色へ寄せ、言語固有の原色へ戻さない。</summary>
     private static Color MapOriginalColor(Color color, SyntaxPalette palette)
     {
         var hsl = color.ToHsl();
@@ -375,11 +335,6 @@ public static class SyntaxHighlightingService
         };
     }
 
-    /// <summary>
-    /// 定義に入っている前景色を読む。
-    /// 描画時の状況（<c>ITextRunConstructionContext</c>）から色を決める種類のブラシは
-    /// ここでは読めないので、その色は触らずに元のまま使う。
-    /// </summary>
     private static Color? TryReadColor(HighlightingBrush? brush)
     {
         if (brush is null)

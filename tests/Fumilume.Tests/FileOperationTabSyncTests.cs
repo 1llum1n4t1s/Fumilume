@@ -3,7 +3,6 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Tests;
 
-/// <summary>改名・移動・削除・貼り付けと、開いているタブ・カーソル位置・閉じた履歴の整合。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class FileOperationTabSyncTests(HeadlessAppFixture fixture)
 {
@@ -351,7 +350,7 @@ public sealed class FileOperationTabSyncTests(HeadlessAppFixture fixture)
         var anchor = ctx.Write("docs", "a.txt", "a");
 
         ctx.Dialogs.Reply = "new.txt";
-        await ctx.Vm.CreateItemAsync(anchor, isFolder: false);
+        await ctx.Vm.CreateItemAsync(Path.GetDirectoryName(anchor)!, isFolder: false);
         ctx.Dialogs.Reply = "newdir";
         await ctx.Vm.CreateItemAsync(ctx.Folder("docs"), isFolder: true);
 

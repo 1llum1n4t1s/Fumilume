@@ -17,21 +17,28 @@ public interface IEditorDialogService
 
     Task<UnsavedDocumentDecision> ConfirmUnsavedAsync(string documentName);
 
+    async Task<UnsavedDocumentDecision?> ConfirmUnsavedAsync(Func<string> documentName, Func<bool> stillNeeded)
+        => stillNeeded() ? await ConfirmUnsavedAsync(documentName()) : null;
+
     Task ShowErrorAsync(string title, string message);
 
     Task<int?> PickLineNumberAsync(int currentLine, int maximumLine);
 
-    /// <summary>PDF のページ番号を尋ねる。既定では行番号の入力と同じ。</summary>
     Task<int?> PickPageNumberAsync(int currentPage, int maximumPage)
         => PickLineNumberAsync(currentPage, maximumPage);
 
-    /// <summary>1 行ぶんの文字列を尋ねる。取り消したときは <see langword="null"/>。</summary>
     Task<string?> PromptTextAsync(string title, string message, string initialText);
 
-    /// <summary>はい / いいえを尋ねる。</summary>
     Task<bool> ConfirmAsync(string title, string message);
 
-    /// <summary>フォルダ横断検索の条件を尋ねる。取り消したときは <see langword="null"/>。</summary>
+    async Task<bool?> ConfirmAsync(string title, string message, Func<bool> stillNeeded)
+        => stillNeeded() ? await ConfirmAsync(title, message) : null;
+
+    Task<bool> ConfirmDiscardUnseenAsync(int? count) => Task.FromResult(false);
+
+    async Task<bool?> ConfirmDiscardUnseenAsync(Func<int?> count, Func<bool> stillNeeded)
+        => stillNeeded() ? await ConfirmDiscardUnseenAsync(count()) : null;
+
     Task<GrepQuery?> PickGrepQueryAsync(GrepQuery initial);
 
     Task CheckForUpdatesAsync(bool manually);

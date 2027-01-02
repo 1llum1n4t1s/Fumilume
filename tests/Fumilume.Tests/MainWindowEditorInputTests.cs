@@ -20,19 +20,9 @@ using static Fumilume.Tests.MainWindowTestKit;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// エディタへのキー入力の取り込み（マクロの記録と、IME の変換中文字列）。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class MainWindowEditorInputTests(HeadlessAppFixture fixture)
 {
-    /// <summary>
-    /// マクロの記録は、実際のキー入力を意味づけして積む。翻訳の取りこぼしと二重取りは
-    /// ViewModel 単体では出ないので、実エディタへ入力を流して積まれた手を確かめる。
-    ///
-    /// 突き合わせるのは「入力した結果の本文」ではなく「積まれた手」。ヘッドレスでは
-    /// AvaloniaEdit が合成したキーの編集コマンドを実行しないため、本文は実機と揃わない。
-    /// </summary>
     [Fact]
     public void KeysAreTranslatedIntoStepsOnceEach() => fixture.Run(() =>
     {
@@ -53,7 +43,6 @@ public sealed class MainWindowEditorInputTests(HeadlessAppFixture fixture)
 
         var steps = scope.ViewModel.RecordedSteps;
 
-        // 改行は構造インデントを伴う独立した操作。TextEntered からも重複記録されないことを確かめる。
         Assert.Equal(
             [
                 MacroStepKind.InsertText,
@@ -71,7 +60,47 @@ public sealed class MainWindowEditorInputTests(HeadlessAppFixture fixture)
         Assert.Equal(MacroMotion.DocumentStart, steps[5].Motion);
     });
 
-    /// <summary>記録した手を当て直すと、記録どおりの本文になる。</summary>
+    [Fact]
+    public void AKeyIsRecordedExactlyWhenItActsInTheBody() => fixture.Run(() =>
+    {
+        using var scope = new WindowScope();
+        scope.Window.Show();
+        var editor = scope.Window.FindControl<TextEditor>("Editor")!;
+        var document = scope.ViewModel.Documents.Single();
+        var mismatches = new List<string>();
+        var acted = 0;
+        Key[] keys = [Key.Left, Key.Right, Key.Up, Key.Down, Key.Home, Key.End, Key.Back, Key.Delete, Key.Enter];
+        foreach (var key in keys)
+        {
+            for (var bits = 0; bits < 16; bits++)
+            {
+                var modifiers = (KeyModifiers)bits;
+                var selectsRectangle = modifiers.HasFlag(KeyModifiers.Alt | KeyModifiers.Shift)
+                    && key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End;
+                if (selectsRectangle) continue;
+
+                document.Text = "abc def ghi\njkl mno pqr\nstu vwx yz0";
+                editor.TextArea.ClearSelection();
+                editor.CaretOffset = 18;
+                editor.TextArea.Focus();
+                Dispatcher.UIThread.RunJobs();
+                var before = (editor.Text, editor.CaretOffset, editor.SelectionStart, editor.SelectionLength);
+
+                scope.ViewModel.ToggleMacroRecordingCommand.Execute(null);
+                PressKey(editor, key, modifiers);
+                var recorded = scope.ViewModel.RecordedStepCount;
+                scope.ViewModel.ToggleMacroRecordingCommand.Execute(null);
+
+                var changed = before != (editor.Text, editor.CaretOffset, editor.SelectionStart, editor.SelectionLength);
+                if (changed) acted++;
+                if (changed != (recorded > 0)) mismatches.Add($"{modifiers}+{key}: acted={changed} steps={recorded}");
+            }
+        }
+
+        Assert.True(acted > 10, $"acted {acted}");
+        Assert.True(mismatches.Count == 0, string.Join(Environment.NewLine, mismatches));
+    });
+
     [Fact]
     public void ReplayingTheRecordedStepsRebuildsTheText() => fixture.Run(() =>
     {
@@ -98,7 +127,6 @@ public sealed class MainWindowEditorInputTests(HeadlessAppFixture fixture)
         Assert.Equal($"ab{Environment.NewLine}c", document.Text);
     });
 
-    /// <summary>記録していない間は、同じ入力を流しても 1 手も積まれない。</summary>
     [Fact]
     public void NothingIsRecordedWhileRecordingIsOff() => fixture.Run(() =>
     {
@@ -139,7 +167,6 @@ public sealed class MainWindowEditorInputTests(HeadlessAppFixture fixture)
         var foreground = Assert.IsAssignableFrom<ISolidColorBrush>(editor.Foreground).Color;
         Assert.True(ContrastRatio(foreground, Assert.IsAssignableFrom<ISolidColorBrush>(preeditBackground.Brush).Color) >= 4.5);
 
-        // 変換中にテーマを切り替えても、未確定文字を再送せず背景色が追従する。
         scope.Window.RequestedThemeVariant = dark ? ThemeVariant.Light : ThemeVariant.Dark;
         Dispatcher.UIThread.RunJobs();
         var switchedBackground = Assert.IsType<GeometryDrawing>(DrawPreedit(editor).Children[0]);

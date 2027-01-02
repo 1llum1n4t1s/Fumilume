@@ -8,7 +8,6 @@ using UglyToad.PdfPig.Tokens;
 
 namespace Fumilume.Services;
 
-/// <summary>描画から独立して、必要なページだけPDFの文字を読み取る。</summary>
 public sealed class PdfTextService : IDisposable
 {
     private readonly string _filePath;
@@ -18,7 +17,7 @@ public sealed class PdfTextService : IDisposable
     private bool _disposed;
     private bool _reading;
 
-    public PdfTextService(string filePath) => _filePath = Path.GetFullPath(filePath);
+    public PdfTextService(string filePath) => _filePath = filePath;
 
     public async Task<PdfTextPage> ReadPageAsync(int pageIndex, CancellationToken cancellationToken = default)
     {
@@ -87,7 +86,6 @@ public sealed class PdfTextService : IDisposable
             token = document.Structure.GetObject(reference.Data).Data;
         }
 
-        // ISO 32000のPの第5ビットが、文字・画像の抽出を許可する。
         return token is DictionaryToken dictionary
             && dictionary.TryGet(NameToken.Create("P"), out NumericToken permissions)
             && (permissions.Int & 16) != 0;
@@ -107,7 +105,6 @@ public sealed class PdfTextService : IDisposable
         var visible = new Rect(size);
         try
         {
-            // GetAnnotationsは遅延列挙で、/Rect欠落などは列挙の途中で例外になる。
             foreach (var annotation in page.GetAnnotations())
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -119,7 +116,6 @@ public sealed class PdfTextService : IDisposable
                     continue;
                 }
 
-                // 注釈の矩形もCropBoxの移動とRotate適用済み。文字と同じくY軸だけを反転する。
                 var box = annotation.Rectangle;
                 var left = Math.Min(Math.Min(box.BottomLeft.X, box.BottomRight.X), Math.Min(box.TopLeft.X, box.TopRight.X));
                 var right = Math.Max(Math.Max(box.BottomLeft.X, box.BottomRight.X), Math.Max(box.TopLeft.X, box.TopRight.X));
@@ -156,7 +152,6 @@ public sealed class PdfTextService : IDisposable
                 continue;
             }
 
-            // PdfPig 0.1.16がCropBoxの移動とRotateを適用する。ここではY軸だけを反転する。
             var box = letter.GlyphRectangleLoose;
             var left = Math.Min(Math.Min(box.BottomLeft.X, box.BottomRight.X), Math.Min(box.TopLeft.X, box.TopRight.X));
             var right = Math.Max(Math.Max(box.BottomLeft.X, box.BottomRight.X), Math.Max(box.TopLeft.X, box.TopRight.X));
@@ -198,7 +193,6 @@ public sealed class PdfTextService : IDisposable
         }
 
         var characters = new List<PdfTextCharacter>();
-        // 同一方向の行はベースラインの法線方向に並べる。縦書きは右から左になる。
         var groups = new List<List<TextLine>>();
         foreach (var line in lines)
         {
@@ -251,7 +245,6 @@ public sealed class PdfTextService : IDisposable
         lock (_lifetimeLock)
         {
             _disposed = true;
-            // 同期抽出中は呼出元を待たせず、ワーカーのfinallyで閉じる。
             if (!_reading)
             {
                 _document?.Dispose();

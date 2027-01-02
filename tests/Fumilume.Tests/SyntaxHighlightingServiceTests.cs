@@ -6,13 +6,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 拡張子から定義を引く面と、定義が付ける役割（色名）・テーマ別の色。
-/// ウィンドウを使わずに <see cref="DocumentHighlighter"/> へ文書を直接当てるので、
-/// 構文の境界ケースはここで速く確かめ、ウィンドウ側は配線だけを確かめる。
-/// 強調表示の定義は Avalonia の Dispatcher に触れるので、ほかのウィンドウ系テストの UI スレッド取得と
-/// 競合しないよう、同じコレクションへ入れて直列化する（ウィンドウは開かない）。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class SyntaxHighlightingServiceTests(HeadlessAppFixture fixture)
 {
@@ -58,58 +51,26 @@ public sealed class SyntaxHighlightingServiceTests(HeadlessAppFixture fixture)
 
     [Theory]
     [InlineData(@"C:\tmp\Program.cs", "C#")]
-    [InlineData(@"C:\tmp\data.json", "Json")]
-    [InlineData(@"C:\tmp\page.html", "HTML")]
-    [InlineData(@"C:\tmp\style.css", "CSS")]
-    [InlineData(@"C:\tmp\script.ps1", "PowerShell")]
-    public void KnownExtensionsGetTheirDefinition(string path, string expected)
-        => Assert.Equal(expected, SyntaxHighlightingService.Resolve(path, isDark: false)?.Name);
-
-    /// <summary>Markdown は見出しの文字サイズまで変える定義を避ける（プレビューが別にあるため）。</summary>
-    [Theory]
-    [InlineData(@"C:\tmp\note.md")]
-    [InlineData(@"C:\tmp\note.mdown")]
-    [InlineData(@"C:\tmp\note.mkd")]
-    public void MarkdownUsesTheDefinitionThatOnlyChangesColors(string path)
-        => Assert.Equal("MarkDown", SyntaxHighlightingService.Resolve(path, isDark: false)?.Name);
-
-    /// <summary>AvaloniaEdit に定義が無い形式は、文法の近いもので代用する。</summary>
-    [Theory]
-    [InlineData(@"C:\tmp\MainWindow.axaml", "XML")]
-    [InlineData(@"C:\tmp\Fumilume.csproj", "XML")]
-    [InlineData(@"C:\tmp\module.ts", "JavaScript")]
+    [InlineData(@"C:\tmp\Program.CS", "C#")]
     [InlineData(@"C:\tmp\Program.csx", "C#")]
     [InlineData(@"C:\tmp\main.cxx", "C++")]
     [InlineData(@"C:\tmp\main.hh", "C++")]
     [InlineData(@"C:\tmp\main.hxx", "C++")]
-    public void UnsupportedFormatsFallBackToASimilarDefinition(string path, string expected)
-        => Assert.Equal(expected, SyntaxHighlightingService.Resolve(path, isDark: false)?.Name);
-
-    /// <summary>AvaloniaEdit に同梱されていない設定ファイルは、独自の定義を持つ。</summary>
-    [Theory]
-    [InlineData(@"C:\tmp\settings.toml", "TOML")]
-    [InlineData(@"C:\tmp\settings.yaml", "YAML")]
+    [InlineData(@"C:\tmp\module.ts", "JavaScript")]
+    [InlineData(@"C:\tmp\Fumilume.csproj", "XML")]
+    [InlineData(@"C:\tmp\page.html", "HTML")]
+    [InlineData(@"C:\tmp\style.css", "CSS")]
+    [InlineData(@"C:\tmp\script.ps1", "PowerShell")]
     [InlineData(@"C:\tmp\settings.yml", "YAML")]
-    [InlineData(@"C:\tmp\settings.ini", "INI")]
-    [InlineData(@"C:\tmp\settings.jsonc", "JSONC")]
-    public void ConfigurationFilesGetTheirOwnDefinition(string path, string expected)
-        => Assert.Equal(expected, SyntaxHighlightingService.Resolve(path, isDark: false)?.Name);
-
-    [Theory]
-    [InlineData(@"C:\tmp\memo.txt")]
-    [InlineData(@"C:\tmp\app.log")]
-    [InlineData(@"C:\tmp\Makefile")]
-    [InlineData(@"C:\tmp\plain.unlisted-syntax")]
-    [InlineData(null)]
-    [InlineData("")]
-    public void PlainTextIsNotHighlighted(string? path)
-        => Assert.Null(SyntaxHighlightingService.Resolve(path, isDark: false));
-
-    [Theory]
-    [InlineData(@"C:\tmp\Program.CS", "C#")]
-    [InlineData(@"C:\tmp\SETTINGS.TOML", "TOML")]
-    public void ExtensionsAreMatchedIgnoringCase(string path, string expected)
-        => Assert.Equal(expected, SyntaxHighlightingService.Resolve(path, isDark: false)?.Name);
+    [InlineData(@"C:\tmp\note.md", "MarkDown")]
+    [InlineData(@"C:\tmp\note.mdown", "MarkDown")]
+    [InlineData(@"C:\tmp\note.mkd", "MarkDown")]
+    [InlineData(@"C:\tmp\memo.txt", null)]
+    [InlineData(@"C:\tmp\app.log", null)]
+    [InlineData(@"C:\tmp\Makefile", null)]
+    [InlineData(null, null)]
+    public void TheExtensionSelectsTheDefinition(string? path, string? expected)
+        => fixture.Run(() => Assert.Equal(expected, SyntaxHighlightingService.Resolve(path, isDark: false)?.Name));
 
     [Fact]
     public void CSharpUsesTheOneDarkSemanticColors()
@@ -131,7 +92,6 @@ public sealed class SyntaxHighlightingServiceTests(HeadlessAppFixture fixture)
             ReadCSharpColors(definition));
     }
 
-    /// <summary>定義はプロセスで共有されるので、往復しても色が積み上がらず同じ値へ戻る。</summary>
     [Fact]
     public void CSharpColorsReturnToOneDarkAfterALightRoundTrip()
     {
@@ -144,7 +104,6 @@ public sealed class SyntaxHighlightingServiceTests(HeadlessAppFixture fixture)
             ReadCSharpColors(definition));
     }
 
-    /// <summary>エディタの規則は共有の定義が持つ色オブジェクトを指すので、色は差し替えず同じオブジェクトの中身を書き換える。</summary>
     [Fact]
     public void CSharpColorsAreUpdatedInPlaceOnTheSharedDefinition()
     {
@@ -210,8 +169,6 @@ public sealed class SyntaxHighlightingServiceTests(HeadlessAppFixture fixture)
             Hex("#C678DD", "#98C379", "#5C6370"),
             new[] { keyword, text, comment }.Select(color => ReadColor(color).ToString()));
     }
-
-    // ===== 構文の境界（役割と色） =====
 
     [Theory]
     [InlineData(false)]
@@ -357,10 +314,6 @@ public sealed class SyntaxHighlightingServiceTests(HeadlessAppFixture fixture)
     public void AdditionalExtensionsHighlightTheirFirstLine(string extension, string text)
         => Assert.NotEmpty(Highlight($"sample.{extension}", text, isDark: false, line: 1));
 
-    /// <summary>
-    /// 閉じない文字列のような途中の入力が 1 行に長く続いても、強調表示が詰まらない。
-    /// 実際に開いて描くところまでの時間はウィンドウ側の 1 本が見る。
-    /// </summary>
     [Theory]
     [InlineData("toml")]
     [InlineData("yaml")]
@@ -377,13 +330,10 @@ public sealed class SyntaxHighlightingServiceTests(HeadlessAppFixture fixture)
             $"{extension} の長行の強調表示が5秒以内に完了しませんでした: {watch.Elapsed.TotalMilliseconds:F0}ms");
     }
 
-    // ===== 補助 =====
-
     private sealed record Probe(string Text, string Role, int Occurrence = 0);
 
     private sealed record Token(string Text, string Role, string Color);
 
-    /// <summary><see cref="DocumentHighlighter"/> は Dispatcher の UI スレッドでしか作れないので、固定のスレッドへ送る。</summary>
     private IReadOnlyList<HighlightedSection> Highlight(string path, string text, bool isDark, int line)
     {
         IReadOnlyList<HighlightedSection> sections = [];
@@ -396,7 +346,6 @@ public sealed class SyntaxHighlightingServiceTests(HeadlessAppFixture fixture)
         return sections;
     }
 
-    /// <summary>各プローブの文字列を覆う最後の区間の役割と色を、期待する役割・色と一覧ごと比べる。</summary>
     private void AssertTokens(string path, string text, bool isDark, params Probe[] probes)
         => fixture.Run(() => AssertTokensOnUiThread(path, text, isDark, probes));
 

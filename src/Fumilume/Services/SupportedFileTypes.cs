@@ -2,7 +2,6 @@ namespace Fumilume.Services;
 
 public sealed record SupportedFileType(string Extension, string Description, bool IsEditable = true);
 
-/// <summary>ファイル選択ダイアログとOS別の関連付けが共有する対応形式。</summary>
 public static class SupportedFileTypes
 {
     public static IReadOnlyList<SupportedFileType> All { get; } =

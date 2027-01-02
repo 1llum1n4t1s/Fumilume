@@ -20,20 +20,13 @@ using static Fumilume.Tests.MainWindowTestKit;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// PDF タブの表示（フィット・ページ移動・タブごとのスクロール位置・選択時のコマンド状態）。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class MainWindowPdfViewTests(HeadlessAppFixture fixture)
 {
-    /// <summary>連続表示の中の、指定ページの画像（そのページを描く Image）。</summary>
     private static Image? PageImage(MainWindow window, PdfDocumentViewModel pdf, int number)
         => window.GetVisualDescendants().OfType<Image>().FirstOrDefault(image =>
             image.DataContext is PdfPageViewModel page && ReferenceEquals(page.Owner, pdf) && page.Number == number);
 
-    /// <summary>
-    /// ビューポートの通知・位置の要求・描画の連鎖が落ち着くまで、レイアウトとジョブを繰り返す。
-    /// </summary>
     private static void SettleLayout(MainWindow window)
     {
         for (var round = 0; round < 8; round++)
@@ -54,7 +47,6 @@ public sealed class MainWindowPdfViewTests(HeadlessAppFixture fixture)
         SettleLayout(scope.Window);
 
         var viewer = scope.Window.FindControl<ScrollViewer>("PdfScrollViewer")!;
-        // 全ページ共通の倍率なので、最も幅の広いページ（2 ページ目）が表示幅に収まる。
         var image = PageImage(scope.Window, pdf, 2)!;
         var zoom = scope.Window.FindControl<Button>("PdfZoomButton")!;
         var height = scope.Window.FindControl<Button>("PdfFitHeightButton")!;
@@ -69,7 +61,6 @@ public sealed class MainWindowPdfViewTests(HeadlessAppFixture fixture)
         Assert.Equal(PdfZoomMode.FitWidth, pdf.ZoomMode);
         Assert.InRange(Math.Abs(image.Bounds.Width + 48 - viewer.Viewport.Width), 0, 1);
         Assert.InRange(viewer.Extent.Width - viewer.Viewport.Width, 0, 1);
-        // 縦のスクロールバーは常に表示し、フィットの表示幅が出入りで振動しないようにする。
         Assert.Equal(Avalonia.Controls.Primitives.ScrollBarVisibility.Visible, viewer.VerticalScrollBarVisibility);
 
         var originalWidth = image.Bounds.Width;
@@ -81,7 +72,6 @@ public sealed class MainWindowPdfViewTests(HeadlessAppFixture fixture)
         height.Command!.Execute(null);
         SettleLayout(scope.Window);
         Assert.Equal(PdfZoomMode.FitHeight, pdf.ZoomMode);
-        // 高さに合わせると、最も高いページ（1 ページ目）が表示高さに収まる。
         var tallest = PageImage(scope.Window, pdf, 1)!;
         Assert.InRange(Math.Abs(tallest.Bounds.Height + 48 - viewer.Viewport.Height), 0, 1);
         scope.Window.Height = 650;
@@ -126,12 +116,10 @@ public sealed class MainWindowPdfViewTests(HeadlessAppFixture fixture)
         Assert.Equal(2, second.CurrentPage);
     });
 
-    /// <summary>ScrollViewer は全 PDF タブで共有する。タブを往復しても、それぞれの位置を ViewModel の位置から戻す。</summary>
     [Fact]
     public void EachPdfTabKeepsItsOwnScrollPositionOnTheSharedScrollViewer() => fixture.Run(() =>
     {
         using var scope = new WindowScope();
-        // 短い PDF と長い PDF。長い方の位置は、短い方の限界より先へ送る。
         using var first = new PdfDocumentViewModel(@"C:\tmp\first.pdf",
             new PdfDocumentViewModelTests.StubPdfRenderer(3), _ => Task.CompletedTask);
         using var second = new PdfDocumentViewModel(@"C:\tmp\second.pdf",
@@ -179,7 +167,6 @@ public sealed class MainWindowPdfViewTests(HeadlessAppFixture fixture)
         var viewer = scope.Window.FindControl<ScrollViewer>("PdfScrollViewer")!;
         var input = scope.Window.FindControl<TextBox>("PdfPageInput")!;
         Assert.Equal("1", input.Text);
-        // PDF タブを選ぶと表示部分へフォーカスが移り、キー操作をそのまま受けられる。
         Assert.True(viewer.Focusable);
         Assert.True(viewer.IsFocused);
 
@@ -205,11 +192,9 @@ public sealed class MainWindowPdfViewTests(HeadlessAppFixture fixture)
         Assert.Equal(5, pdf.CurrentPage);
         Assert.Equal("5", input.Text);
         Assert.True(viewer.Offset.Y > 0);
-        // Enter の後は入力欄からフォーカスを戻す（次の Space が番号欄へ入らないように）。
         Assert.False(input.IsFocused);
         Assert.True(viewer.IsFocused);
 
-        // 範囲外は端へ丸める。数字でない入力は、現在のページへ戻す。
         input.Focus();
         input.Text = "99";
         scope.Window.KeyPress(Key.Enter, RawInputModifiers.None, default, null);
@@ -222,14 +207,12 @@ public sealed class MainWindowPdfViewTests(HeadlessAppFixture fixture)
         Assert.Equal(10, pdf.CurrentPage);
         Assert.Equal("10", input.Text);
 
-        // 入力欄にフォーカスがあるあいだは、Home などをスクロールに使わない。
         input.Focus();
         var before = viewer.Offset.Y;
         scope.Window.KeyPress(Key.Home, RawInputModifiers.None, default, null);
         SettleLayout(scope.Window);
         Assert.Equal(before, viewer.Offset.Y, precision: 3);
 
-        // 前後のボタンは、そのページの先頭へスクロールする。
         pdf.PreviousPageCommand.Execute(null);
         SettleLayout(scope.Window);
         Assert.Equal(9, pdf.CurrentPage);

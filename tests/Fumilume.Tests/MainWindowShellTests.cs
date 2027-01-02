@@ -20,9 +20,6 @@ using static Fumilume.Tests.MainWindowTestKit;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// ウィンドウの基本の組み立て（ツールバー・設定画面・ステータス・サイドパネルの切り替え・パレット・ファイルのドロップ・終了時の退避）。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class MainWindowShellTests(HeadlessAppFixture fixture)
 {
@@ -221,7 +218,6 @@ public sealed class MainWindowShellTests(HeadlessAppFixture fixture)
         Assert.True(settingsView.IsEffectivelyVisible);
         Assert.IsType<SettingsTabViewModel>(settingsView.DataContext);
 
-        // エディタ側は行ごと隠れる（設定タブの裏で編集領域が生きていると誤操作の元になる）。
         var editor = scope.Window.FindControl<TextEditor>("Editor");
         Assert.NotNull(editor);
         Assert.False(editor.IsEffectivelyVisible);
@@ -244,10 +240,6 @@ public sealed class MainWindowShellTests(HeadlessAppFixture fixture)
         Assert.Same(document.EditorDocument, editor.Document);
     });
 
-    /// <summary>
-    /// 左サイドの 2 つの面。押した面だけが active になり、その面の一覧だけが見える。
-    /// XAML 側は Classes.active と x:Static の列挙値で組んでいるので、実ツリーで確かめる。
-    /// </summary>
     [Fact]
     public void TheSidePanelSwitchShowsOnePanelAtATime() => fixture.Run(() =>
     {
@@ -257,8 +249,6 @@ public sealed class MainWindowShellTests(HeadlessAppFixture fixture)
             .OfType<Button>()
             .Where(button => button.Classes.Contains("panelswitch"))
             .ToList();
-        // 縦のタブ面は撤去した（横タブへ移行）ので、切り替えはアウトライン・ブックマーク・エクスプローラー・フォルダツリーの 4 つ。
-        // 既定の面はエクスプローラーで、フォルダ未選択なら「フォルダを開く」を出す。
         Assert.Equal(4, switches.Count);
         Assert.Equal([false, false, true, false], switches.Select(button => button.Classes.Contains("active")));
         Assert.True(scope.Window.FindControl<Button>("OpenFolderButton")!.IsEffectivelyVisible);
@@ -296,8 +286,7 @@ public sealed class MainWindowShellTests(HeadlessAppFixture fixture)
         Assert.False(bookmarks.IsEffectivelyVisible);
         Assert.Equal([false, false, true, false], switches.Select(button => button.Classes.Contains("active")));
 
-        // フォルダツリー（PC 全体）は別の面。開いたフォルダの有無に関わらず、ドライブから辿る。
-        var computerTree = scope.Window.FindControl<TreeView>("ComputerTree");
+        var computerTree = scope.Window.FindControl<FolderTreeList>("ComputerTree");
         Assert.NotNull(computerTree);
         Assert.False(computerTree.IsEffectivelyVisible);
         switches[3].Command?.Execute(switches[3].CommandParameter);
@@ -305,7 +294,7 @@ public sealed class MainWindowShellTests(HeadlessAppFixture fixture)
 
         Assert.Equal(SidePanelKind.FolderTree, scope.ViewModel.SidePanel.Kind);
         Assert.True(computerTree.IsEffectivelyVisible);
-        Assert.False(scope.Window.FindControl<TreeView>("FolderTree")!.IsEffectivelyVisible);
+        Assert.False(scope.Window.FindControl<FolderTreeList>("FolderTree")!.IsEffectivelyVisible);
         Assert.Equal([false, false, false, true], switches.Select(button => button.Classes.Contains("active")));
     });
 
@@ -325,7 +314,6 @@ public sealed class MainWindowShellTests(HeadlessAppFixture fixture)
         Assert.NotNull(list);
         Assert.True(list.IsEffectivelyVisible);
 
-        // パレットはカタログの 50 件に加えて、ファイル操作などのワークスペース操作も載せる。
         Assert.True(scope.ViewModel.CommandPaletteResults.Count > EditorCommandCatalog.All.Count);
         Assert.All(
             EditorCommandCatalog.All.Where(command => command.Id is not (EditorCommandId.AppendCsvRow or EditorCommandId.AppendCsvColumn
@@ -438,11 +426,9 @@ public sealed class MainWindowShellTests(HeadlessAppFixture fixture)
         Assert.NotNull(results);
         Assert.True(results.IsEffectivelyVisible);
 
-        // 検索結果を見ている間、編集領域は行ごと隠れる（設定タブと同じ扱い）。
         Assert.False(scope.Window.FindControl<TextEditor>("Editor")!.IsEffectivelyVisible);
     });
 
-    /// <summary>閉じる経路（<c>OnClosing</c>）から復元までを、実ウィンドウ 2 枚で往復させる。</summary>
     [Fact]
     public void ClosingWithUnsavedTextBringsItBackOnTheNextStart() => fixture.Run(() =>
     {
@@ -464,11 +450,362 @@ public sealed class MainWindowShellTests(HeadlessAppFixture fixture)
         }
     });
 
-    // ネイティブ終了通知の直後から、実ウィンドウ・確認ダイアログ・保存までを通す。
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ApplicationQuitKeepsUnsavedTextWhenCancelledOrSessionSaveFails(bool failSessionSave) => fixture.Run(() =>
+    public void ForwardingStopsOnlyWhenClosingCanNoLongerBeCancelled(bool failSessionSave) => fixture.Run(() =>
+    {
+        using var storage = new TemporaryStorage();
+        var instanceName = "Fumilume.Tests." + Guid.NewGuid().ToString("N");
+        using var receiver = SingleInstanceCoordinator.Create(instanceName, storage.Path);
+        using var sender = SingleInstanceCoordinator.Create(instanceName, storage.Path);
+        var window = ShowWindow();
+        window.ForwardingReceiver = receiver;
+        var sessionPath = Path.Combine(storage.Path, "session.json");
+        var viewModel = (MainWindowViewModel)window.DataContext!;
+        try
+        {
+            if (failSessionSave)
+            {
+                viewModel.SelectedDocument!.Text = "保存に失敗させる本文";
+                Directory.CreateDirectory(sessionPath);
+            }
+
+            window.Close();
+            for (var attempt = 0; attempt < 200 && window.IsVisible && window.OwnedWindows.Count == 0; attempt++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                Thread.Sleep(20);
+            }
+
+            Assert.Equal(failSessionSave, window.IsVisible);
+            foreach (var dialog in window.OwnedWindows.ToArray())
+            {
+                dialog.Close();
+            }
+
+            Dispatcher.UIThread.RunJobs();
+            var forwarding = Task.Run(() => sender.ForwardArgumentsAsync(["a.txt"], default, 300));
+            Assert.Equal(failSessionSave, forwarding.GetAwaiter().GetResult());
+        }
+        finally
+        {
+            foreach (var dialog in window.OwnedWindows.ToArray())
+            {
+                dialog.Close();
+            }
+
+            Dispatcher.UIThread.RunJobs();
+            if (Directory.Exists(sessionPath))
+            {
+                Directory.Delete(sessionPath);
+            }
+
+            if (window.IsVisible)
+            {
+                CloseWindow(window);
+            }
+        }
+    });
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("while-opening")]
+    [InlineData("os-shutdown")]
+    [InlineData("os-shutdown-cancelled")]
+    [InlineData("apply-failed")]
+    [InlineData("applied")]
+    public void AcceptedFilesSurviveEveryWayOfEnding(string ending) => fixture.Run(() =>
+    {
+        using var storage = new TemporaryStorage();
+        var first = Path.Combine(storage.Path, "first.txt");
+        var second = Path.Combine(storage.Path, "second.txt");
+        File.WriteAllText(first, "1");
+        File.WriteAllText(second, "2");
+        var instanceName = "Fumilume.Tests." + Guid.NewGuid().ToString("N");
+        using var receiver = SingleInstanceCoordinator.Create(instanceName, storage.Path);
+        using var sender = SingleInstanceCoordinator.Create(instanceName, storage.Path);
+        var window = ShowWindow();
+        window.ForwardingReceiver = ending == "update" ? null : receiver;
+        var viewModel = (MainWindowViewModel)window.DataContext!;
+        var sessionPath = Path.Combine(storage.Path, "session.json");
+        bool Sends() => Task.Run(() => sender.ForwardArgumentsAsync([], default, 300)).GetAwaiter().GetResult();
+        void Pump(Task task)
+        {
+            for (var attempt = 0; attempt < 500 && !task.IsCompleted; attempt++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                Thread.Sleep(10);
+            }
+
+            Assert.True(task.IsCompleted);
+        }
+
+        void EndByOperatingSystem()
+        {
+            typeof(Window)
+                .GetMethod("CloseCore", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(window, [WindowCloseReason.OSShutdown, false, false]);
+        }
+
+        try
+        {
+            switch (ending)
+            {
+                case "update":
+                    window.ReceiveForwardedArguments([first]);
+                    var prepared = window.PrepareForUpdateRestartAsync();
+                    Pump(prepared);
+                    Assert.True(prepared.Result);
+                    Assert.Contains("first.txt", File.ReadAllText(sessionPath));
+                    break;
+                case "while-opening":
+                    var sent = false;
+                    viewModel.Tabs.CollectionChanged += (_, _) =>
+                    {
+                        if (!sent)
+                        {
+                            sent = true;
+                            window.ReceiveForwardedArguments([second]);
+                        }
+                    };
+                    window.ReceiveForwardedArguments([first]);
+                    var closing = window.PrepareForUpdateRestartAsync();
+                    Pump(closing);
+                    Assert.True(closing.Result);
+                    Assert.Contains("second.txt", File.ReadAllText(sessionPath));
+                    break;
+                case "os-shutdown":
+                    window.ReceiveForwardedArguments([first]);
+                    EndByOperatingSystem();
+                    Assert.Contains("first.txt", File.ReadAllText(sessionPath));
+                    Assert.False(Sends());
+                    break;
+                case "os-shutdown-cancelled":
+                    EventHandler<WindowClosingEventArgs> refuse = (_, args) => args.Cancel = true;
+                    window.Closing += refuse;
+                    EndByOperatingSystem();
+                    Dispatcher.UIThread.RunJobs();
+                    window.Closing -= refuse;
+                    Assert.True(window.IsVisible);
+                    Assert.True(Sends());
+                    break;
+                default:
+                    var updater = new RecordingUpdater { Fails = ending == "apply-failed" };
+                    var process = new UpdateService.SessionSavingUpdateProcess(
+                        updater,
+                        window.PrepareForUpdateRestartAsync,
+                        window.AbandonUpdateRestart,
+                        window.KeepUnopenedFilesForRestart);
+                    var applying = Task.Run(() => process.StartProcess("Update.exe", ["apply"], storage.Path, false));
+                    Pump(applying);
+                    if (ending == "apply-failed")
+                    {
+                        Assert.True(applying.IsFaulted);
+                        Dispatcher.UIThread.RunJobs();
+                        Assert.True(Sends());
+                    }
+                    else
+                    {
+                        Assert.False(Sends());
+                        window.ReceiveForwardedArguments([first]);
+                        var exiting = Task.Run(() => process.Exit(0));
+                        for (var attempt = 0; attempt < 500 && !exiting.IsCompleted; attempt++)
+                        {
+                            Dispatcher.UIThread.RunJobs();
+                            Thread.Sleep(10);
+                        }
+
+                        Assert.True(updater.Exited);
+                        Assert.Contains("first.txt", File.ReadAllText(sessionPath));
+                    }
+
+                    break;
+            }
+        }
+        finally
+        {
+            Dispatcher.UIThread.RunJobs();
+            if (window.IsVisible)
+            {
+                CloseWindow(window);
+            }
+        }
+    });
+
+    public static TheoryData<string, string, bool> EndingsWhileAFileIsStillOpening()
+    {
+        var data = new TheoryData<string, string, bool>();
+        foreach (var waiting in new[] { "forward", "startup", "restore" })
+        {
+            foreach (var ending in new[] { "window", "update", "os" })
+            {
+                data.Add(waiting, ending, true);
+                if (waiting != "restore")
+                {
+                    data.Add(waiting, ending, false);
+                }
+            }
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(EndingsWhileAFileIsStillOpening))]
+    public void ClosingDoesNotWaitForeverForAFileStillOpening(string waiting, string ending, bool restore)
+        => fixture.Run(() =>
+    {
+        using var storage = new TemporaryStorage();
+        var slow = Directory.CreateDirectory(Path.Combine(storage.Path, "slow")).FullName;
+        var path = Path.Combine(slow, "waiting.txt");
+        var local = Path.Combine(storage.Path, "local.txt");
+        File.WriteAllText(path, "waiting");
+        File.WriteAllText(local, "local");
+        var session = Path.Combine(storage.Path, "session.json");
+        if (waiting == "restore")
+        {
+            SessionStateService.Save(new SessionState
+            {
+                Tabs = [new SessionTabState { Kind = SessionTabKinds.Document, FilePath = path }],
+            });
+        }
+
+        const System.Reflection.BindingFlags Hidden =
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var startupArguments = typeof(Program).GetProperty(nameof(Program.StartupArgs))!;
+        var previousArguments = Program.StartupArgs;
+        startupArguments.SetValue(null, waiting == "startup" ? new[] { path } : Array.Empty<string>());
+        var window = new MainWindow(new AppSettings { CheckUpdatesOnStartup = false, RestoreSession = restore })
+        {
+            OpenBeforeCloseLimit = TimeSpan.FromMilliseconds(100),
+        };
+        var viewModel = (MainWindowViewModel)window.DataContext!;
+        var files = new NonBlockingFileOperationTests.GatedFiles();
+        typeof(MainWindowViewModel).GetField("_files", Hidden)!.SetValue(viewModel, files);
+        var release = files.Close(slow);
+        void PumpUntil(Func<bool> done)
+        {
+            for (var attempt = 0; attempt < 500 && !done(); attempt++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                Thread.Sleep(10);
+            }
+
+            Assert.True(done());
+        }
+
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            window.ForwardingReceiver = null;
+            if (waiting == "forward")
+            {
+                window.ReceiveForwardedArguments([path]);
+                window.ReceiveForwardedArguments([local]);
+                PumpUntil(() => viewModel.Documents.Any(document => document.FilePath == local));
+            }
+
+            switch (ending)
+            {
+                case "update":
+                    var update = window.PrepareForUpdateRestartAsync();
+                    PumpUntil(() => update.IsCompleted);
+                    Assert.True(update.Result);
+                    break;
+                case "os":
+                    typeof(Window).GetMethod("CloseCore", Hidden)!
+                        .Invoke(window, [WindowCloseReason.OSShutdown, false, false]);
+                    break;
+                default:
+                    window.Close();
+                    break;
+            }
+
+            if (ending != "update")
+            {
+                PumpUntil(() => !window.IsVisible);
+            }
+
+            Assert.Equal(restore, File.Exists(session) && File.ReadAllText(session).Contains("waiting.txt"));
+
+            release.SetResult();
+            var forwarded = (Task)typeof(MainWindow).GetField("_forwardedOpen", Hidden)!.GetValue(window)!;
+            var initialized = viewModel.WaitForInitializationAsync();
+            PumpUntil(() => forwarded.IsCompleted && initialized.IsCompleted);
+            Assert.True(forwarded.IsCompletedSuccessfully, forwarded.Exception?.ToString());
+            Assert.True(initialized.IsCompletedSuccessfully, initialized.Exception?.ToString());
+        }
+        finally
+        {
+            release.TrySetResult();
+            startupArguments.SetValue(null, previousArguments);
+            Dispatcher.UIThread.RunJobs();
+            if (window.IsVisible)
+            {
+                CloseWindow(window);
+                PumpUntil(() => !window.IsVisible);
+            }
+        }
+    });
+
+    [Fact]
+    public void ADialogForAClosedWindowAnswersAsCancelled() => fixture.Run(() =>
+    {
+        using var storage = new TemporaryStorage();
+        var window = ShowWindow();
+        var dialogs = new EditorDialogService(window);
+        CloseWindow(window);
+        for (var attempt = 0; attempt < 500 && window.IsVisible; attempt++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            Thread.Sleep(10);
+        }
+
+        var confirmed = dialogs.ConfirmAsync("確認", "閉じた後の確認");
+        var input = dialogs.PromptTextAsync("入力", "閉じた後の入力", "x");
+        var error = dialogs.ShowErrorAsync("失敗", "閉じた後の通知");
+        var unsaved = dialogs.ConfirmUnsavedAsync("閉じた後の文書");
+        var line = dialogs.PickLineNumberAsync(1, 2);
+        var grep = dialogs.PickGrepQueryAsync(new GrepQuery("a", "b", "*", false, false, false));
+
+        Assert.True(confirmed.IsCompletedSuccessfully && !confirmed.Result);
+        Assert.True(input.IsCompletedSuccessfully && input.Result is null);
+        Assert.True(error.IsCompletedSuccessfully);
+        Assert.True(unsaved.IsCompletedSuccessfully && unsaved.Result == UnsavedDocumentDecision.Cancel);
+        Assert.True(line.IsCompletedSuccessfully && line.Result is null);
+        Assert.True(grep.IsCompletedSuccessfully && grep.Result is null);
+    });
+
+    private sealed class RecordingUpdater : Velopack.Locators.IProcessImpl
+    {
+        public bool Fails { get; init; }
+
+        public bool Exited { get; private set; }
+
+        public string GetCurrentProcessPath() => "Fumilume.exe";
+
+        public uint GetCurrentProcessId() => 1;
+
+        public void StartProcess(string exePath, IEnumerable<string> args, string workDir, bool showWindow)
+        {
+            if (Fails)
+            {
+                throw new IOException("適用できない");
+            }
+        }
+
+        public void Exit(int exitCode) => Exited = true;
+    }
+
+    [Theory]
+    [InlineData(false, WindowCloseReason.ApplicationShutdown)]
+    [InlineData(true, WindowCloseReason.ApplicationShutdown)]
+    [InlineData(false, WindowCloseReason.OSShutdown)]
+    [InlineData(true, WindowCloseReason.OSShutdown)]
+    public void SystemEndKeepsUnsavedTextWhenCancelledOrSessionSaveFails(
+        bool failSessionSave, WindowCloseReason reason) => fixture.Run(() =>
     {
         using var storage = new TemporaryStorage();
         var window = ShowWindow();
@@ -483,10 +820,9 @@ public sealed class MainWindowShellTests(HeadlessAppFixture fixture)
                 Directory.CreateDirectory(sessionPath);
             }
 
-            // Avalonia の lifetime が通知するものと同じ CloseCore 経路を呼ぶ。
             var closeCore = typeof(Window).GetMethod("CloseCore",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-            closeCore.Invoke(window, [WindowCloseReason.ApplicationShutdown, false, false]);
+            closeCore.Invoke(window, [reason, false, false]);
             Dispatcher.UIThread.RunJobs();
 
             Assert.True(window.IsVisible);
@@ -515,14 +851,12 @@ public sealed class MainWindowShellTests(HeadlessAppFixture fixture)
 
     private static MainWindow ShowWindow()
     {
-        // 起動時の更新確認は外部通信になるためテストでは切る。
         var window = new MainWindow(new AppSettings { CheckUpdatesOnStartup = false });
         window.Show();
         Dispatcher.UIThread.RunJobs();
         return window;
     }
 
-    /// <summary>閉じる確認は非同期なので、実際に閉じ切るまでディスパッチャを回す。</summary>
     private static void CloseWindow(MainWindow window)
     {
         window.Close();

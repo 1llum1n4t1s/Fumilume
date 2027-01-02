@@ -103,7 +103,6 @@ public sealed class SettingsServiceTests
         var migrated = SettingsService.Load();
         Assert.Equal(AppFontFamilies.SystemJapaneseUiName, migrated.UiFontFamily);
 
-        // 置き換え後に選び直した IBM Plex Sans JP は、次回以降の読み込みで戻されない。
         migrated.UiFontFamily = AppFontFamilies.IbmPlexSansJpName;
         SettingsService.Save(migrated);
         var reloaded = SettingsService.Load();
@@ -152,7 +151,6 @@ public sealed class SettingsServiceTests
         Assert.Equal(AppFontFamilies.UdevGothicJpDocName, loaded.FontFamily);
     }
 
-    /// <summary>設定項目を増やしたぶん、範囲外の値もそれぞれ丸められる必要がある。</summary>
     [Fact]
     public void NewNumericSettingsAreClampedOnLoad()
     {
@@ -197,7 +195,6 @@ public sealed class SettingsServiceTests
         Assert.Equal(AppSettingsDefaults.MinimumSidePanelWidth, loaded.SidePanelWidth);
     }
 
-    /// <summary>覚えたカーソル位置が青天井に増えて settings.json を太らせないこと。</summary>
     [Fact]
     public void RememberedCaretPositionsAreCapped()
     {
@@ -212,15 +209,9 @@ public sealed class SettingsServiceTests
         var loaded = SettingsService.Load();
 
         Assert.Equal(200, loaded.CaretPositions.Count);
-        // 捨てるのは古いほうなので、最後に入れたものは残る。
         Assert.True(loaded.CaretPositions.ContainsKey(@"C:\tmp\file259.txt"));
     }
 
-    /// <summary>
-    /// 上限に達した後も、覚えるたびに保存する通常の使い方で最新の位置が残ること。
-    /// Dictionary の空きスロット再利用により、上限処理の直後に覚えた位置が列挙の先頭へ入り、
-    /// 次の保存で真っ先に捨てられていた不具合の再発防止。
-    /// </summary>
     [Fact]
     public void CappedCaretPositionsKeepNewestAcrossRepeatedSaves()
     {
@@ -231,10 +222,8 @@ public sealed class SettingsServiceTests
             settings.CaretPositions[$@"C:\tmp\file{index}.txt"] = index;
         }
 
-        // 1 回目の上限処理で最古の 1 件を捨てる。
         SettingsService.Save(settings);
 
-        // アプリと同じく、同じ設定オブジェクトへ覚えては保存する、を繰り返す。
         settings.CaretPositions[@"C:\tmp\newer.txt"] = 1;
         SettingsService.Save(settings);
         settings.CaretPositions[@"C:\tmp\newest.txt"] = 2;
@@ -244,7 +233,6 @@ public sealed class SettingsServiceTests
         Assert.Equal(AppSettingsDefaults.MaximumCaretPositions, loaded.CaretPositions.Count);
         Assert.True(loaded.CaretPositions.ContainsKey(@"C:\tmp\newer.txt"));
         Assert.True(loaded.CaretPositions.ContainsKey(@"C:\tmp\newest.txt"));
-        // 捨てるのは古い順（追加順の先頭から）。
         Assert.False(loaded.CaretPositions.ContainsKey(@"C:\tmp\file0.txt"));
         Assert.False(loaded.CaretPositions.ContainsKey(@"C:\tmp\file1.txt"));
         Assert.False(loaded.CaretPositions.ContainsKey(@"C:\tmp\file2.txt"));

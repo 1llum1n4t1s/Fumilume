@@ -2,11 +2,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// Markdown のコードの柵が、どこで閉じるかの決まり。ブロック全体の読み方は
-/// <see cref="MarkdownDocumentParserTests"/>、プレビューの描画は実ウィンドウの 1 本が見るので、
-/// ここでは「柵の中身がコードのまま残り、閉じた後の行が通常の本文へ戻る」ことだけを確かめる。
-/// </summary>
 public sealed class MarkdownCodeFenceTests
 {
     private static MarkdownBlock Code(string text)
@@ -17,6 +12,8 @@ public sealed class MarkdownCodeFenceTests
     [Theory]
     [InlineData("````\n```\n# hidden\n````\n# visible", "```\n# hidden")]
     [InlineData("```\n# hidden\n````\t \n# visible", "# hidden")]
+    [InlineData("~~~\n```\n# hidden\n~~~\n# visible", "```\n# hidden")]
+    [InlineData("~~~ a`b\n# hidden\n~~~~\n# visible", "# hidden")]
     public void AFenceIsClosedByAtLeastAsManyBackticksFollowedOnlyByBlanks(string text, string code)
     {
         Assert.Equal([Code(code), Visible()], MarkdownDocumentParser.Parse(text));

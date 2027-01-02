@@ -7,17 +7,8 @@ using Fumilume.ViewModels;
 
 namespace Fumilume.Views;
 
-/// <summary>
-/// 横タブとフォルダツリーの右クリックメニュー。項目は <see cref="MainWindowViewModel"/> が組み立て、
-/// ここは「どのタブで起きたか」の特定と <see cref="MenuFlyout"/> への変換・表示だけを受け持つ。
-/// タブ一覧の余白（タブの右）の右クリックは、タブ列全体のメニュー（新しいタブ・閉じたタブを開く）になる。
-///
-/// <c>MenuFlyout.ItemsSource</c> のデータバインドは階層メニューでリフレクション束縛になり、
-/// <c>PublishAot</c> のトリミングで落ちるので、エディタのメニューと同じく C# で組み立てる。
-/// </summary>
 public sealed partial class MainWindow
 {
-    /// <summary>直近に表示した右クリックメニュー（テストが項目を検査する口）。</summary>
     internal MenuFlyout? ShownContextFlyout { get; private set; }
 
     private IShellFileService CreatePlatformShellFiles()
@@ -31,7 +22,6 @@ public sealed partial class MainWindow
 
     private void InitializeContextMenus()
     {
-        // 受け口はタブ一覧ではなくタブ列全体。タブ一覧は中身の幅まで縮むので、右の余白は一覧の外になる。
         if (this.FindControl<Grid>("TabStrip") is { } tabStrip)
         {
             tabStrip.ContextRequested += TabStrip_ContextRequested;
@@ -39,7 +29,7 @@ public sealed partial class MainWindow
 
         foreach (var name in new[] { "FolderTree", "ComputerTree" })
         {
-            if (this.FindControl<TreeView>(name) is { } folderTree)
+            if (this.FindControl<FolderTreeList>(name) is { } folderTree)
             {
                 folderTree.ContextRequested += FolderTree_ContextRequested;
             }
@@ -68,7 +58,7 @@ public sealed partial class MainWindow
 
     private async void FolderTree_ContextRequested(object? sender, ContextRequestedEventArgs args)
     {
-        if (sender is not TreeView folderTree)
+        if (sender is not FolderTreeList folderTree)
         {
             return;
         }
@@ -77,19 +67,19 @@ public sealed partial class MainWindow
         var keyboard = !args.TryGetPosition(folderTree, out _);
         var node = keyboard
             ? _viewModel.SelectedTreeNode
-            : (args.Source as Visual)?.FindAncestorOfType<TreeViewItem>(includeSelf: true)?.DataContext as FolderTreeNode;
-        if (node is { IsPlaceholder: false })
+            : (args.Source as Visual)?.FindAncestorOfType<FolderTreeItem>(includeSelf: true)?.DataContext as FolderTreeNode;
+        if (!keyboard && node is { IsPlaceholder: false })
         {
-            // 選ぶだけで、ファイルは開かない（開くのは左クリック・Enter だけ）。
-            _viewModel.SelectedTreeNode = node;
+            folderTree.Select(node, NavigationMethod.Pointer);
         }
 
-        var anchor = keyboard && node is not null ? folderTree.ContainerFromItem(node) as Control ?? folderTree : folderTree;
+        if (keyboard) folderTree.ShowSelection();
+        var anchor = keyboard && node is not null ? folderTree.ContainerFromItem(node) ?? folderTree : folderTree;
         await ShowContextMenuAsync(
-            anchor, keyboard, canPaste => _viewModel.BuildFolderTreeContextMenu(node, canPaste), needsClipboard: true);
+            anchor, keyboard, canPaste => _viewModel.BuildFolderTreeContextMenu(node, canPaste), needsClipboard: true,
+            folderTree);
     }
 
-    /// <summary>文書ツールバーの履歴ボタン。開いたファイルの履歴をボタンの下へメニューで出す。</summary>
     private async void RecentFilesButton_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (sender is Control button)
@@ -99,13 +89,15 @@ public sealed partial class MainWindow
     }
 
     private async Task ShowContextMenuAsync(
-        Control anchor, bool keyboard, Func<bool, IReadOnlyList<ContextMenuEntry>> build, bool needsClipboard)
+        Control anchor, bool keyboard, Func<bool, IReadOnlyList<ContextMenuEntry>> build, bool needsClipboard,
+        FolderTreeList? tree = null)
     {
         try
         {
             var canPaste = needsClipboard && await HasFileClipboardSafeAsync();
             var flyout = CreateContextFlyout(build(canPaste));
             ShownContextFlyout = flyout;
+            tree?.ReturnFocusAfter(flyout);
             flyout.ShowAt(anchor, showAtPointer: !keyboard);
         }
         catch (Exception ex)
@@ -122,7 +114,6 @@ public sealed partial class MainWindow
         }
         catch (Exception)
         {
-            // クリップボードを読めなくても、貼り付けが無効になるだけでメニューは出す。
             return false;
         }
     }
@@ -170,10 +161,6 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>
-    /// Enter と Return は同じキー値で、Avalonia の Windows 向け表示は Return になるため、表示だけを Enter にする。
-    /// 割り当て（InputGesture）は変えず、macOS は既定の記号表示（↩）のままにする。
-    /// </summary>
     private static void ShowEnterKeyName(MenuItem item)
     {
         if (UsesMacPlatformConventions || item.InputGesture is not { Key: Key.Enter } gesture)
@@ -191,7 +178,6 @@ public sealed partial class MainWindow
         };
     }
 
-    /// <summary>ViewModel の Windows 表記（Ctrl+W）を、macOS では Command 表記へ読み替える。</summary>
     private static string? PlatformGesture(string? gesture)
         => UsesMacPlatformConventions ? gesture?.Replace("Ctrl+", "Cmd+", StringComparison.Ordinal) : gesture;
 }

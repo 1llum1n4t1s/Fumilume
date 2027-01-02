@@ -18,7 +18,6 @@ using static Fumilume.Tests.MainWindowE2ETestHelper;
 
 namespace Fumilume.Tests;
 
-/// <summary>実ファイルと実ウィンドウで、プレビューからの検索入力と関連付けラベルを検証する。</summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class GogoUiE2ETests(HeadlessAppFixture fixture)
 {
@@ -80,11 +79,9 @@ public sealed class GogoUiE2ETests(HeadlessAppFixture fixture)
         if (action == "open-panel-f3")
         {
             Assert.Equal("needle", panel.SearchPattern);
-            // F3は次の一致へ移動する操作なので、検索入力へ自動でフォーカスを奪わない。
             panel.GetVisualDescendants().OfType<TextBox>().First().Focus();
         }
 
-        // 検索欄へ実入力を送り、本文へ誤入力されないことも確かめる。
         var searchInput = Assert.IsType<TextBox>(scope.Window.FocusManager!.GetFocusedElement());
         Assert.Contains(searchInput, panel.GetVisualDescendants());
         scope.Window.KeyPress(Key.A, RawInputModifiers.Control, default, null);
@@ -121,7 +118,6 @@ public sealed class GogoUiE2ETests(HeadlessAppFixture fixture)
         var expected = scope.ViewModel.SettingsTab!.Associations;
         Assert.NotEmpty(expected);
         Assert.Equal(expected.Count, controls.Length);
-        // 状態を変更せずpeerを読むだけにし、OSの関連付けへ書き込まない。
         var observed = controls.Select(control => new
         {
             Item = Assert.IsType<FileAssociationItemViewModel>(control.DataContext),
@@ -142,8 +138,6 @@ public sealed class GogoUiE2ETests(HeadlessAppFixture fixture)
     {
         Assert.True(control.IsEffectivelyVisible);
         Assert.True(control.IsEffectivelyEnabled);
-        // 通常のHeadlessDrawingは実描画とフォント寸法・ヒット判定が異なるため、実ボタンの操作経路を通す。
-        // SkiaでのE2Eは座標から実ポインタ入力を送り、レイアウトとヒット判定も検証する。
         if (!HeadlessAppFixture.UsesSkia)
         {
             var button = Assert.IsType<Button>(control);

@@ -19,7 +19,6 @@ using Fumilume.Views;
 
 namespace Fumilume.Tests;
 
-/// <summary>メインウィンドウの結合テストが共有する、ウィンドウの組み立てと操作の補助。</summary>
 internal static class MainWindowTestKit
 {
     internal sealed class EmptyGrepService : IGrepService
@@ -46,8 +45,6 @@ internal static class MainWindowTestKit
 
         public WindowScope(double? width = null, double? height = null, IShellFileService? shell = null)
         {
-            // 起動時の更新確認は外部通信になるためテストでは切る。
-            // 右クリックメニューの検査では、実機のクリップボードやシェルに触れないよう偽のシェル操作を渡す。
             Window = new MainWindow(
                 new AppSettings { CheckUpdatesOnStartup = false },
                 shell ?? new FakeShellFileService(Path.Combine(Path.GetTempPath(), "unused")));

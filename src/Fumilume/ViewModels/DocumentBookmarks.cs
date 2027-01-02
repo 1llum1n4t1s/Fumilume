@@ -1,152 +1,337 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
 using AvaloniaEdit.Document;
 
 namespace Fumilume.ViewModels;
 
-/// <summary>
-/// sakura エディタのブックマーク（F_BOOKMARK_SET / NEXT / PREV / RESET / PATTERN）相当。
-///
-/// 印の持ち方は 2 つの要件を同時に満たす必要がある。
-///
-/// - 上に行を足しても印は同じ行に残る　→ 行番号では覚えられないので <see cref="TextAnchor"/> を使う
-/// - 印を付けた行が消えれば印も消える　→ アンカーだけでは足りない
-///
-/// 後者が厄介で、行頭に置いたアンカーはその行を削除しても「削除範囲の境界」に居るため生き残り、
-/// 次の行の頭へ滑ってしまう（<see cref="ILineTracker"/> で行の削除を追っても、AvaloniaEdit は
-/// 行を消すときに前後の行オブジェクトを併合するので、どの行が消えたのかを素直には取れない）。
-/// そこで、変更が起きる前に「削除範囲へ丸ごと収まる行」の印だけを自分で落としている。
-/// </summary>
 public sealed class DocumentBookmarks
 {
     private readonly TextDocument _document;
-    private readonly List<TextAnchor> _anchors = [];
+    private readonly List<int> _lines = [];
+    private int[]? _snapshot;
+    private LineSpan _pending;
+    private LineRules? _rules;
+    private bool _notify;
+    private bool _deferred;
 
     public DocumentBookmarks(TextDocument document)
     {
         _document = document;
         _document.Changing += OnDocumentChanging;
+        _document.Changed += OnDocumentChanged;
+        _document.UpdateFinished += OnUpdateFinished;
     }
 
-    /// <summary>印の増減を知らせる。エディタの描画側がこれを見て引き直す。</summary>
     public event EventHandler? Changed;
 
-    /// <summary>印の付いている行番号（昇順・重複なし）。</summary>
-    public IReadOnlyList<int> Lines
-    {
-        get
-        {
-            Prune();
-            return [.. _anchors.Select(anchor => anchor.Line).Distinct().Order()];
-        }
-    }
+    public IReadOnlyList<int> Lines => _snapshot ??= [.. _lines];
 
-    /// <summary>指定行の印を反転する。付けたときは <see langword="true"/>。</summary>
     public bool Toggle(int lineNumber)
     {
-        Prune();
-        var existing = _anchors.Where(anchor => anchor.Line == lineNumber).ToList();
-        if (existing.Count > 0)
+        var line = Math.Clamp(lineNumber, 1, _document.LineCount);
+        var index = _lines.BinarySearch(line);
+        if (index >= 0)
         {
-            foreach (var anchor in existing)
-            {
-                _anchors.Remove(anchor);
-            }
-
-            Changed?.Invoke(this, EventArgs.Empty);
-            return false;
+            _lines.RemoveAt(index);
+        }
+        else
+        {
+            _lines.Insert(~index, line);
         }
 
-        Add(lineNumber);
-        Changed?.Invoke(this, EventArgs.Empty);
-        return true;
+        Publish();
+        return index < 0;
     }
 
     public void Clear()
     {
-        if (_anchors.Count == 0)
+        if (_lines.Count == 0)
         {
             return;
         }
 
-        _anchors.Clear();
-        Changed?.Invoke(this, EventArgs.Empty);
+        _lines.Clear();
+        Publish();
     }
 
-    /// <summary>条件に合う行すべてへ印を付ける（sakura の「パターンに一致する行をマーク」相当）。</summary>
+    public void Restore(IEnumerable<int> lines)
+    {
+        var wanted = lines.Select(line => Math.Clamp(line, 1, _document.LineCount)).Distinct().Order().ToArray();
+        _lines.Clear();
+        _lines.AddRange(wanted);
+        Publish();
+    }
+
     public int MarkMatching(Func<string, bool> predicate)
     {
-        var marked = 0;
-        var alreadyMarked = Lines.ToHashSet();
+        var added = new List<int>();
         for (var number = 1; number <= _document.LineCount; number++)
         {
             var line = _document.GetLineByNumber(number);
-            if (!predicate(_document.GetText(line.Offset, line.Length)) || alreadyMarked.Contains(number))
+            if (predicate(_document.GetText(line.Offset, line.Length)) && _lines.BinarySearch(number) < 0)
             {
-                continue;
+                added.Add(number);
             }
-
-            Add(number);
-            marked++;
         }
 
-        if (marked > 0)
+        if (added.Count > 0)
         {
-            Changed?.Invoke(this, EventArgs.Empty);
+            Restore([.. _lines, .. added]);
         }
 
-        return marked;
+        return added.Count;
     }
 
-    /// <summary>指定行より後ろの最初の印。無ければ先頭へ回り込む（sakura と同じく巡回する）。</summary>
     public int? Next(int fromLine)
-    {
-        var lines = Lines;
-        return lines.Count == 0 ? null : lines.FirstOrDefault(line => line > fromLine, lines[0]);
-    }
+        => _lines.Count == 0 ? null : _lines.FirstOrDefault(line => line > fromLine, _lines[0]);
 
-    /// <summary>指定行より前の最後の印。無ければ末尾へ回り込む。</summary>
     public int? Previous(int fromLine)
+        => _lines.Count == 0 ? null : _lines.LastOrDefault(line => line < fromLine, _lines[^1]);
+
+    internal void EditAs(Func<Func<int, int?>> forward, Func<Func<int, int?>> backward, Action edit)
     {
-        var lines = Lines;
-        return lines.Count == 0 ? null : lines.LastOrDefault(line => line < fromLine, lines[^1]);
+        _rules = new LineRules(forward, backward);
+        try
+        {
+            edit();
+        }
+        finally
+        {
+            _rules = null;
+        }
     }
 
-    private void Add(int lineNumber)
+    internal void EditRangeAs(
+        int first, int last, Func<Func<int, int?>> forward, Func<Func<int, int?>> backward, Action edit)
     {
-        var clamped = Math.Clamp(lineNumber, 1, _document.LineCount);
-        var anchor = _document.CreateAnchor(_document.GetLineByNumber(clamped).Offset);
+        var count = _document.LineCount;
+        _deferred = true;
+        try
+        {
+            edit();
+        }
+        finally
+        {
+            _deferred = false;
+        }
 
-        // 行頭の印は、その行頭へ文字を差し込んでも行に残ってほしい。
-        anchor.MovementType = AnchorMovementType.AfterInsertion;
-        _anchors.Add(anchor);
-    }
-
-    /// <summary>削除で行ごと消える印を、変更が起きる前に落とす。</summary>
-    private void OnDocumentChanging(object? sender, DocumentChangeEventArgs args)
-    {
-        if (args.RemovalLength == 0 || _anchors.Count == 0)
+        if (!_document.UndoStack.AcceptChanges)
         {
             return;
         }
 
-        var start = args.Offset;
-        var end = args.Offset + args.RemovalLength;
-        var dropped = _anchors.RemoveAll(anchor =>
-        {
-            if (anchor.IsDeleted)
-            {
-                return true;
-            }
+        var shift = new LineShift(
+            this,
+            new LineSpan(first, last, count, false, false, false),
+            new LineSpan(first, last + _document.LineCount - count, _document.LineCount, false, false, false),
+            new LineRules(forward, backward));
+        shift.Apply();
+        _document.UndoStack.Push(shift);
+    }
 
-            // 改行まで含めて削除範囲へ収まっている行だけを「消えた行」とみなす。
-            var line = _document.GetLineByOffset(anchor.Offset);
-            return line.Offset >= start && line.Offset + line.TotalLength <= end;
-        });
+    private void Publish()
+    {
+        _snapshot = null;
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
 
-        if (dropped > 0)
+    private void OnDocumentChanging(object? sender, DocumentChangeEventArgs args)
+    {
+        if (_deferred || !_document.UndoStack.AcceptChanges)
         {
-            Changed?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        _pending = SpanOf(args.Offset, args.RemovalLength, args.InsertionLength);
+    }
+
+    private void OnDocumentChanged(object? sender, DocumentChangeEventArgs args)
+    {
+        if (_deferred || !_document.UndoStack.AcceptChanges)
+        {
+            return;
+        }
+
+        var span = _pending;
+        var rules = _rules;
+        _rules = null;
+        if (_document.LineCount == span.LineCount && rules is null)
+        {
+            return;
+        }
+
+        var shift = new LineShift(this, span, SpanOf(args.Offset, args.InsertionLength, args.RemovalLength), rules);
+        shift.Apply();
+        _document.UndoStack.Push(shift);
+    }
+
+    private LineSpan SpanOf(int offset, int removal, int insertion)
+    {
+        var end = offset + removal;
+        var first = _document.GetLineByOffset(offset);
+        var last = _document.GetLineByOffset(end);
+        var startsLine = offset == first.Offset;
+        var severalLines = last.LineNumber > first.LineNumber;
+        return new LineSpan(
+            first.LineNumber,
+            last.LineNumber,
+            _document.LineCount,
+            FirstRemoved: startsLine && severalLines && insertion == 0,
+            LastRemoved: severalLines && insertion == 0 && last.Length > 0 && end == last.EndOffset,
+            ContentMovesDown: startsLine && !severalLines && (removal == 0 || end < first.EndOffset));
+    }
+
+    private int IndexFrom(int line)
+    {
+        var index = _lines.BinarySearch(line);
+        return index < 0 ? ~index : index;
+    }
+
+    private int[] MarksIn(int first, int last)
+    {
+        var start = IndexFrom(first);
+        return [.. CollectionsMarshal.AsSpan(_lines)[start..IndexFrom(last + 1)]];
+    }
+
+    private void Exchange(int first, int last, int[] replacement, int delta)
+    {
+        var start = IndexFrom(first);
+        var count = IndexFrom(last + 1) - start;
+        var same = CollectionsMarshal.AsSpan(_lines).Slice(start, count).SequenceEqual(replacement);
+        if (same && (delta == 0 || start + count == _lines.Count))
+        {
+            return;
+        }
+
+        if (!same)
+        {
+            _lines.RemoveRange(start, count);
+            _lines.InsertRange(start, replacement);
+        }
+
+        Shift(CollectionsMarshal.AsSpan(_lines)[(start + replacement.Length)..], delta);
+        _snapshot = null;
+        _notify = true;
+    }
+
+    private static void Shift(Span<int> lines, int delta)
+    {
+        var blocks = MemoryMarshal.Cast<int, Vector<int>>(lines);
+        var step = new Vector<int>(delta);
+        foreach (ref var block in blocks)
+        {
+            block += step;
+        }
+
+        foreach (ref var line in lines[(blocks.Length * Vector<int>.Count)..])
+        {
+            line += delta;
         }
     }
 
-    private void Prune() => _anchors.RemoveAll(anchor => anchor.IsDeleted);
+    private void OnUpdateFinished(object? sender, EventArgs args)
+    {
+        if (_notify)
+        {
+            _notify = false;
+            Publish();
+        }
+    }
+
+    private sealed record LineRules(Func<Func<int, int?>> Forward, Func<Func<int, int?>> Backward);
+
+    private readonly record struct LineSpan(
+        int First, int Last, int LineCount, bool FirstRemoved, bool LastRemoved, bool ContentMovesDown)
+    {
+        public int? Map(int line, int end)
+        {
+            var kept = line == First ? !FirstRemoved : line < First || (line == Last && !LastRemoved);
+            return !kept ? null : line > First || (line == First && ContentMovesDown) ? end : line;
+        }
+    }
+
+    private sealed class LineShift(DocumentBookmarks owner, LineSpan forward, LineSpan backward, LineRules? rules)
+        : IUndoableOperation
+    {
+        private readonly int _delta = backward.LineCount - forward.LineCount;
+        private int[] _before = [];
+        private int[] _after = [];
+
+        private int OldEnd => forward.Last;
+
+        private int NewEnd => forward.Last + _delta;
+
+        private int First => Math.Min(forward.First, NewEnd);
+
+        public void Apply()
+        {
+            _before = owner.MarksIn(First, OldEnd);
+            _after = _before.Length == 0 ? [] : Normalize(_before.Select(Forward()).OfType<int>());
+            owner.Exchange(First, OldEnd, _after, _delta);
+        }
+
+        public void Undo()
+        {
+            var current = owner.MarksIn(First, NewEnd);
+            if (!current.AsSpan().SequenceEqual(_after))
+            {
+                _before = Carry(_before, Pairs().ToLookup(pair => pair.Old, pair => pair.New), _after, current, Backward());
+                _after = current;
+            }
+
+            owner.Exchange(First, NewEnd, _before, -_delta);
+        }
+
+        public void Redo()
+        {
+            var current = owner.MarksIn(First, OldEnd);
+            if (!current.AsSpan().SequenceEqual(_before))
+            {
+                _after = Carry(_after, Pairs().ToLookup(pair => pair.New, pair => pair.Old), _before, current, Forward());
+                _before = current;
+            }
+
+            owner.Exchange(First, OldEnd, _after, _delta);
+        }
+
+        private List<(int Old, int New)> Pairs()
+        {
+            var old = _before.ToHashSet();
+            var rest = _after.ToHashSet();
+            var map = Forward();
+            var pairs = _before.Select(line => (Old: line, New: map(line) ?? 0))
+                .Where(pair => rest.Contains(pair.New))
+                .ToList();
+            rest.ExceptWith(pairs.Select(pair => pair.New));
+            if (rest.Count > 0)
+            {
+                var back = Backward();
+                pairs.AddRange(rest.Select(line => (Old: back(line) ?? 0, New: line)).Where(pair => old.Contains(pair.Old)));
+            }
+
+            return pairs;
+        }
+
+        private static int[] Carry(
+            int[] target, ILookup<int, int> partners, int[] known, int[] current, Func<int, int?> map)
+        {
+            var present = current.ToHashSet();
+            return Normalize(target.Where(line => !partners[line].Any() || partners[line].Any(present.Contains))
+                .Concat(current.Except(known).Select(map).OfType<int>()));
+        }
+
+        private static int[] Normalize(IEnumerable<int> lines) => [.. lines.Distinct().Order()];
+
+        private Func<int, int?> Forward()
+        {
+            var map = rules?.Forward() ?? (line => forward.Map(line, NewEnd));
+            return line => map(line) is { } mapped ? Math.Clamp(mapped, First, NewEnd) : null;
+        }
+
+        private Func<int, int?> Backward()
+        {
+            var map = rules?.Backward() ?? (line => backward.Map(line, OldEnd));
+            return line => map(line) is { } mapped ? Math.Clamp(mapped, First, OldEnd) : null;
+        }
+    }
 }

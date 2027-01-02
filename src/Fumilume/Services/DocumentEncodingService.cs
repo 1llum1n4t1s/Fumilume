@@ -3,7 +3,6 @@ using Fumilume.Models;
 
 namespace Fumilume.Services;
 
-/// <summary>文書の文字コードを厳密に判定し、保存用のエンコーダーを提供する。</summary>
 internal static class DocumentEncodingService
 {
     private static readonly UTF8Encoding Utf8Strict = new(false, true);
@@ -18,39 +17,259 @@ internal static class DocumentEncodingService
     private static readonly UTF32Encoding Utf32BigEndianNoBomStrict = new(true, false, true);
     private static readonly Encoding ShiftJisStrict = CreateCodePageEncoding(932);
     private static readonly Encoding EucJpStrict = CreateCodePageEncoding(51932);
-    private static readonly Encoding Iso2022JpStrict = CreateCodePageEncoding(50220);
+    private static readonly Encoding Iso2022JpStrict = CreateCodePageEncoding(50221);
 
     public static TextDocumentContent Decode(byte[] bytes)
     {
         if (DetectUnicodeEncoding(bytes) is { } detected)
         {
-            return DecodeWith(bytes, detected.Kind, detected.PreambleLength, detected.Decoder);
+            return TryDecodeExact(bytes, detected.Kind, detected.PreambleLength, detected.Decoder)
+                ?? throw CreateUnsupportedEncodingException();
         }
 
-        // ISO-2022-JP はエスケープシーケンスが識別子になるため、UTF-8より先に判定する。
-        if (ContainsIso2022JpEscape(bytes) && TryDecode(bytes, Iso2022JpStrict, out var text))
+        if (ContainsIso2022JpEscape(bytes) && TryDecodeIso2022Jp(bytes) is { } iso)
         {
-            return CreateContent(text, DocumentEncoding.Iso2022Jp);
+            return iso;
         }
 
-        if (TryDecode(bytes, Utf8Strict, out text))
+        var narrow = TryDecodeExact(bytes, DocumentEncoding.Utf8, 0, Utf8Strict)
+            ?? TryDecodeExact(bytes, DocumentEncoding.EucJp, 0, EucJpStrict)
+            ?? TryDecodeExact(bytes, DocumentEncoding.ShiftJis, 0, ShiftJisStrict);
+        if (narrow is { Encoding: DocumentEncoding.ShiftJis }
+            && narrow.Text.AsSpan().ContainsAnyInRange('\uFF61', '\uFF9F')
+            && TryDecodeDuplicates(bytes, DocumentEncoding.EucJp) is { } duplicated
+            && IsConvincing(duplicated, null))
         {
-            return CreateContent(text, DocumentEncoding.Utf8);
+            return duplicated;
         }
 
-        // EUC-JP のバイト構造は Shift_JIS より狭い。先に厳密判定すると、一般的な日本語本文を
-        // Shift_JIS の半角文字列として誤って受け入れるのを避けられる。
-        if (TryDecode(bytes, EucJpStrict, out text))
+        if (narrow is null || narrow.Text.Contains('\0'))
         {
-            return CreateContent(text, DocumentEncoding.EucJp);
+            var wide = TryDecodeUtf16Lines(bytes, DocumentEncoding.Utf16LittleEndianNoBom)
+                ?? TryDecodeUtf16Lines(bytes, DocumentEncoding.Utf16BigEndianNoBom);
+            if (wide is not null)
+            {
+                return wide;
+            }
         }
 
-        if (TryDecode(bytes, ShiftJisStrict, out text))
+        return narrow
+            ?? TryDecodeDuplicates(bytes, DocumentEncoding.EucJp)
+            ?? TryDecodeDuplicates(bytes, DocumentEncoding.ShiftJis)
+            ?? throw CreateUnsupportedEncodingException();
+    }
+
+    public static TextDocumentContent Decode(byte[] bytes, DocumentEncoding preferred)
+    {
+        TextDocumentContent? detected = null;
+        InvalidDataException? failure = null;
+        try
         {
-            return CreateContent(text, DocumentEncoding.ShiftJis);
+            detected = Decode(bytes);
+        }
+        catch (InvalidDataException ex)
+        {
+            failure = ex;
         }
 
-        throw CreateUnsupportedEncodingException();
+        return TryDecodePreferred(bytes, preferred, detected) ?? detected ?? throw failure!;
+    }
+
+    private static TextDocumentContent? TryDecodePreferred(
+        byte[] bytes,
+        DocumentEncoding preferred,
+        TextDocumentContent? detected)
+    {
+        var encoder = GetEncoding(preferred);
+        if (encoder.Preamble.Length > 0
+            || preferred == detected?.Encoding
+            || HasByteOrderMark(bytes)
+            || detected is not null && HasRecognizableStructure(detected.Encoding)
+            || preferred == DocumentEncoding.Iso2022Jp && HasUnsupportedDesignation(bytes))
+        {
+            return null;
+        }
+
+        var candidate = preferred == DocumentEncoding.Iso2022Jp
+            ? TryDecodeIso2022Jp(bytes)
+            : TryDecodeExact(bytes, preferred, 0, encoder)
+                ?? (preferred is DocumentEncoding.ShiftJis or DocumentEncoding.EucJp
+                    ? TryDecodeDuplicates(bytes, preferred)
+                    : null);
+        if (candidate is null || detected is null)
+        {
+            return candidate;
+        }
+
+        var wide = preferred != DocumentEncoding.Iso2022Jp && HasRecognizableStructure(preferred);
+        if (wide && !LooksLikeText(candidate.Text))
+        {
+            return null;
+        }
+
+        return IsConvincing(detected, wide ? candidate.Text : null) ? null : candidate;
+    }
+
+    private static bool IsConvincing(TextDocumentContent detected, string? wideText)
+    {
+        if (detected.Encoding == DocumentEncoding.Utf8)
+        {
+            return !Ascii.IsValid(detected.Text)
+                || wideText is not null && wideText.AsSpan().ContainsAnyExceptInRange('\u3000', '\u30FF');
+        }
+
+        var text = detected.Text.AsSpan();
+        return text.ContainsAnyInRange('\u3041', '\u30FA')
+            && !text.ContainsAnyInRange('\uFF61', '\uFF9F')
+            && LooksLikeText(detected.Text);
+    }
+
+    private static bool LooksLikeText(string text)
+    {
+        foreach (var unit in text)
+        {
+            var expected = unit switch
+            {
+                '\t' or '\n' or '\r' or '\f' => true,
+                < ' ' or >= '\u007F' and <= '\u009F' => false,
+                <= '\u052F' => true,
+                >= '\u2000' and <= '\u27FF' => true,
+                >= '\u3000' and <= '\u30FF' => true,
+                >= '\u3400' and <= '\u9FFF' => true,
+                >= '\uD800' and <= '\uDFFF' => true,
+                >= '\uF900' and <= '\uFAFF' => true,
+                >= '\uFF00' and <= '\uFFEF' => true,
+                _ => false,
+            };
+            if (!expected)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasRecognizableStructure(DocumentEncoding encoding)
+        => encoding is DocumentEncoding.Utf16LittleEndianNoBom or DocumentEncoding.Utf16BigEndianNoBom
+            or DocumentEncoding.Utf32LittleEndianNoBom or DocumentEncoding.Utf32BigEndianNoBom
+            or DocumentEncoding.Iso2022Jp;
+
+    private static bool HasByteOrderMark(ReadOnlySpan<byte> bytes)
+        => bytes.StartsWith(Utf8BomStrict.Preamble)
+            || bytes.StartsWith(Utf16LittleEndianStrict.Preamble)
+            || bytes.StartsWith(Utf16BigEndianStrict.Preamble)
+            || bytes.StartsWith(Utf32BigEndianStrict.Preamble);
+
+    private static TextDocumentContent? TryDecodeUtf16Lines(byte[] bytes, DocumentEncoding encoding)
+    {
+        if (bytes.Length % 2 != 0
+            || TryDecodeExact(bytes, encoding, 0, GetEncoding(encoding)) is not { } content)
+        {
+            return null;
+        }
+
+        return content.Text.AsSpan().IndexOfAny('\r', '\n') >= 0 && LooksLikeText(content.Text) ? content : null;
+    }
+
+    private static TextDocumentContent? TryDecodeExact(
+        byte[] bytes,
+        DocumentEncoding encoding,
+        int preambleLength,
+        Encoding decoder)
+    {
+        string text;
+        try
+        {
+            text = decoder.GetString(bytes, preambleLength, bytes.Length - preambleLength);
+        }
+        catch (DecoderFallbackException)
+        {
+            return null;
+        }
+
+        return CreateContent(text, encoding);
+    }
+
+    private static TextDocumentContent? TryDecodeIso2022Jp(byte[] bytes)
+    {
+        try
+        {
+            var text = Iso2022JpStrict.GetString(bytes);
+            var encoded = Iso2022JpStrict.GetBytes(text);
+            if (encoded.AsSpan().SequenceEqual(bytes))
+            {
+                return CreateContent(text, DocumentEncoding.Iso2022Jp);
+            }
+
+            return string.Equals(Iso2022JpStrict.GetString(encoded), text, StringComparison.Ordinal)
+                ? CreateContent(text, DocumentEncoding.Iso2022Jp) with { OriginalBytes = bytes }
+                : null;
+        }
+        catch (Exception ex) when (ex is DecoderFallbackException or EncoderFallbackException)
+        {
+            return TryDecodeDuplicates(bytes, DocumentEncoding.Iso2022Jp);
+        }
+    }
+
+    private static TextDocumentContent? TryDecodeDuplicates(byte[] bytes, DocumentEncoding encoding)
+    {
+        var strict = GetEncoding(encoding);
+        var text = CodePagesEncodingProvider.Instance.GetEncoding(strict.CodePage)!.GetString(bytes);
+        if (text.Contains('\0') || text.AsSpan().Count('\u30FB') != CountMiddleDots(bytes, encoding))
+        {
+            return null;
+        }
+
+        try
+        {
+            return string.Equals(strict.GetString(strict.GetBytes(text)), text, StringComparison.Ordinal)
+                ? CreateContent(text, encoding) with { OriginalBytes = bytes }
+                : null;
+        }
+        catch (Exception ex) when (ex is DecoderFallbackException or EncoderFallbackException)
+        {
+            return null;
+        }
+    }
+
+    private static int CountMiddleDots(ReadOnlySpan<byte> bytes, DocumentEncoding encoding)
+    {
+        var count = 0;
+        var doubleByte = encoding != DocumentEncoding.Iso2022Jp;
+        for (var index = 0; index < bytes.Length; index++)
+        {
+            var first = bytes[index];
+            var second = index + 1 < bytes.Length ? bytes[index + 1] : (byte)0;
+            if (encoding == DocumentEncoding.Iso2022Jp)
+            {
+                if (first == 0x1B && index + 2 < bytes.Length)
+                {
+                    doubleByte = second == (byte)'$';
+                    index += 2;
+                }
+                else if (doubleByte && first > 0x20)
+                {
+                    count += first == 0x21 && second == 0x26 ? 1 : 0;
+                    index++;
+                }
+            }
+            else if (encoding == DocumentEncoding.ShiftJis)
+            {
+                if (first is >= 0x81 and <= 0x9F or >= 0xE0 and <= 0xFC)
+                {
+                    count += first == 0x81 && second == 0x45 ? 1 : 0;
+                    index++;
+                }
+            }
+            else if (first >= 0x8E && first != 0xFF && first != 0xA0)
+            {
+                count += first == 0xA1 && second == 0xA6 ? 1 : 0;
+                index += first == 0x8F ? 2 : 1;
+            }
+        }
+
+        return count;
     }
 
     public static Encoding GetEncoding(DocumentEncoding encoding)
@@ -115,44 +334,12 @@ internal static class DocumentEncodingService
         return false;
     }
 
-    private static TextDocumentContent DecodeWith(
-        byte[] bytes,
-        DocumentEncoding encoding,
-        int preambleLength,
-        Encoding decoder)
-    {
-        try
-        {
-            var text = decoder.GetString(bytes, preambleLength, bytes.Length - preambleLength);
-            return CreateContent(text, encoding);
-        }
-        catch (DecoderFallbackException ex)
-        {
-            throw CreateUnsupportedEncodingException(ex);
-        }
-    }
-
     private static TextDocumentContent CreateContent(string text, DocumentEncoding encoding)
         => new(text, encoding, DetectNewLine(text));
-
-    private static bool TryDecode(byte[] bytes, Encoding decoder, out string text)
-    {
-        try
-        {
-            text = decoder.GetString(bytes);
-            return true;
-        }
-        catch (DecoderFallbackException)
-        {
-            text = string.Empty;
-            return false;
-        }
-    }
 
     private static (DocumentEncoding Kind, int PreambleLength, Encoding Decoder)? DetectUnicodeEncoding(
         ReadOnlySpan<byte> bytes)
     {
-        // UTF-32 LE のBOMはUTF-16 LEのBOMで始まるため、必ずUTF-32を先に調べる。
         if (bytes.Length >= 4
             && bytes[0] == 0xFF && bytes[1] == 0xFE && bytes[2] == 0x00 && bytes[3] == 0x00)
         {
@@ -212,28 +399,19 @@ internal static class DocumentEncodingService
     private static InvalidDataException CreateUnsupportedEncodingException(Exception? innerException = null)
         => new("対応している文字コードとして判定できませんでした。", innerException);
 
-    private static bool ContainsIso2022JpEscape(ReadOnlySpan<byte> bytes)
+    private static bool HasUnsupportedDesignation(ReadOnlySpan<byte> bytes)
     {
-        var offset = 0;
-        while (offset + 2 < bytes.Length)
+        while (bytes.IndexOf((byte)0x1B) is >= 0 and var index)
         {
-            var relative = bytes[offset..].IndexOf((byte)0x1B);
-            if (relative < 0)
+            bytes = bytes[(index + 1)..];
+            if (bytes is [] or [(byte)'$'] or [(byte)'('] or [(byte)'&'])
             {
-                return false;
+                return true;
             }
 
-            var index = offset + relative;
-            offset = index + 1;
-            if (index + 2 >= bytes.Length)
-            {
-                return false;
-            }
-
-            var second = bytes[index + 1];
-            var third = bytes[index + 2];
-            if ((second == (byte)'(' && third is (byte)'B' or (byte)'I' or (byte)'J')
-                || (second == (byte)'$' && third is (byte)'@' or (byte)'B'))
+            if (bytes is [(byte)'&', ..]
+                || bytes is [(byte)'$', not ((byte)'@' or (byte)'B'), ..]
+                || bytes is [(byte)'(', not ((byte)'B' or (byte)'J' or (byte)'I'), ..])
             {
                 return true;
             }
@@ -242,8 +420,19 @@ internal static class DocumentEncodingService
         return false;
     }
 
+    private static bool ContainsIso2022JpEscape(ReadOnlySpan<byte> bytes)
+        => !HasUnsupportedDesignation(bytes)
+            && (bytes.IndexOf("\u001b$@"u8) >= 0
+                || bytes.IndexOf("\u001b$B"u8) >= 0
+                || bytes.IndexOf("\u001b(I"u8) >= 0);
+
     private static bool LooksLikeBomlessUtf16(ReadOnlySpan<byte> bytes, bool bigEndian)
     {
+        if (bytes.Length == 2)
+        {
+            return bytes[bigEndian ? 0 : 1] == 0 && bytes[bigEndian ? 1 : 0] != 0;
+        }
+
         var units = Math.Min(bytes.Length / 2, 2048);
         if (units < 2 || bytes.Length % 2 != 0)
         {
@@ -264,6 +453,13 @@ internal static class DocumentEncodingService
 
     private static bool LooksLikeBomlessUtf32(ReadOnlySpan<byte> bytes, bool bigEndian)
     {
+        if (bytes.Length == 4)
+        {
+            return bigEndian
+                ? bytes[0] == 0 && bytes[1] == 0 && bytes[2] is < 0xD8 or > 0xDF && bytes[3] != 0
+                : bytes[0] != 0 && bytes[1] is < 0xD8 or > 0xDF && bytes[2] == 0 && bytes[3] == 0;
+        }
+
         var units = Math.Min(bytes.Length / 4, 1024);
         if (units < 2 || bytes.Length % 4 != 0)
         {
@@ -294,7 +490,6 @@ internal static class DocumentEncodingService
 
     private static string DetectNewLine(string text)
     {
-        // 最初に現れる改行文字だけで決まる。CR の直後が LF なら CRLF、単独の CR なら CR。
         var first = text.AsSpan().IndexOfAny('\r', '\n');
         if (first < 0)
         {

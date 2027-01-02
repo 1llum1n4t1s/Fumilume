@@ -2,7 +2,6 @@ using Fumilume.Services;
 
 namespace Fumilume.Tests;
 
-/// <summary>DocumentFileService.NormalizeNewLines。保存時に本文の改行を文書の改行へそろえる純粋関数。</summary>
 public sealed class NormalizeNewLinesTests
 {
     [Theory]

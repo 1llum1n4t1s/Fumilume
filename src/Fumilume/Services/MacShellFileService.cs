@@ -4,17 +4,17 @@ using Avalonia.Platform.Storage;
 
 namespace Fumilume.Services;
 
-/// <summary>
-/// macOS 向けの <see cref="IShellFileService"/>。ごみ箱は NSFileManager、転送は <see cref="ManagedFileTransfer"/>、
-/// クリップボードは Avalonia の <see cref="IClipboard"/>、表示・ターミナルは <c>/usr/bin/open</c>。プロパティは出さない。
-/// </summary>
 public sealed class MacShellFileService(Func<IClipboard?> getClipboard, Func<IStorageProvider?> getStorageProvider)
     : IShellFileService
 {
     private const string OpenCommand = "/usr/bin/open";
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(5);
 
-    private readonly MacFileClipboard _clipboard = new(getClipboard, getStorageProvider);
+    private readonly MacFileClipboard _clipboard = new(
+        getClipboard,
+        getStorageProvider,
+        MacObjCInterop.PasteboardChangeCount,
+        MacObjCInterop.PasteboardFileUrls, MacObjCInterop.ResolveFileUrl);
 
     public bool CanShowProperties => false;
 
@@ -35,17 +35,20 @@ public sealed class MacShellFileService(Func<IClipboard?> getClipboard, Func<ISt
     public Task<bool> SetFileClipboardAsync(IReadOnlyList<string> paths, bool isCut)
         => _clipboard.SetAsync(paths, isCut);
 
+    public Task<PreparedClipboard> PrepareFileClipboardAsync(IReadOnlyList<string> paths, bool isCut)
+        => _clipboard.PrepareAsync(paths, isCut);
+
+    public long ClipboardSequence => MacObjCInterop.PasteboardChangeCount();
+
     public Task<FileClipboardContent?> GetFileClipboardAsync() => _clipboard.GetAsync();
 
     public Task<bool> HasFileClipboardAsync() => _clipboard.HasAsync();
 
     public Task<bool> ClearFileClipboardIfUnchangedAsync(long token) => _clipboard.ClearIfUnchangedAsync(token);
 
-    /// <summary>Finder で選択状態にして表示する。</summary>
     public ShellOperationResult Reveal(string path) => RunOpen("-R", path);
 
-    /// <summary>Finder でフォルダの中身を開く。</summary>
-    public ShellOperationResult OpenFolder(string folder) => RunOpen("-a", "Finder", folder); // Foo.app などのパッケージを起動させず、フォルダとして開く
+    public ShellOperationResult OpenFolder(string folder) => RunOpen("-a", "Finder", folder);
 
     public ShellOperationResult OpenTerminal(string folder) => RunOpen("-a", "Terminal", folder);
 
@@ -77,7 +80,7 @@ public sealed class MacShellFileService(Func<IClipboard?> getClipboard, Func<ISt
         {
             if (string.Equals(full, target, StringComparison.Ordinal))
             {
-                return ShellOperationResult.Success([new ShellTransfer(full, target)]);
+                return ShellOperationResult.Success([new ShellTransfer(full, target, MovedWhole: true)]);
             }
 
             if (string.Equals(full, target, StringComparison.OrdinalIgnoreCase))
@@ -91,7 +94,7 @@ public sealed class MacShellFileService(Func<IClipboard?> getClipboard, Func<ISt
             }
 
             MoveItem(full, target, isDirectory);
-            return ShellOperationResult.Success([new ShellTransfer(full, target)]);
+            return ShellOperationResult.Success([new ShellTransfer(full, target, MovedWhole: true)]);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -99,10 +102,6 @@ public sealed class MacShellFileService(Func<IClipboard?> getClipboard, Func<ISt
         }
     }
 
-    /// <summary>
-    /// 大文字小文字だけの改名。大文字小文字を区別しない APFS では「変更先が既にある」と見なされて通らないことがあるため、
-    /// 一時名を経由する。区別するボリュームで別の名前の項目が実在するときは断る。
-    /// </summary>
     private static ShellOperationResult RenameCaseOnly(string full, string target, string parent, string newName, bool isDirectory)
     {
         var oldName = Path.GetFileName(full);
@@ -127,7 +126,7 @@ public sealed class MacShellFileService(Func<IClipboard?> getClipboard, Func<ISt
             return ShellOperationResult.Failed(ex.Message);
         }
 
-        return ShellOperationResult.Success([new ShellTransfer(full, target)]);
+        return ShellOperationResult.Success([new ShellTransfer(full, target, MovedWhole: true)]);
     }
 
     private static void MoveItem(string source, string target, bool isDirectory)

@@ -14,11 +14,6 @@ using static Fumilume.Tests.MainWindowE2ETestHelper;
 
 namespace Fumilume.Tests;
 
-/// <summary>
-/// 実ファイルを実ウィンドウへ読み込み、定義の選択・テーマ変更・強調表示の切替がエディターへ届くことを確かめる。
-/// 構文の境界ケースと役割ごとの色は <see cref="SyntaxHighlightingServiceTests"/> が速く確かめるので、
-/// ここでは配線の確認に要る代表のトークンだけを見る。
-/// </summary>
 [Collection(HeadlessAppCollection.Name)]
 public sealed class SyntaxHighlightingE2ETests(HeadlessAppFixture fixture)
 {
@@ -35,7 +30,6 @@ public sealed class SyntaxHighlightingE2ETests(HeadlessAppFixture fixture)
         afterbasic = 42
         """";
 
-    /// <summary>テーマ切替を跨いで、役割ごとに 1 つずつ（コメント・プロパティ・文字列・節・真偽・数値）。</summary>
     private static readonly Probe[] TomlProbes =
     [
         new("# first comment", "Comment"), new("quoted.key", "Property"),
@@ -72,14 +66,12 @@ public sealed class SyntaxHighlightingE2ETests(HeadlessAppFixture fixture)
         CheckTokens(scope.Editor, TomlProbes, dark: false);
         Assert.False(original.IsModified);
 
-        // 定義の無い形式へ切り替えると、強調表示が外れても編集は続けられる。
         scope.Open("plain.unlisted-syntax", "name = \"value # text\"");
         Assert.Null(scope.Editor.SyntaxHighlighting);
         scope.Editor.Document.Insert(scope.Editor.Document.TextLength, "\neditable");
         Assert.EndsWith("\neditable", scope.Model.SelectedDocument!.Text);
     });
 
-    /// <summary>長い 1 行を実際に開いて描くところまでの時間。強調表示だけの時間はサービス側が見る。</summary>
     [Fact]
     public void ALongPartialLineDoesNotBlockFileOpeningAndLayout() => fixture.Run(() =>
     {
@@ -226,18 +218,14 @@ public sealed class SyntaxHighlightingE2ETests(HeadlessAppFixture fixture)
 
     private sealed class Scope : IDisposable
     {
-        public string StoragePath { get; }
+        private readonly TemporaryStorage _storage = new();
+        public string StoragePath => _storage.Path;
         public MainWindow Window { get; }
         public MainWindowViewModel Model { get; }
         public TextEditor Editor { get; }
 
         public Scope()
         {
-            var root = Environment.GetEnvironmentVariable("FUMILUME_SYNTAX_TEST_ROOT")
-                ?? Path.Combine(Path.GetTempPath(), "Codex", "Fumilume", $"syntax-{Guid.NewGuid():N}");
-            StoragePath = SafeExternalDirectory(Path.Combine(root, Guid.NewGuid().ToString("N")));
-            Directory.CreateDirectory(StoragePath);
-            AppStoragePaths.OverrideDirectory(StoragePath);
             Window = new MainWindow(new AppSettings { RestoreSession = false, CheckUpdatesOnStartup = false });
             Model = (MainWindowViewModel)Window.DataContext!;
             Window.RequestedThemeVariant = ThemeVariant.Light;
@@ -261,8 +249,7 @@ public sealed class SyntaxHighlightingE2ETests(HeadlessAppFixture fixture)
             Model.Options.RestoreSession = true;
             Window.Close();
             Dispatcher.UIThread.RunJobs();
-            AppStoragePaths.OverrideDirectory(null);
-            // 今回の一時物は実行担当がPrunlet CLIをCMDから直接呼び、検証後に清掃する。
+            _storage.Dispose();
         }
     }
 }

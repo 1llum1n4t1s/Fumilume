@@ -3,9 +3,6 @@ using System.Runtime.Versioning;
 
 namespace Fumilume.Tests;
 
-/// <summary>IFileOperation を通す実ファイル操作の検証。テストではシェル UI（進捗・エラー・確認ダイアログ）を出さない。
-/// このテストでは削除（ごみ箱が無効な環境では完全削除の確認が出る）・クリップボード書き込み・
-/// ターミナル／エクスプローラー／プロパティの起動を呼ばない（ランチャーは起動引数の組み立てだけを検証する）。</summary>
 [SupportedOSPlatform("windows")]
 public sealed class WindowsShellFileServiceTests : IDisposable
 {
@@ -33,7 +30,7 @@ public sealed class WindowsShellFileServiceTests : IDisposable
 
         var target = Path.Combine(_root, "b.txt");
         Assert.True(result.IsSuccess, result.ErrorMessage);
-        Assert.Equal(new ShellTransfer(source, target), Assert.Single(result.Completed));
+        Assert.Equal(new ShellTransfer(source, target, MovedWhole: true), Assert.Single(result.Completed));
         Assert.False(File.Exists(source));
         Assert.Equal("body", File.ReadAllText(target));
     }
@@ -96,8 +93,23 @@ public sealed class WindowsShellFileServiceTests : IDisposable
 
         var renamed = Path.Combine(_root, "renamed");
         Assert.True(result.IsSuccess, result.ErrorMessage);
-        Assert.Equal(new ShellTransfer(folder, renamed), Assert.Single(result.Completed));
+        Assert.Equal(new ShellTransfer(folder, renamed, MovedWhole: true), Assert.Single(result.Completed));
         Assert.True(File.Exists(Path.Combine(renamed, "inner.txt")));
+    }
+
+    [Fact]
+    public async Task Transfer_MarksOnlyAFolderThatMovedWhole()
+    {
+        var whole = Path.GetDirectoryName(MakeFile(@"from\whole\a.txt"))!;
+        var merged = Path.GetDirectoryName(MakeFile(@"from\merged\b.txt"))!;
+        var destination = Path.Combine(_root, "to");
+        MakeFile(@"to\merged\c.txt");
+
+        var result = await _service.TransferAsync([whole, merged], destination, move: true, renameOnCollision: false);
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.True(Assert.Single(result.Completed, item => item.Source == whole).MovedWhole);
+        Assert.False(Assert.Single(result.Completed, item => item.Source == merged).MovedWhole);
     }
 
     [Fact]

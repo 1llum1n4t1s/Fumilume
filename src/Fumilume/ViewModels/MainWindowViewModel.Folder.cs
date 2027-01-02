@@ -1,5 +1,5 @@
-using System.Collections.ObjectModel;
 using System.ComponentModel;
+using Avalonia.Collections;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -10,6 +10,7 @@ namespace Fumilume.ViewModels;
 public sealed partial class MainWindowViewModel
 {
     private readonly FolderTreeService _folderTreeService = new();
+    private readonly FolderListingQueue _listings = new();
     private CancellationTokenSource _folderLifetime = new();
     private IDisposable? _folderWatcher;
     private long _folderGeneration;
@@ -21,17 +22,14 @@ public sealed partial class MainWindowViewModel
     private bool _folderRevealStale;
     private bool _folderTreeVisibleCache;
 
-    public ObservableCollection<FolderTreeNode> FolderRoots { get; } = [];
+    public FolderTreeRows FolderRows { get; } = new();
+    public AvaloniaList<FolderTreeNode> FolderRoots => FolderRows.Roots;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasFolder))]
     private string? _folderPath;
     public bool HasFolder => FolderPath is not null;
     [ObservableProperty] private FolderTreeNode? _selectedFolderNode;
-    /// <summary>
-    /// エクスプローラー面を選んでいるか。左ペインは 1 面だけを出すので <see cref="SidePanel"/> の選択と同義。
-    /// false にすると直前の面（無ければアウトライン）へ戻す。
-    /// </summary>
     public bool IsFolderTreeVisible
     {
         get => SidePanel.IsExplorerPanel;
@@ -46,7 +44,6 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    /// <summary>保存形式の互換のためだけに残す。左ペインは上下に分割しない。</summary>
     [ObservableProperty] private double _sidebarSplitRatio = 0.5;
 
     [RelayCommand]
@@ -62,7 +59,6 @@ public sealed partial class MainWindowViewModel
         await OpenFolderPathCoreAsync(path);
     }
 
-    /// <param name="openSidePanel">起動時の復元では false。利用者が閉じたサイドパネルは開かず、面だけを切り替える。</param>
     private async Task OpenFolderPathCoreAsync(string path, bool openSidePanel = true)
     {
         if (_folderDisposed) return;
@@ -78,8 +74,8 @@ public sealed partial class MainWindowViewModel
             if (openSidePanel) IsFolderTreeVisible = true;
             else SidePanel.Kind = SidePanelKind.Explorer;
             var name = Path.GetFileName(fullPath);
-            var root = CreateFolderNode(new(fullPath, string.IsNullOrEmpty(name) ? fullPath : name, true, false));
-            FolderRoots.Add(root);
+            var root = CreateFolderNode(new(fullPath, string.IsNullOrEmpty(name) ? fullPath : name, true, false), null);
+            FolderRows.AddRoot(root);
             try
             {
                 var token = _folderLifetime.Token;
@@ -98,7 +94,8 @@ public sealed partial class MainWindowViewModel
             }
             catch (Exception ex) when (FolderTreeService.IsFileSystemError(ex))
             {
-                StatusMessage = $"フォルダーの変更を監視できません: {ex.Message}";
+                if (generation == _folderGeneration && !_folderDisposed)
+                    StatusMessage = $"フォルダーの変更を監視できません: {ex.Message}";
             }
             if (generation != _folderGeneration || _folderDisposed) return;
             root.IsExpanded = true;
@@ -113,55 +110,36 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    private FolderTreeNode CreateFolderNode(FolderTreeEntry entry)
-        => new(entry, node => _ = LoadFolderNodeAsync(node, _folderGeneration));
-
-    /// <summary>
-    /// 列挙結果に合わせて <paramref name="target"/> を更新する。同一ノードを外さず更新し、
-    /// TreeView の選択・キーボードフォーカスと展開状態を維持する。
-    /// </summary>
-    private static FolderTreeNode[] MergeNodes(
-        ObservableCollection<FolderTreeNode> target,
-        IReadOnlyList<FolderTreeEntry> entries,
-        Func<FolderTreeEntry, FolderTreeNode> create)
+    private void StartWhenIdle(FolderTreeRows rows, Action start)
     {
-        var previous = new Dictionary<string, FolderTreeNode>(StringComparer.OrdinalIgnoreCase);
-        foreach (var child in target.Where(child => !child.IsPlaceholder))
-            previous.TryAdd(child.FullPath, child);
-        var next = new FolderTreeNode[entries.Count];
-        var isNew = new bool[entries.Count];
-        for (var index = 0; index < next.Length; index++)
+        if (rows.IsBatching) _ = _listings.ApplyAsync(rows, start);
+        else start();
+    }
+
+    private FolderTreeNode CreateFolderNode(FolderTreeEntry entry, FolderTreeNode? parent)
+        => new(entry, parent, node =>
         {
-            var entry = entries[index];
-            if (previous.TryGetValue(entry.FullPath, out var old)
-                && old.Name == entry.Name && old.IsDirectory == entry.IsDirectory
-                && old.IsReparsePoint == entry.IsReparsePoint)
-            {
-                next[index] = old;
-            }
-            else
-            {
-                next[index] = create(entry);
-                isNew[index] = true;
-            }
-        }
-        for (var index = 0; index < next.Length; index++)
-        {
-            var child = next[index];
-            if (isNew[index])
-            {
-                // 作り直した節は target にまだ無いので、位置を探さず挿入だけする。
-                target.Insert(index, child);
-                continue;
-            }
-            if (index < target.Count && ReferenceEquals(target[index], child))
-                continue;
-            var oldIndex = target.IndexOf(child);
-            if (oldIndex < 0) target.Insert(index, child);
-            else if (oldIndex != index) target.Move(oldIndex, index);
-        }
-        while (target.Count > next.Length) target.RemoveAt(target.Count - 1);
-        return next;
+            FolderRows.OnExpansionChanged(node);
+            if (!node.IsExpanded) return;
+            var generation = _folderGeneration;
+            StartWhenIdle(FolderRows, () => _ = LoadFolderNodeAsync(node, generation));
+        });
+
+    private readonly List<(string Path, bool Computer, long Selections)> _treeOpenings = [];
+    private long _treeSelections;
+    private FolderTreeNode? _followedNode;
+
+    private bool SelectedAnotherNodeWhileOpening(bool computer)
+        => (SelectedDocument?.FilePath ?? SelectedPdf?.FilePath) is { } path
+           && _treeOpenings.FindLast(opening => opening.Computer == computer && FileNameRules.ArePathsEqual(opening.Path, path))
+               is { Path: not null } last
+           && last.Selections != _treeSelections;
+
+    internal void KeepTreeSelection()
+    {
+        ++_treeSelections;
+        if (SidePanel.IsFolderTreePanel) ++_computerRevealGeneration;
+        else ++_folderRevealGeneration;
     }
 
     [RelayCommand]
@@ -181,25 +159,22 @@ public sealed partial class MainWindowViewModel
         _folderLifetime.Cancel();
         _folderLifetime.Dispose();
         _folderLifetime = new();
-        FolderRoots.Clear();
+        FolderRows.Reset();
         SelectedFolderNode = null;
     }
 
-    /// <summary>
-    /// エクスプローラーとフォルダツリー（PC 全体）が共有するノード読込の差分。
-    /// 世代と中止トークンは読み込みのたびに今の値を読み直すため、関数で受ける。
-    /// </summary>
     private sealed record TreeLoader(
         Func<long> CurrentGeneration,
         Func<CancellationToken> Token,
         bool HideSystem,
         bool ReportListError,
-        Func<FolderTreeEntry, FolderTreeNode> Create);
+        FolderTreeRows Rows,
+        Func<FolderTreeEntry, FolderTreeNode?, FolderTreeNode> Create);
 
     private TreeLoader? _explorerLoader;
 
     private TreeLoader ExplorerLoader => _explorerLoader ??= new(
-        () => _folderGeneration, () => _folderLifetime.Token, HideSystem: false, ReportListError: true, CreateFolderNode);
+        () => _folderGeneration, () => _folderLifetime.Token, HideSystem: false, ReportListError: true, FolderRows, CreateFolderNode);
 
     private Task LoadFolderNodeAsync(FolderTreeNode node, long generation, bool refresh = false)
         => LoadTreeNodeAsync(ExplorerLoader, node, generation, refresh);
@@ -224,12 +199,22 @@ public sealed partial class MainWindowViewModel
         var version = ++node.LoadVersion;
         try
         {
-            var listing = await _folderTreeService.ListAsync(node.FullPath, loader.Token(), loader.HideSystem);
-            if (generation != loader.CurrentGeneration() || version != node.LoadVersion || _folderDisposed) return;
-            var next = MergeNodes(node.Children, listing.Entries, loader.Create);
-            node.ErrorMessage = listing.ErrorMessage;
-            node.IsLoaded = true;
-            if (loader.ReportListError && listing.ErrorMessage is not null) StatusMessage = listing.ErrorMessage;
+            FolderTreeNode[]? next = null;
+            string? error = null;
+            await _listings.ApplyListingAsync(
+                loader.Rows,
+                _folderTreeService.ListAsync(node.FullPath, loader.Token(), loader.HideSystem),
+                listing =>
+                {
+                    if (generation != loader.CurrentGeneration() || version != node.LoadVersion || _folderDisposed) return;
+                    next = loader.Rows.Merge(node, listing.Entries, loader.Create);
+                    node.ErrorMessage = error = listing.ErrorMessage;
+                    node.IsLoaded = true;
+                });
+            if (next is null || generation != loader.CurrentGeneration()) return;
+            if (error is not null
+                && (loader.ReportListError || (await _files.ResolvePathAsync(node.FullPath)).UnusableName is not null))
+                StatusMessage = error;
             if (refresh)
             {
                 foreach (var child in next.Where(child => child.IsLoaded || child.IsExpanded))
@@ -240,10 +225,6 @@ public sealed partial class MainWindowViewModel
         finally { if (version == node.LoadVersion) node.IsLoading = false; }
     }
 
-    /// <summary>
-    /// <paramref name="node"/> から <paramref name="segments"/> を順に読み込んで展開し、最後のノードを返す。
-    /// 途中で世代が変わった・見つからないときは <see langword="null"/>。
-    /// </summary>
     private async Task<FolderTreeNode?> WalkToNodeAsync(
         TreeLoader loader, FolderTreeNode node, string[] segments, long generation, Func<bool> isStale)
     {
@@ -259,7 +240,6 @@ public sealed partial class MainWindowViewModel
         return node;
     }
 
-    /// <summary>開いているツリー（エクスプローラー・フォルダツリー）をすべて読み直す。</summary>
     [RelayCommand]
     private Task RefreshFolderAsync()
         => Task.WhenAll(RefreshExplorerTreeAsync(), RefreshComputerTreeAsync());
@@ -268,7 +248,6 @@ public sealed partial class MainWindowViewModel
     {
         if (_folderDisposed || !HasFolder) return Task.CompletedTask;
         _folderRefreshPending = true;
-        // 監視処理と手動更新で、追加要求を反映し終えるまでの完了を共有する。
         if (_folderRefreshTask is { IsCompleted: false } running) return running;
         return _folderRefreshTask = RefreshFolderCoreAsync();
     }
@@ -279,12 +258,10 @@ public sealed partial class MainWindowViewModel
         {
             _folderRefreshPending = false;
             var generation = _folderGeneration;
-            var selectedPath = SelectedFolderNode?.FullPath;
             foreach (var root in FolderRoots.ToArray())
                 await LoadFolderNodeAsync(root, generation, refresh: true);
-            // 再読込ではユーザーの折りたたみ状態を維持し、同じ世代の選択だけを引き継ぐ。
-            if (generation == _folderGeneration && selectedPath is not null)
-                SelectedFolderNode = FindLoadedFolderNode(selectedPath);
+            if (generation == _folderGeneration && SelectedFolderNode is { } selected)
+                SelectedFolderNode = FolderRows.Current(selected);
         } while (_folderRefreshPending && !_folderDisposed && HasFolder);
     }
 
@@ -292,19 +269,19 @@ public sealed partial class MainWindowViewModel
 
     private static FolderTreeNode? FindLoadedNode(IEnumerable<FolderTreeNode> roots, string path)
     {
-        foreach (var root in roots)
-        {
-            var found = Find(root);
-            if (found is not null) return found;
-        }
-        return null;
+        if (path.Length == 0) return null;
+        var sources = roots.ToArray();
+        return Search(StringComparison.Ordinal) ?? Search(StringComparison.OrdinalIgnoreCase);
 
-        FolderTreeNode? Find(FolderTreeNode node)
+        FolderTreeNode? Search(StringComparison comparison)
+            => sources.Select(root => Find(root, comparison)).FirstOrDefault(found => found is not null);
+
+        FolderTreeNode? Find(FolderTreeNode node, StringComparison comparison)
         {
-            if (string.Equals(node.FullPath, path, StringComparison.OrdinalIgnoreCase)) return node;
+            if (string.Equals(node.FullPath, path, comparison)) return node;
             foreach (var child in node.Children)
             {
-                var found = Find(child);
+                var found = Find(child, comparison);
                 if (found is not null) return found;
             }
             return null;
@@ -314,8 +291,11 @@ public sealed partial class MainWindowViewModel
     [RelayCommand]
     private void CollapseFolders()
     {
-        // 見えている面のツリーだけを畳む。
-        foreach (var root in SidePanel.IsFolderTreePanel ? ComputerRoots : FolderRoots) Collapse(root);
+        var rows = SidePanel.IsFolderTreePanel ? ComputerRows : FolderRows;
+        rows.RunBatch(() =>
+        {
+            foreach (var root in rows.Roots) Collapse(root);
+        });
         static void Collapse(FolderTreeNode node)
         {
             node.IsExpanded = false;
@@ -345,7 +325,16 @@ public sealed partial class MainWindowViewModel
             if (node.CanExpand) node.IsExpanded = !node.IsExpanded;
             return;
         }
-        await OpenFolderFileAsync(node.FullPath, permanent);
+        var opening = (node.FullPath, SidePanel.IsFolderTreePanel, _treeSelections);
+        _treeOpenings.Add(opening);
+        try
+        {
+            await OpenFolderFileAsync(node.FullPath, permanent);
+        }
+        finally
+        {
+            _treeOpenings.Remove(opening);
+        }
     }
 
     [RelayCommand]
@@ -358,16 +347,16 @@ public sealed partial class MainWindowViewModel
     private void OnFolderSelectedTabChanged()
     {
         _folderRevealStale = true;
-        if (IsFolderTreeVisible) _ = RevealSelectedFileAsync();
+        if (IsFolderTreeVisible && !SelectedAnotherNodeWhileOpening(computer: false)) _ = RevealSelectedFileAsync();
         OnComputerTreeSelectedTabChanged();
     }
 
-    /// <summary>見えている面のツリーで選択されているノード（右クリック・Enter・クリックの対象）。</summary>
     internal FolderTreeNode? SelectedTreeNode
     {
         get => SidePanel.IsFolderTreePanel ? SelectedComputerNode : SelectedFolderNode;
         set
         {
+            for (var ancestor = value?.Parent; ancestor is not null; ancestor = ancestor.Parent) ancestor.IsExpanded = true;
             if (SidePanel.IsFolderTreePanel) SelectedComputerNode = value;
             else SelectedFolderNode = value;
         }
@@ -397,7 +386,7 @@ public sealed partial class MainWindowViewModel
             StringSplitOptions.RemoveEmptyEntries);
         var node = await WalkToNodeAsync(ExplorerLoader, FolderRoots[0], segments, generation,
             () => generation != _folderGeneration || revealGeneration != _folderRevealGeneration || _folderDisposed);
-        if (node is not null) SelectedFolderNode = node;
+        if (node is not null) SelectedFolderNode = _followedNode = node;
     }
 
     public void DisposeFolderTree()
