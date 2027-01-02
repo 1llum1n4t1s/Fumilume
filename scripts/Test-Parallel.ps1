@@ -1,7 +1,6 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [string]$ClassFilter = '*.MainWindow*',
     [string]$Configuration = 'Release',
     [string]$ArtifactsPath,
     [string]$LogRoot,
@@ -14,10 +13,15 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $LogRoot) { $LogRoot = Join-Path ([IO.Path]::GetTempPath()) "Fumilume\test-parallel-$([Guid]::NewGuid().ToString('N'))" }
 $LogRoot = [IO.Path]::GetFullPath($LogRoot)
 [void][IO.Directory]::CreateDirectory($LogRoot)
+$classGroups = [ordered]@{
+    'file-operations' = @('*.NonBlocking*')
+    'sessions'        = @('*.ShellTurn*', '*.UnshownSession*', '*.FolderTree*')
+    'editor'          = @('*.Editor*', '*.SaveSafety*')
+}
 $drainLimit = [TimeSpan]::FromSeconds(10)
 $utf8 = [Text.UTF8Encoding]::new($false)
 
-function Start-TestGroup([string]$Name, [string]$Option) {
+function Start-TestGroup([string]$Name, [string]$Option, [string[]]$Filters) {
     $start = [Diagnostics.ProcessStartInfo]::new($Command[0])
     $start.WorkingDirectory = $repoRoot
     $start.UseShellExecute = $false
@@ -28,7 +32,7 @@ function Start-TestGroup([string]$Name, [string]$Option) {
     $arguments = @($Command | Select-Object -Skip 1)
     $arguments += @('test', '--project', 'tests/Fumilume.Tests/Fumilume.Tests.csproj', '-c', $Configuration, '-p:Platform=x64', '--no-build')
     if ($ArtifactsPath) { $arguments += @('--artifacts-path', $ArtifactsPath) }
-    $arguments += @('--results-directory', (Join-Path $LogRoot $Name), $Option, $ClassFilter)
+    $arguments += @('--results-directory', (Join-Path $LogRoot $Name), $Option) + $Filters
     foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
     $logPath = Join-Path $LogRoot "$Name.log"
     $stream = [IO.FileStream]::new($logPath, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
@@ -37,7 +41,7 @@ function Start-TestGroup([string]$Name, [string]$Option) {
     $process = [Diagnostics.Process]::Start($start)
     return [pscustomobject]@{
         Name     = $Name
-        Option   = $Option
+        Option   = "$Option $($Filters -join ' ')"
         Process  = $process
         LogPath  = $logPath
         Writer   = $writer
@@ -69,8 +73,8 @@ function Copy-AvailableLines($Group) {
 $groups = [Collections.Generic.List[object]]::new()
 $failed = @()
 try {
-    $groups.Add((Start-TestGroup 'matched' '--filter-class'))
-    $groups.Add((Start-TestGroup 'remaining' '--filter-not-class'))
+    foreach ($name in $classGroups.Keys) { $groups.Add((Start-TestGroup $name '--filter-class' $classGroups[$name])) }
+    $groups.Add((Start-TestGroup 'remaining' '--filter-not-class' @($classGroups.Values | ForEach-Object { $_ })))
     while (@($groups | Where-Object { -not $_.Finished }).Count -gt 0) {
         $busy = $false
         foreach ($group in $groups) {
@@ -88,7 +92,7 @@ try {
             $group.Finished = $true
             $group.Writer.Dispose()
             $result = if ($group.TimedOut) { "時間切れ ($TimeoutMinutes 分)" } else { "exit $($group.Process.ExitCode)" }
-            Write-Host "===== $($group.Option) $ClassFilter : $result ($($group.LogPath)) ====="
+            Write-Host "===== $($group.Option) : $result ($($group.LogPath)) ====="
             Write-Host ([IO.File]::ReadAllText($group.LogPath))
             if ($group.TimedOut -or $group.Process.ExitCode -ne 0) { $failed += "$($group.Name)=$result" }
         }
