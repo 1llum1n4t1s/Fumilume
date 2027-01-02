@@ -26,7 +26,7 @@ function Start-TestGroup([string]$Name, [string]$Option) {
     $start.StandardOutputEncoding = $utf8
     $start.StandardErrorEncoding = $utf8
     $arguments = @($Command | Select-Object -Skip 1)
-    $arguments += @('test', '--project', 'tests/Fumilume.Tests/Fumilume.Tests.csproj', '-c', $Configuration, '--no-build')
+    $arguments += @('test', '--project', 'tests/Fumilume.Tests/Fumilume.Tests.csproj', '-c', $Configuration, '-p:Platform=x64', '--no-build')
     if ($ArtifactsPath) { $arguments += @('--artifacts-path', $ArtifactsPath) }
     $arguments += @('--results-directory', (Join-Path $LogRoot $Name), $Option, $ClassFilter)
     foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
